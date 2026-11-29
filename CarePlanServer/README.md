@@ -66,6 +66,14 @@ EXPO_PUBLIC_SERVER_URL=https://care-plan-xxxxx-ue.a.run.app EXPO_PUBLIC_SERVER_T
 
 Read the token with `gcloud secrets versions access latest --secret=care-plan-token`.
 
+## Publish a Unity plan
+
+In Unity, use **AHC → Requirement Generation → Save & publish to server…**, or **AHC → Cloud Plan → Publish JSON…** for an existing asset. Select a saved `action_requirements_v1` file, this server's URL and an existing patient ID (default `james`). Set the token with **Set Access Token…**, check the live server version, then publish. The Editor sends `PUT /api/patients/:id/plan` with `{base_version, plan, updated_by: "ai"}`. A stale version returns `409` and is never retried automatically. Successful publication creates the next version; it does not edit the source asset or replace an active V3 run.
+
+The nurse app reads the same structured plan after a reload: preconditions appear under **Before**, postconditions under **Done when**, local error criteria under **Watch out**, and procedure rules under **Safety Rules**. Expert-review flags stay set until reviewed in the nurse workflow. Mobile-only fields such as supplies are retained when publishing an existing JSON directly.
+
+`updated_by` is optional and defaults to `"nurse"` for existing phone clients; `"ai"` identifies a PC publication and does not imply nurse approval. Update an older deployed server with the deploy command above to support this source label. Older servers still accept publication but label the resulting version as a nurse edit; Unity reports that mismatch after upload. New patients must be provisioned on the server; publication updates an existing patient's plan.
+
 ## Data and privacy
 
 Firestore layout: `patients/<id>` holds `latest_version`; `patients/<id>/versions/<n>` holds each version, with the plan as a JSON string. This setup is for demo data only. The shared token ships inside the app, so real patient data needs per-user sign-in and a compliant setup first.

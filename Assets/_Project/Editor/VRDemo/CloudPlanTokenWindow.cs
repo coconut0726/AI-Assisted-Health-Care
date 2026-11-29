@@ -19,7 +19,7 @@ namespace AHC.VR.EditorTools
         string _message = "";
 
         [MenuItem("AHC/Cloud Plan/Set Access Token…")]
-        static void Open()
+        public static void Open()
         {
             var window = GetWindow<CloudPlanTokenWindow>(true, "Care-plan cloud token");
             window.minSize = new Vector2(460, 170);
@@ -28,7 +28,7 @@ namespace AHC.VR.EditorTools
 
         void OnGUI()
         {
-            EditorGUILayout.HelpBox("The headset sends this token to the care-plan server. It is saved in " + FilePath +
+            EditorGUILayout.HelpBox("Unity uses this token to publish and load care plans. It is saved in " + FilePath +
                                     ", which git ignores. Get it with: gcloud secrets versions access latest --secret=care-plan-token", MessageType.Info);
             _token = EditorGUILayout.PasswordField("Access token", _token);
             using (new EditorGUILayout.HorizontalScope())
@@ -47,7 +47,7 @@ namespace AHC.VR.EditorTools
             File.WriteAllText(FilePath, _token.Trim());
             AssetDatabase.ImportAsset(FilePath);
             _token = "";
-            _message = "Saved. Rebuild the APK so the headset gets it.";
+            _message = "Saved. Editor / Quest Link reads this token directly. Rebuild an APK to update its bundled token.";
         }
 
         void ReadWithGcloud()

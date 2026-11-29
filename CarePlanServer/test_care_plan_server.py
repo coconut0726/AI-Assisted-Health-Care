@@ -140,6 +140,26 @@ class ServerTests(unittest.TestCase):
         self.assertIn("manual completion", body["error"])
         self.assertEqual(self.store.latest("james")["version"], 1)
 
+    def test_pc_publish_preserves_review_and_phone_fields(self):
+        _, v1, _ = self.call("GET", "/api/patients/james/plan")
+        plan = v1["plan"]
+        criterion = find_action(plan, "A4")["error_criteria"][0]
+        self.assertTrue(criterion["requires_expert_review"])
+        status, saved, _ = self.call("PUT", "/api/patients/james/plan",
+                                     {"base_version": 1, "plan": plan, "updated_by": "ai"})
+        self.assertEqual((status, saved["version"], saved["updated_by"]), (200, 2, "ai"))
+        self.assertEqual(find_action(saved["plan"], "A4")["error_criteria"][0], criterion)
+        self.assertEqual(saved["plan"]["supplies"], plan["supplies"])
+        self.assertEqual(find_action(saved["plan"], "A11")["notify_nurse"], True)
+        self.assertEqual(self.call("GET", "/api/patients/james/plan")[1], saved)
+
+    def test_invalid_publisher_is_rejected(self):
+        _, v1, _ = self.call("GET", "/api/patients/james/plan")
+        status, _, _ = self.call("PUT", "/api/patients/james/plan",
+                                 {"base_version": 1, "plan": v1["plan"], "updated_by": "unknown"})
+        self.assertEqual(status, 400)
+        self.assertEqual(self.store.latest("james")["version"], 1)
+
     def test_bad_requests(self):
         self.assertEqual(self.call("GET", "/api/patients/nobody/plan")[0], 404)
         self.assertEqual(self.call("GET", "/api/patients/../plan")[0], 404)

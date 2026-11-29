@@ -38,24 +38,13 @@ V3 adds **periodical sampling** and **Action-level verification**.
 
 **Automatic skipping is optional.** In the `ActionGuidanceSession` Inspector, **Auto Skip Not Applicable** is **off by default**, so a `not_applicable` decision waits for the user to select **Skip Action**. Enable it to advance automatically after that decision, while the app is running and unpaused and the session permits progression. 
 
-**Care plan from the cloud.** At start, V3 tries to load the latest plan the nurse saved on the phone from the care-plan server (`CarePlanServer/`), hosted on Google Cloud Run or run locally on the PC.
-- Set it on **ActionGuidanceSession**: **Load From Cloud**, **Cloud Url**, **Patient Id** (default `james`).
-- Set the server's access token with **AHC → Cloud Plan → Set Access Token…** (use "Read with gcloud" for the deployed cloud server, then Save). It goes into git-ignored `Assets/_Project/Config/Resources/`. Editor + Quest Link reads the saved token directly; an APK must be rebuilt after changing its bundled token.
-- The panel shows the source: "Cloud plan vN", "· offline copy", or "Bundled: …".
-- Until the cloud reply arrives, or when the server and the offline copy (`persistentDataPath/CarePlanCache/`) are both unavailable, the assigned procedure JSON is used.
-- **Cloud plan** reloads it before Begin, and **New run** picks up the nurse's latest edits.
-- The report records `plan_source`.
-
-**Integrated phone → headset workflow (Editor + Quest Link).**
-
-1. **Provide a plan.** The server starts with the demo patient `james` and a seeded burn plan. The phone reviews and edits an existing plan; it does not accept an initial free-text instruction and generate a new procedure. Custom instructions are still authored on the PC in **AHC → Requirement Generation**. Automatically uploading those generated files is not implemented.
-2. **Run the care-plan server.** Use the deployed cloud service, or run `python CarePlanServer/care_plan_server.py` locally (default port `8770`). See `CarePlanServer/README.md` for configuration. This service manages plan versions; the VLM verification bridge is a separate service on port `8765`.
-3. **Open the nurse app.** In `MobileApp/`, install dependencies, set `EXPO_PUBLIC_SERVER_URL` to that service, set `EXPO_PUBLIC_SERVER_TOKEN` if the service requires a token, and run `npm start`. Open it in Expo Go or the web preview. For a local server, the phone needs the PC's LAN address, not `127.0.0.1`. Without a server URL, edits stay on that device.
-4. **Review and save.** Edit the Action instruction, Before/Done-when/Watch-out checks, conditional trigger or manual-confirmation setting, then choose **Save & sync**. The server validates and stores a new version. The patient app reads this version when it reloads the plan.
-5. **Load and execute in V3.** Start the existing backend with **AHC → VLM Backend**, connect Quest Link, and open V3 in Unity. In `ActionGuidanceSession`, enable **Load From Cloud**, point **Cloud Url** at the same care-plan service and use the same **Patient Id**. Before **Begin**, wait for **Cloud plan vN** to identify the intended version; **Cloud plan** reloads it manually. The app runs on the PC and is viewed and controlled through the headset. V3 defaults to **Local Only** with Qwen; turn **Local Only** off to use a selected Gemini backend.
-6. **Finish and review locally.** The running session keeps its loaded plan; phone edits do not replace it mid-session. Reload before a later run to use newer edits. Reports remain under `persistentDataPath/ActionFlowReports/`; report upload, the new phone app's feedback/weekly-report pages, and sending real nurse notifications are not implemented.
-
 **Current verification logic:** Current Action → preconditions satisfied → postconditions and error criteria checked together → Next Action. Conditional Actions first require applicability confirmation; Actions without preconditions enter postcondition/error checks directly. The Session maintains the current Action rather than recognizing it from the image. Passed preconditions are recorded and are not continuously rechecked in the next phase. Actions with no image postcondition use **Confirm Action completed** before **Next Action**; they never pass automatically because their check list is empty. Each verification request contains the task goal, current Step and Action, current phase and its active requirements, the established Action applicability, one current RGB frame with its capture time, and run/request/Step/Action identifiers. 
+
+V3 also adds a nurse review feature.
+
+1. **Generate and upload.** In **AHC → Requirement Generation**, generate the plan and choose **Save & publish to server…**. Check the server version, then publish. For an existing JSON, use **AHC → Cloud Plan → Publish JSON…**.
+2. **Nurse reviews.** Refresh the phone plan. Requirements appear under **Before**, **Done when**, **Watch out**, and **Safety Rules**. Edit as needed and choose **Save & sync** to save a new server version.
+3. **Load the reviewed version.** Open V3, select **Cloud plan** before **Begin**, and confirm **Cloud plan vN** matches the nurse's saved version. If loading fails, V3 can use an offline copy or the assigned local JSON; check the source label before starting.
 
 # V2: Hands-only care guidance (`VRGuidanceDemo_V2.unity`)
 

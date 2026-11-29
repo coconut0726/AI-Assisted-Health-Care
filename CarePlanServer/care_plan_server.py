@@ -424,8 +424,10 @@ def make_record(patient_id, version, updated_by, plan, changed):
 class BaseStore:
     """Save flow shared by both backends. A backend implements latest(), _commit() and _seed()."""
 
-    def save(self, patient_id, base_version, plan, fill):
-        """Returns (status, payload). status: 200, 404, 409 or 422."""
+    def save(self, patient_id, base_version, plan, fill, updated_by="nurse"):
+        """Returns (status, payload). status: 200, 400, 404, 409 or 422."""
+        if updated_by not in ("ai", "nurse"):
+            return 400, {"error": "updated_by must be ai or nurse"}
         current = self.latest(patient_id)
         if current is None:
             return 404, {"error": "Unknown patient: " + patient_id}
@@ -437,7 +439,7 @@ class BaseStore:
             validate_plan(prepared)
         except PlanError as exc:
             return 422, {"error": str(exc)}
-        record = make_record(patient_id, current["version"] + 1, "nurse", prepared, changed_step_ids(current["plan"], prepared))
+        record = make_record(patient_id, current["version"] + 1, updated_by, prepared, changed_step_ids(current["plan"], prepared))
         if not self._commit(patient_id, current["version"], record):
             latest = self.latest(patient_id)
             return 409, {"error": "The plan was changed somewhere else.", "latest_version": latest and latest["version"]}
@@ -633,7 +635,7 @@ def create_server(host, port, store, fill, token=""):
                     raise ValueError
             except (ValueError, KeyError, TypeError):
                 return self.reply(400, {"error": "Expected {base_version, plan}"})
-            status, payload = store.save(patient_id, base_version, plan, fill)
+            status, payload = store.save(patient_id, base_version, plan, fill, body.get("updated_by", "nurse"))
             self.reply(status, payload)
 
     return ThreadingHTTPServer((host, port), Handler)

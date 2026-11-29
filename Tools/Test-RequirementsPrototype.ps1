@@ -14,6 +14,8 @@ $sourcePaths = @(
     'Assets/_Project/Runtime/Procedures/ActionRequirementSession.cs',
     'Assets/_Project/Runtime/Procedures/ActionVerificationProtocol.cs',
     'Assets/_Project/Editor/Authoring/ActionFlowChecks.cs',
+    'Assets/_Project/Editor/Authoring/CarePlanPublisher.cs',
+    'Assets/_Project/Editor/Authoring/CarePlanPublishChecks.cs',
     'Assets/_Project/Editor/Authoring/ActionRequirementAuthoring.cs',
     'Assets/_Project/Editor/Authoring/ActionRequirementEditing.cs',
     'Assets/_Project/Editor/Authoring/RequirementsPrototypeChecks.cs',
@@ -34,6 +36,8 @@ $pollingPassed = [HomeCare.Authoring.VerificationPollingChecks]::Run($arExampleP
 Write-Output "$pollingPassed polling cadence, busy-request and evidence policy checks passed."
 $actionPassed = [HomeCare.Authoring.ActionFlowChecks]::Run((Join-Path $projectRoot 'Assets/_Project/Content/Procedures'))
 Write-Output "$actionPassed Action-flow parsing, phase, history, stale-response and execution-rule checks passed."
+$publishPassed = [HomeCare.Authoring.CarePlanPublishChecks]::Run((Join-Path $projectRoot 'Assets/_Project/Content/Procedures'))
+Write-Output "$publishPassed care-plan publication, provenance, conflict and validation checks passed."
 
 # Syntax-check every custom script, including EditorWindow and transport code.
 # This does not substitute for compilation against the installed Unity Editor assemblies.

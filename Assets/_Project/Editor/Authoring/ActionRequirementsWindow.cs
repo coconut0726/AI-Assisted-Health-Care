@@ -18,7 +18,7 @@ namespace HomeCare.Authoring
     public sealed class ActionRequirementsWindow : EditorWindow
     {
         const string Content = "Assets/_Project/Content/Procedures/";
-        public const string ScenePath = "Assets/_Project/Scenes/VRGuidanceDemoActions.unity";
+        public const string ScenePath = "Assets/_Project/Scenes/VRGuidanceDemo_V3.unity";
         [SerializeField] string _instruction = "Start with an empty tray. Place the blue pad on the tray. Put the red block on the blue pad. Keep the red block on the blue pad while wrapping the yellow strap around it.";
         [SerializeField] string _goal = "Tabletop requirement flow", _prior = "", _json = "", _savePath = "";
         string _status = "", _error = "";
@@ -106,6 +106,8 @@ namespace HomeCare.Authoring
                 if (GUILayout.Button("Save as…")) SaveFile(true);
                 if (GUILayout.Button("Save & use in V3 Demo", GUILayout.Height(28))) SaveAndUse();
                 EditorGUILayout.EndHorizontal();
+                if (GUILayout.Button("Save & publish to server…", GUILayout.Height(28)) && SaveFile(false))
+                    AHC.VR.EditorTools.CarePlanPublishWindow.Open(_savePath);
                 }
             }
             EditorGUILayout.EndScrollView();

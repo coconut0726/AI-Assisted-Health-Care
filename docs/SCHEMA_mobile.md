@@ -1,8 +1,8 @@
 # Mobile app ↔ action_requirements_v1
 
-Status: **decided, not implemented**. Read with `HANDOFF_mobile.md`.
+Status: implemented in the integrated Unity editor, care-plan server and mobile app. Read with `HANDOFF_mobile.md` for the original design handoff.
 
-The server stores `action_requirements_v1` JSON as is. The phone reads and writes the same JSON. There is no mapping layer. The format and its checks are defined in `ActionProcedure.cs` and `ActionProcedureJson.cs`, which are on the branch `feature/periodical-sampling-with-localVLM` and not merged yet.
+The server stores `action_requirements_v1` JSON. The phone reads and writes the same JSON. There is no mapping layer. The format and its checks are defined in `ActionProcedure.cs` and `ActionProcedureJson.cs`. Unity can publish a saved JSON through **AHC → Cloud Plan → Publish JSON…**, or save and open publication from **Requirement Generation**.
 
 ## Decisions (2026-11-24)
 
@@ -50,12 +50,12 @@ The headset rejects a file that fails `ActionProcedureJson.Validate`. The server
 - **Ids.** `requirement_id` and `criterion_id` must be unique. The server assigns them.
 - **Original text.** `original_text` must quote `instruction` exactly. The phone never edits either one.
 
-## Server API (proposal, used by `MobileApp/src/api/client.ts`)
+## Server API (used by `MobileApp/src/api/client.ts` and the Unity publisher)
 
 The server stores every version. The phone only reads the latest and writes a new one.
 
 - `GET /api/patients/:id/plan` returns the latest `PlanVersion`:
   `{ patient_id, version, updated_at, updated_by: "ai" | "nurse", plan, changed_step_ids }`.
-- `PUT /api/patients/:id/plan` with `{ base_version, plan }` checks the plan (rules above), asks the AI to fill in new Watch-out items and supply `itemId` / `keywords`, stores it as `version + 1` and returns the new `PlanVersion`. If `base_version` is not the latest, it answers `409`.
+- `PUT /api/patients/:id/plan` with `{ base_version, plan, updated_by? }` checks the plan (rules above), asks the AI to fill in new Watch-out items and supply `itemId` / `keywords`, stores it as `version + 1` and returns the new `PlanVersion`. `updated_by` accepts `"ai"` (Unity publication) or `"nurse"` (default for existing phone clients). It is a source label, not an authorization or review decision: publishing does not clear expert-review flags. If `base_version` is not the latest, it answers `409`. Unknown patients return `404`.
 - `changed_step_ids` lists the steps that differ from the previous version. The patient app marks them "Updated".
 - The headset loads `plan` from the latest version at the start of a session.

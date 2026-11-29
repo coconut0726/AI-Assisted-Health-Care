@@ -138,3 +138,6 @@ InitTestScene*.unity*
 # Care-plan cloud access token (AHC > Cloud Plan > Set Access Token), never commit
 /Assets/_Project/Config/Resources/
 /Assets/_Project/Config/Resources.meta
+
+# Care-plan server database (CarePlanServer/)
+/CarePlanServer/data/

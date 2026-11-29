@@ -159,16 +159,40 @@ Built in `MobileApp/` (see its README):
 - The care plan is kept on the phone until a server exists. Setting `EXPO_PUBLIC_SERVER_URL` switches to the server.
 - Runs in Expo Go, and as an installable web app (`npm run build:web`, then Safari → Add to Home Screen).
 
-## Next on the PC: care-plan server
+## Care-plan server
 
-The phone already calls this API (`MobileApp/src/api/client.ts`):
+`CarePlanServer/` (see its README). The same code runs in two places:
 
-- `GET /api/patients/:id/plan` returns the latest `PlanVersion`: `{ patient_id, version, updated_at, updated_by, plan, changed_step_ids }`.
+- **Cloud:** Google Cloud Run + Firestore. This is the real cloud the phone and the headset use.
+  - Deployed 2026-11-24.
+  - Project `gen-lang-client-0884010516`, region `us-east1`, service `care-plan`, URL `https://care-plan-751280443418.us-east1.run.app`.
+  - The Gemini key and the access token are Secret Manager secrets `gemini-api-key` and `care-plan-token`. Read the token with `gcloud secrets versions access latest --secret=care-plan-token`.
+  - Checked end to end on the cloud: 401 without the token, read, save with Gemini fill (v2, Watch-out on A9), 409 on a stale save, and the Expo web app loading from the cloud.
+- **Local:** SQLite in `CarePlanServer/data/`, for development and tests.
+
+- `GET /api/patients/:id/plan` returns the latest `PlanVersion`. `GET /api/patients/:id/plan/procedure` returns only the plan JSON, for the headset.
 - `PUT /api/patients/:id/plan` with `{ base_version, plan }`:
-  - Validates the plan with the same rules as `ActionProcedureJson.Validate`.
-  - Fills AI fields: Watch-out `error_type` and `violation_condition`, and supply `itemId` and `keywords`.
-  - Stores the plan as version + 1 and returns the new `PlanVersion`.
-  - Answers `409` when `base_version` is out of date.
-- The headset loads the latest `plan` at the start of a session. That loader is not built yet.
-- CORS must allow the phone's web app.
-- Demo patient id: `james`. Seed it from `MobileApp/src/data/demo.ts`: the burn JSON plus the demo additions.
+  - `409` when `base_version` is not the latest.
+  - Completes the plan, then validates it with a Python port of `ActionProcedureJson.Validate`. `422` with the headset's reason if it would be rejected.
+  - Completing the plan means:
+    - New Watch-out items and shared rules get `error_type` and `violation_condition` from Gemini, with a plain fallback if Gemini is unavailable.
+    - Missing or duplicate ids are numbered.
+    - An `inferred` item the nurse approved becomes `author_edit`.
+    - Supplies get `itemId` and `keywords`.
+    - `notify_nurse` is kept, or set on the "Call your nurse" action.
+  - Stores version + 1 with `changed_step_ids`. Every version is kept.
+- Access: when `CARE_PLAN_TOKEN` is set, `/api` needs `Authorization: Bearer <token>`. The app sends `EXPO_PUBLIC_SERVER_TOKEN`.
+- Checked: all three case files on Kezhou's branch pass the ported validation. An end-to-end save from the Expo web app against the local server worked. A save with a new Watch-out item takes about 10 s because of Gemini.
+
+Phone → server:
+
+```bash
+EXPO_PUBLIC_SERVER_URL=<Cloud Run URL> EXPO_PUBLIC_SERVER_TOKEN=<token> npx expo start
+```
+
+Use the Cloud Run URL for the real cloud, or `http://<PC LAN IP>:8770` (no token) for the local server.
+
+Not built yet:
+- The headset loader: at session start, fetch `/api/patients/james/plan/procedure` from the Cloud Run URL with the token.
+- A patient-side "seen version" for the "Updated" banner.
+- Reports (N6–N9, P3–P4).

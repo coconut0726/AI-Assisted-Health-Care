@@ -38,6 +38,14 @@ V3 adds **periodical sampling** and **Action-level verification**.
 
 **Automatic skipping is optional.** In the `ActionGuidanceSession` Inspector, **Auto Skip Not Applicable** is **off by default**, so a `not_applicable` decision waits for the user to select **Skip Action**. Enable it to advance automatically after that decision, while the app is running and unpaused and the session permits progression. 
 
+**Care plan from the cloud.** At start, V3 loads the latest plan the nurse saved on the phone from the care-plan server on Google Cloud Run (`CarePlanServer/` on branch `mobile/shared-schema`).
+- Set it on **ActionGuidanceSession**: **Load From Cloud**, **Cloud Url**, **Patient Id** (default `james`).
+- Once per machine, set the access token with **AHC → Cloud Plan → Set Access Token…** ("Read with gcloud", then Save). It goes into git-ignored `Assets/_Project/Config/Resources/`, so rebuild the APK afterwards.
+- The panel shows the source: "Cloud plan vN", "· offline copy", or "Bundled: …".
+- Until the cloud reply arrives, or when the server and the offline copy (`persistentDataPath/CarePlanCache/`) are both unavailable, the assigned procedure JSON is used.
+- **Cloud plan** reloads it before Begin, and **New run** picks up the nurse's latest edits.
+- The report records `plan_source`.
+
 **Current verification logic:** Current Action → preconditions satisfied → postconditions and error criteria checked together → Next Action. Conditional Actions first require applicability confirmation; Actions without preconditions enter postcondition/error checks directly. The Session maintains the current Action rather than recognizing it from the image. Passed preconditions are recorded and are not continuously rechecked in the next phase. Actions with no image postcondition use **Confirm Action completed** before **Next Action**; they never pass automatically because their check list is empty. Each verification request contains the task goal, current Step and Action, current phase and its active requirements, the established Action applicability, one current RGB frame with its capture time, and run/request/Step/Action identifiers. 
 
 # V2: Hands-only care guidance (`VRGuidanceDemo_V2.unity`)

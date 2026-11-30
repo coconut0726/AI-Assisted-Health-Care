@@ -1,3 +1,4 @@
 data/
 __pycache__/
-test_care_plan_server.py
+test_*.py
+manage.py

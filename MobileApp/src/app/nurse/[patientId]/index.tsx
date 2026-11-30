@@ -1,8 +1,8 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
-import { PATIENT } from '@/data/demo';
 import { reviewBadge, SafetyRules, StepList, SuppliesCard } from '@/features/CarePlan';
+import { DevicesTab } from '@/features/Devices';
 import { ComingSoon, PlanStatus, stepNames } from '@/features/status';
 import { actionNeedsReview } from '@/model/plan';
 import { usePlan } from '@/store/PlanStore';
@@ -10,13 +10,14 @@ import { Banner, Body, Nav, Screen, Segmented, Tabs } from '@/ui/components';
 
 // N2 Care Steps, N3 Safety Rules, and N5 (N2 with the "saved" banner, after Save & sync).
 export default function NurseInstruction() {
-  const { patientId, saved } = useLocalSearchParams<{ patientId: string; saved?: string }>();
-  const { current } = usePlan();
-  const [tab, setTab] = useState<'instruction' | 'feedback'>('instruction');
+  const { patientId, saved, tab: openTab, paired } = useLocalSearchParams<{ patientId: string; saved?: string; tab?: string; paired?: string }>();
+  const { current, patient, demo } = usePlan();
+  const [tab, setTab] = useState<'instruction' | 'feedback' | 'devices'>(openTab === 'devices' && !demo ? 'devices' : 'instruction');
   const [view, setView] = useState<'steps' | 'rules'>('steps');
 
-  if (!current) return <Screen><PlanStatus /></Screen>;
+  if (!current || !patient) return <Screen><PlanStatus /></Screen>;
   const { plan } = current;
+  const firstName = patient.name.split(' ')[0];
   const changed = stepNames(plan, current.changed_step_ids);
   const firstOpen = saved
     ? current.changed_step_ids.slice(0, 1)
@@ -24,14 +25,17 @@ export default function NurseInstruction() {
 
   return (
     <Screen>
-      <Nav title={PATIENT.name} sub={`${plan.procedure_title} · ${PATIENT.frequency}`} back />
+      <Nav title={patient.name} sub={[plan.procedure_title, patient.note].filter(Boolean).join(' · ')} back />
       <Tabs
         items={[
           { label: 'Instruction', active: tab === 'instruction', onPress: () => setTab('instruction') },
-          { label: 'Home Care Feedback', active: tab === 'feedback', onPress: () => setTab('feedback') },
+          { label: demo ? 'Home Care Feedback' : 'Feedback', active: tab === 'feedback', onPress: () => setTab('feedback') },
+          ...(demo ? [] : [{ label: 'Devices', active: tab === 'devices', onPress: () => setTab('devices') }]),
         ]}
       />
-      {tab === 'feedback' ? (
+      {tab === 'devices' ? (
+        <DevicesTab justPaired={!!paired} />
+      ) : tab === 'feedback' ? (
         <ComingSoon what="Home care feedback" />
       ) : (
         <Body>
@@ -45,8 +49,8 @@ export default function NurseInstruction() {
             <View style={{ gap: 10 }}>
               {saved && (
                 <Banner tone="green">
-                  {`✓ Saved and synced to ${PATIENT.firstName}’s app and headset.`}
-                  {changed ? ` ${PATIENT.firstName} will see “${changed} updated”.` : ''}
+                  {`✓ Saved and synced to ${firstName}’s app and headset.`}
+                  {changed ? ` ${firstName} will see “${changed} updated”.` : ''}
                 </Banner>
               )}
               {!saved && (

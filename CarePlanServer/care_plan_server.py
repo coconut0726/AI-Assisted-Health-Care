@@ -8,14 +8,15 @@ See docs/SCHEMA_mobile.md for the API and the save rules.
     PUT  /api/patients/<id>/plan            {base_version, plan} -> new PlanVersion, 409 if stale, 422 if invalid
     GET  /api/patients/<id>/plan/procedure  latest plan only (what the headset loads)
 
+    Accounts, pairing and invites: see accounts.py and docs/SCHEMA_mobile.md.
+
 Storage: CARE_PLAN_STORE=firestore on Google Cloud Run (needs google-cloud-firestore), otherwise a local
-SQLite file (standard library only). When CARE_PLAN_TOKEN is set, /api requests need
-"Authorization: Bearer <token>". New "Watch out" items get error_type / violation_condition from Gemini
+SQLite file (standard library only). accounts.py decides what a bearer token may do; CARE_PLAN_TOKEN only
+opens the demo patient "james". New "Watch out" items get error_type / violation_condition from Gemini
 when GEMINI_API_KEY is set; otherwise a plain fallback is used and the plan still saves.
 """
 import argparse
 import copy
-import hmac
 import json
 import os
 import re
@@ -26,6 +27,8 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from accounts import DEMO_PATIENT, Accounts, ApiError
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = HERE / "data" / "care_plan.sqlite3"
@@ -429,7 +432,9 @@ def make_record(patient_id, version, updated_by, plan, changed):
 
 
 class BaseStore:
-    """Save flow shared by both backends. A backend implements latest(), _commit() and _seed()."""
+    """Save flow shared by both backends. A backend implements latest(), _commit() and _seed(), and the small
+    document store accounts.py uses: get_doc, put_doc, create_doc (False if it exists), delete_doc, take_doc
+    (read and delete in one step, so a code works once), all_docs and query."""
 
     def save(self, patient_id, base_version, plan, fill, updated_by="nurse"):
         """Returns (status, payload). status: 200, 400, 404, 409 or 422."""
@@ -469,7 +474,51 @@ class SqliteStore(BaseStore):
         self.db.execute("""CREATE TABLE IF NOT EXISTS plan_versions (
             patient_id TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL,
             plan_json TEXT NOT NULL, changed_step_ids TEXT NOT NULL, PRIMARY KEY (patient_id, version))""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS docs (
+            collection TEXT NOT NULL, id TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY (collection, id))""")
         self.db.commit()
+
+    def _get(self, collection, doc_id):
+        row = self.db.execute("SELECT json FROM docs WHERE collection = ? AND id = ?", (collection, doc_id)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def get_doc(self, collection, doc_id):
+        with self.lock:
+            return self._get(collection, doc_id)
+
+    def put_doc(self, collection, doc_id, data):
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO docs VALUES (?, ?, ?)", (collection, doc_id, json.dumps(data, ensure_ascii=False)))
+            self.db.commit()
+
+    def create_doc(self, collection, doc_id, data):
+        with self.lock:
+            if self._get(collection, doc_id) is not None:
+                return False
+            self.db.execute("INSERT INTO docs VALUES (?, ?, ?)", (collection, doc_id, json.dumps(data, ensure_ascii=False)))
+            self.db.commit()
+            return True
+
+    def delete_doc(self, collection, doc_id):
+        with self.lock:
+            self.db.execute("DELETE FROM docs WHERE collection = ? AND id = ?", (collection, doc_id))
+            self.db.commit()
+
+    def take_doc(self, collection, doc_id):
+        with self.lock:
+            data = self._get(collection, doc_id)
+            self.db.execute("DELETE FROM docs WHERE collection = ? AND id = ?", (collection, doc_id))
+            self.db.commit()
+            return data
+
+    def all_docs(self, collection):
+        with self.lock:
+            rows = self.db.execute("SELECT id, json FROM docs WHERE collection = ?", (collection,)).fetchall()
+        return [(doc_id, json.loads(data)) for doc_id, data in rows]
+
+    def query(self, collection, field, value, contains=False):
+        return [(i, d) for i, d in self.all_docs(collection)
+                if (value in d.get(field, []) if contains else d.get(field) == value)]
 
     def close(self):
         self.db.close()
@@ -523,6 +572,49 @@ class FirestoreStore(BaseStore):
     def _patient(self, patient_id):
         return self.client.collection("patients").document(patient_id)
 
+    def _doc(self, collection, doc_id):
+        return self.client.collection(collection).document(doc_id)
+
+    def get_doc(self, collection, doc_id):
+        doc = self._doc(collection, doc_id).get()
+        return doc.to_dict() if doc.exists else None
+
+    def put_doc(self, collection, doc_id, data):
+        self._doc(collection, doc_id).set(data)
+
+    def create_doc(self, collection, doc_id, data):
+        from google.api_core.exceptions import AlreadyExists
+        try:
+            self._doc(collection, doc_id).create(data)
+            return True
+        except AlreadyExists:
+            return False
+
+    def delete_doc(self, collection, doc_id):
+        self._doc(collection, doc_id).delete()
+
+    def take_doc(self, collection, doc_id):
+        from google.cloud import firestore
+        ref = self._doc(collection, doc_id)
+
+        @firestore.transactional
+        def take(transaction):
+            doc = ref.get(transaction=transaction)
+            if not doc.exists:
+                return None
+            transaction.delete(ref)
+            return doc.to_dict()
+
+        return take(self.client.transaction())
+
+    def all_docs(self, collection):
+        return [(d.id, d.to_dict()) for d in self.client.collection(collection).stream()]
+
+    def query(self, collection, field, value, contains=False):
+        from google.cloud.firestore_v1.base_query import FieldFilter
+        match = FieldFilter(field, "array_contains" if contains else "==", value)
+        return [(d.id, d.to_dict()) for d in self.client.collection(collection).where(filter=match).stream()]
+
     @staticmethod
     def _to_doc(r):
         return {"patient_id": r["patient_id"], "version": r["version"], "updated_at": r["updated_at"],
@@ -571,9 +663,20 @@ class FirestoreStore(BaseStore):
 # ---------------------------------------------------------------------------
 # HTTP
 
-def create_server(host, port, store, fill, token=""):
+def create_server(host, port, store, fill, token="", admin_token=""):
+    accounts = Accounts(store, token, admin_token)
+
+    def create_plan(patient_id, plan):
+        if not isinstance(plan, dict):
+            raise ApiError(400, "Missing plan")
+        prepared, _ = prepare_plan(plan, None, fill)
+        try:
+            store.seed(patient_id, prepared)
+        except PlanError as exc:
+            raise ApiError(422, str(exc)) from exc
+
     class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format, *args):  # keep plans out of the console
+        def log_message(self, format, *args):  # keep plans and codes out of the console
             pass
 
         def reply(self, status, payload):
@@ -581,69 +684,123 @@ def create_server(host, port, store, fill, token=""):
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
             self.cors()
             self.end_headers()
             self.wfile.write(data)
 
         def cors(self):
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, PUT, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-        def route(self):
-            parts = [p for p in self.path.split("?")[0].split("/") if p]
-            if len(parts) >= 4 and parts[0] == "api" and parts[1] == "patients" and parts[3] == "plan" and PATIENT_ID.match(parts[2]):
-                return parts[2], parts[4:]
-            return None, None
+        def bearer(self):
+            value = self.headers.get("Authorization", "")
+            return value[7:].strip() if value.startswith("Bearer ") else ""
 
-        def authorized(self):
-            if not token:
-                return True
-            given = self.headers.get("Authorization", "")
-            if hmac.compare_digest(given.encode(), ("Bearer " + token).encode()):
-                return True
-            self.reply(401, {"error": "Missing or wrong access token"})
-            return False
+        def address(self):
+            # On Cloud Run the front end appends the real client address; elsewhere the header can be forged.
+            forwarded = self.headers.get("X-Forwarded-For", "") if os.environ.get("K_SERVICE") else ""
+            return forwarded.split(",")[-1].strip() or self.client_address[0]
+
+        def body(self):
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length > MAX_REQUEST_BYTES:
+                raise ApiError(413, "Bad request size")
+            if length < 0:
+                raise ApiError(400, "Bad request size")
+            try:
+                data = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError as exc:
+                raise ApiError(400, "Expected a JSON object") from exc
+            if not isinstance(data, dict):
+                raise ApiError(400, "Expected a JSON object")
+            return data
 
         def do_OPTIONS(self):
             self.send_response(204)
             self.cors()
             self.end_headers()
 
-        def do_GET(self):
-            if self.path.split("?")[0] == "/health":
-                return self.reply(200, {"ok": True})
-            if not self.authorized():
-                return
-            patient_id, rest = self.route()
-            if patient_id is None or rest not in ([], ["procedure"]):
-                return self.reply(404, {"error": "Not found"})
-            record = store.latest(patient_id)
-            if record is None:
-                return self.reply(404, {"error": "Unknown patient: " + patient_id})
-            self.reply(200, record["plan"] if rest else record)
-
-        def do_PUT(self):
-            if not self.authorized():
-                return
-            patient_id, rest = self.route()
-            if patient_id is None or rest:
-                return self.reply(404, {"error": "Not found"})
+        def handle_api(self):
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                length = -1
-            if length <= 0 or length > MAX_REQUEST_BYTES:
-                return self.reply(413 if length > MAX_REQUEST_BYTES else 400, {"error": "Bad request size"})
-            try:
-                body = json.loads(self.rfile.read(length))
-                base_version, plan = body["base_version"], body["plan"]
-                if not isinstance(base_version, int) or not isinstance(plan, dict):
-                    raise ValueError
-            except (ValueError, KeyError, TypeError):
-                return self.reply(400, {"error": "Expected {base_version, plan}"})
-            status, payload = store.save(patient_id, base_version, plan, fill, body.get("updated_by", "nurse"))
+                status, payload = self.dispatch(self.command, [p for p in self.path.split("?")[0].split("/") if p])
+            except ApiError as exc:
+                status, payload = exc.status, {"error": exc.message}
+            except Exception as exc:  # noqa: BLE001 - never leak details or drop the connection
+                print("Unhandled " + type(exc).__name__ + " in " + self.command, flush=True)
+                status, payload = 500, {"error": "Server error"}
             self.reply(status, payload)
+
+        do_GET = do_PUT = do_POST = do_DELETE = handle_api
+
+        def dispatch(self, method, parts):
+            if method == "GET" and parts == ["health"]:
+                return 200, {"ok": True}
+            if not parts or parts[0] != "api":
+                raise ApiError(404, "Not found")
+            route = (method, *parts[1:])
+            # Open to everyone: signing in, starting a pairing, using an invite.
+            if route == ("POST", "auth", "nurse"):
+                return 200, accounts.sign_in(self.body(), self.address())
+            if route == ("POST", "pairing", "headset"):
+                return 200, accounts.start_pairing(self.body(), self.address(), self.bearer())
+            if route == ("GET", "pairing", "headset"):
+                return 200, accounts.pairing_status(self.bearer())
+            if route == ("POST", "invites", "preview"):
+                return 200, accounts.preview_invite(self.body(), self.address())
+            if route == ("POST", "invites", "accept"):
+                return 200, accounts.accept_invite(self.body(), self.address())
+
+            who = accounts.principal(self.bearer())
+            if route == ("POST", "auth", "sign-out"):
+                return 200, accounts.sign_out(who)
+            if route == ("GET", "me", "patients"):
+                return 200, accounts.nurse_patients(who)
+            if len(parts) == 3 and parts[1] == "admin" and method == "POST":
+                if who["kind"] != "admin":
+                    raise ApiError(403, "Admin only")
+                if parts[2] == "nurses":
+                    return 200, accounts.add_nurse(self.body())
+                if parts[2] == "patients":
+                    return 200, accounts.add_patient(self.body(), create_plan)
+            if len(parts) >= 3 and parts[1] == "patients" and PATIENT_ID.match(parts[2]):
+                return self.patient(method, who, parts[2], parts[3:])
+            raise ApiError(404, "Not found")
+
+        def patient(self, method, who, patient_id, rest):
+            accounts.require_read(who, patient_id)
+            if method == "GET" and rest in (["plan"], ["plan", "procedure"]):
+                record = store.latest(patient_id)
+                if record is None:
+                    raise ApiError(404, "Unknown patient: " + patient_id)
+                return 200, record["plan"] if len(rest) == 2 else record
+            if method == "PUT" and rest == ["plan"]:
+                accounts.require_write(who, patient_id)
+                body = self.body()
+                base_version, plan = body.get("base_version"), body.get("plan")
+                if not isinstance(base_version, int) or isinstance(base_version, bool) or not isinstance(plan, dict):
+                    raise ApiError(400, "Expected {base_version, plan}")
+                updated_by = "nurse" if who["kind"] == "nurse" else body.get("updated_by", "nurse")
+                return store.save(patient_id, base_version, plan, fill, updated_by)
+            if method == "GET" and not rest:
+                return 200, accounts.summary(patient_id)
+            if rest[:1] in (["headset"], ["devices"], ["invites"]):
+                accounts.require_nurse(who, patient_id)
+                if method == "GET" and rest == ["devices"]:
+                    return 200, accounts.devices(patient_id)
+                if method == "DELETE" and len(rest) == 2 and rest[0] == "devices" and re.fullmatch(r"[0-9a-f]{16}", rest[1]):
+                    return 200, accounts.remove_devices(patient_id, device_id=rest[1])
+                if method == "POST" and rest == ["headset"]:
+                    return 200, accounts.claim_headset(who, patient_id, self.body())
+                if method == "DELETE" and rest == ["headset"]:
+                    return 200, accounts.remove_devices(patient_id, "headset")
+                if method == "POST" and rest == ["invites"]:
+                    return 200, accounts.create_invite(who, patient_id)
+            raise ApiError(404, "Not found")
 
     return ThreadingHTTPServer((host, port), Handler)
 
@@ -658,14 +815,16 @@ def main():
     args = parser.parse_args()
 
     store = FirestoreStore() if args.store == "firestore" else SqliteStore(args.db)
-    store.seed("james", demo_plan(), reset=args.reset_demo)
+    store.seed(DEMO_PATIENT, demo_plan(), reset=args.reset_demo)
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     model = os.environ.get("CARE_PLAN_MODEL", DEFAULT_MODEL).strip()
     token = os.environ.get("CARE_PLAN_TOKEN", "").strip()
+    admin_token = os.environ.get("CARE_PLAN_ADMIN_TOKEN", "").strip()
     fill = (lambda items: gemini_fill(items, api_key, model)) if api_key else (lambda items: {})
-    server = create_server(args.host, args.port, store, fill, token)
+    server = create_server(args.host, args.port, store, fill, token, admin_token)
     print(f"Care-plan server on port {args.port}, storage: {args.store}", flush=True)
-    print("Access token: " + ("required" if token else "off (CARE_PLAN_TOKEN not set)"), flush=True)
+    print("Demo token: " + ("required" if token else "off (CARE_PLAN_TOKEN not set, the demo patient is open)"), flush=True)
+    print("Admin token: " + ("set" if admin_token else "not set (manage.py cannot add nurses or patients)"), flush=True)
     print("AI fill for Watch-out items: " + (model if api_key else "off (GEMINI_API_KEY not set, plain fallback)"), flush=True)
     try:
         server.serve_forever()

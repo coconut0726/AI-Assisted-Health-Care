@@ -1,21 +1,23 @@
-import type { ActionProcedure, PlanVersion } from '@/model/types';
+import type { ActionProcedure, PatientInfo, PlanVersion } from '@/model/types';
 import burn from './burn_action_requirements.json';
 
 // Demo people (same as the Figma "Mobile" page and the old Mobile/ web demo).
 export const NURSE = { name: 'Nurse Lee', unit: 'Burn Unit', initials: 'NL' };
 
-export const PATIENT = {
-  id: 'james',
+/** The demo patient. Always open without a sign-in or pairing, and never mixed with real patients. */
+export const DEMO_PATIENT_ID = 'james';
+
+export const demoPatient: PatientInfo = {
+  id: DEMO_PATIENT_ID,
   name: 'James Carter',
-  firstName: 'James',
-  initials: 'JC',
-  frequency: 'once a day',
-  discharged: 'Discharged Sep 28 · Week 2 at home',
+  note: 'Discharged Sep 28 · Week 2 at home',
+  nurse_name: NURSE.name,
+  procedure_title: 'Burn Dressing Change',
 };
 
 export const OTHER_PATIENTS = [
-  { initials: 'AR', name: 'Aisha Rahman', procedure: 'Subcutaneous Injection', meta: 'Discharged Oct 6 · Week 1 at home' },
-  { initials: 'TB', name: 'Tom Becker', procedure: 'Surgical Drain Care', meta: 'Recorded today · not yet discharged', flag: 'Instruction needs review' },
+  { name: 'Aisha Rahman', procedure: 'Subcutaneous Injection', meta: 'Discharged Oct 6 · Week 1 at home' },
+  { name: 'Tom Becker', procedure: 'Surgical Drain Care', meta: 'Recorded today · not yet discharged', flag: 'Instruction needs review' },
 ];
 
 /**
@@ -97,7 +99,7 @@ function demoPlan(): ActionProcedure {
 
 export function demoVersion(): PlanVersion {
   return {
-    patient_id: PATIENT.id,
+    patient_id: DEMO_PATIENT_ID,
     version: 1,
     updated_at: new Date().toISOString(),
     updated_by: 'ai',

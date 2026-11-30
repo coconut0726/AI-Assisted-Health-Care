@@ -1,17 +1,31 @@
-import { useFocusEffect } from 'expo-router';
+import { Redirect, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { NURSE } from '@/data/demo';
+import { DEMO_PATIENT_ID } from '@/data/demo';
 import { SafetyRules, StepList, SuppliesCard } from '@/features/CarePlan';
 import { ComingSoon, PlanStatus, stepNames } from '@/features/status';
-import { usePlan } from '@/store/PlanStore';
+import { PlanProvider, usePlan } from '@/store/PlanStore';
+import { useSession } from '@/store/Session';
 import { Banner, Body, Icon, Nav, Screen, Segmented, T } from '@/ui/components';
 import { color, shadowUp } from '@/ui/theme';
 
 // P1 Care Steps and P2 Safety Rules (read-only), with the bottom tab bar.
-export default function PatientInstruction() {
-  const { current, reload, mode } = usePlan();
+// /patient?demo=1 shows the demo (James); /patient shows the patient this phone has joined.
+export default function PatientHome() {
+  const { demo } = useLocalSearchParams<{ demo?: string }>();
+  const { session } = useSession();
+  const patientId = demo ? DEMO_PATIENT_ID : session?.kind === 'patient' ? session.patient.id : null;
+  if (!patientId) return <Redirect href="/" />;
+  return (
+    <PlanProvider patientId={patientId}>
+      <PatientInstruction />
+    </PlanProvider>
+  );
+}
+
+function PatientInstruction() {
+  const { current, patient, reload, mode } = usePlan();
   const [tab, setTab] = useState<'instruction' | 'feedback'>('instruction');
   const [view, setView] = useState<'steps' | 'rules'>('steps');
 
@@ -22,8 +36,9 @@ export default function PatientInstruction() {
     }, [mode, reload]),
   );
 
-  if (!current) return <Screen><PlanStatus /></Screen>;
+  if (!current || !patient) return <Screen><PlanStatus /></Screen>;
   const { plan } = current;
+  const nurse = patient.nurse_name || 'your nurse';
   const changed = current.updated_by === 'nurse' ? current.changed_step_ids : [];
   const when = new Date(current.updated_at);
   const time = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -31,7 +46,7 @@ export default function PatientInstruction() {
 
   return (
     <Screen>
-      <Nav title="My Care Plan" sub={`${plan.procedure_title} · from ${NURSE.name}`} large />
+      <Nav title="My Care Plan" sub={`${plan.procedure_title} · from ${nurse}`} large back />
       {tab === 'feedback' ? (
         <ComingSoon what="Feedback from your nurse" />
       ) : (
@@ -45,7 +60,7 @@ export default function PatientInstruction() {
           {view === 'steps' ? (
             <>
               {changed.length > 0 && (
-                <Banner tone="lav">{`${NURSE.name} updated your instructions ${day} at ${time} — ${stepNames(plan, changed)} changed.`}</Banner>
+                <Banner tone="lav">{`${patient.nurse_name || 'Your nurse'} updated your instructions ${day} at ${time} — ${stepNames(plan, changed)} changed.`}</Banner>
               )}
               <SuppliesCard plan={plan} />
               <StepList

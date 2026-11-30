@@ -26,7 +26,10 @@ namespace AHC.VR
         [Tooltip("Load the latest plan the nurse saved on the phone. The procedure JSON above is used until it arrives, and when the server and the offline copy are both unavailable.")]
         public bool loadFromCloud = true;
         public string cloudUrl = "https://care-plan-751280443418.us-east1.run.app";
+        [Tooltip("The demo patient. Opens without pairing.")]
         public string patientId = "james";
+        [Tooltip("Start with the entry screens: pair this headset with a patient, or try the demo. Off: go straight to the demo.")]
+        public bool showEntry = true;
         public ActionRequirementSession Session { get; private set; }
         public AfterStepCamera CameraSource { get; private set; }
         public string Status { get; private set; }
@@ -34,6 +37,11 @@ namespace AHC.VR
         public string LastProvider { get; private set; }
         /// <summary>Where the current plan came from, for the panel ("Cloud plan v3", "Bundled: …").</summary>
         public string PlanSource { get; private set; }
+        /// <summary>The patient this headset is paired with, while their plan is open. Null in the demo.</summary>
+        public PairedPatient Patient { get; private set; }
+        public CloudPlan Plan { get; private set; }
+        /// <summary>The server ended this headset's pairing; the saved plan has been removed.</summary>
+        public event Action Unpaired;
         public string CloudError { get; private set; }
         public bool CloudLoading { get; private set; }
         public string ReportPath { get; private set; }
@@ -51,7 +59,23 @@ namespace AHC.VR
         {
             CameraSource = GetComponent<AfterStepCamera>();
             Load(procedureJson);
+            if (loadFromCloud && !showEntry) ReloadFromCloud();
+        }
+
+        /// <summary>Opens the James Carter demo: the bundled plan first, then the cloud version.</summary>
+        public void OpenDemo()
+        {
+            Patient = null;
+            Load(procedureJson);
             if (loadFromCloud) ReloadFromCloud();
+        }
+
+        /// <summary>Opens the paired patient's plan. The bundled demo plan is never used for a real patient.</summary>
+        public void OpenPatient(PairedPatient paired)
+        {
+            Patient = paired;
+            LoadText(null, null);
+            ReloadFromCloud();
         }
         void OnDisable() { Cancel(); Session?.RefreshAfterPause(); _polling.Stop(); Save(); }
         void OnDestroy() { _cancellation?.Cancel(); _cancellation?.Dispose(); }
@@ -66,6 +90,7 @@ namespace AHC.VR
         }
         public void Load(TextAsset asset)
         {
+            if (Patient != null) return; // the bundled cases belong to the demo
             procedureJson = asset;
             _cloudRequest++; // a pending cloud reply must not replace a case picked by hand
             LoadText(asset == null ? null : asset.text, asset == null ? null : "Bundled: " + asset.name);
@@ -74,9 +99,10 @@ namespace AHC.VR
         void LoadText(string json, string source)
         {
             Cancel(); Started = false; Paused = false; _polling.Stop();
-            Session = null; LoadError = null; ReportPath = null; SkippedActionNotice = null; PlanSource = source;
+            Session = null; LoadError = null; ReportPath = null; SkippedActionNotice = null; PlanSource = source; Plan = null;
             try
             {
+                if (json == null && Patient != null) throw new ArgumentException("The care plan has not loaded yet.");
                 if (json == null) throw new ArgumentException("Assign an Action-flow procedure JSON.");
                 Session = new ActionRequirementSession(ActionProcedureJson.Parse(json));
                 Status = "Ready. Begin the procedure to start phase-aware checks.";
@@ -92,14 +118,24 @@ namespace AHC.VR
         {
             if (Started) return;
             int request = ++_cloudRequest;
+            var patient = Patient;
             CloudLoading = true; CloudError = null; Changed?.Invoke();
             try
             {
-                var plan = await CarePlanCloud.FetchAsync(cloudUrl, patientId, CarePlanCloud.LoadToken(), destroyCancellationToken);
+                var plan = await CarePlanCloud.FetchAsync(cloudUrl, patient?.PatientId ?? patientId, patient?.Token ?? CarePlanCloud.LoadToken(), destroyCancellationToken);
                 if (request != _cloudRequest || Started || this == null) return;
                 LoadText(plan.ProcedureJson, plan.Label);
+                Plan = plan;
             }
             catch (OperationCanceledException) { }
+            catch (CarePlanServerException e) when (patient != null && e.Code == 401) // only a clear "unpaired", not a wrong URL
+            {
+                if (request != _cloudRequest || this == null) return;
+                HeadsetPairing.Clear();
+                Patient = null;
+                LoadText(null, null);
+                Unpaired?.Invoke();
+            }
             catch (Exception e)
             {
                 if (request != _cloudRequest || this == null) return;
@@ -115,7 +151,9 @@ namespace AHC.VR
         {
             if (Session == null) return;
             Started = true; Paused = false;
-            ReportPath = Path.Combine(Application.persistentDataPath, "ActionFlowReports", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_" + Session.RunId + ".json");
+            string folder = Path.Combine(Application.persistentDataPath, "ActionFlowReports");
+            if (Patient != null) folder = Path.Combine(folder, Patient.PatientId); // never in one folder with the demo or another patient
+            ReportPath = Path.Combine(folder, DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_" + Session.RunId + ".json");
             _polling.Start(Time.realtimeSinceStartupAsDouble, Interval);
             Status = PhaseHint(); Save(); Changed?.Invoke();
         }
@@ -214,7 +252,7 @@ namespace AHC.VR
         public void Restart()
         {
             Save(); Cancel(); Session.Restart(); Started = false; Paused = false; ReportPath = null; SkippedActionNotice = null; _polling.Stop(); Status = "New run ready."; Changed?.Invoke();
-            if (loadFromCloud && PlanSource != null && PlanSource.StartsWith("Cloud")) ReloadFromCloud(); // pick up the nurse's latest edits
+            if (Patient != null || loadFromCloud && PlanSource != null && PlanSource.StartsWith("Cloud")) ReloadFromCloud(); // pick up the nurse's latest edits
         }
         public void TogglePause()
         { Cancel(); Paused = !Paused; if (Paused) Session.RefreshAfterPause(); _polling.Stop(); Status = Paused ? "Paused." : PhaseHint(); Changed?.Invoke(); }
@@ -225,6 +263,7 @@ namespace AHC.VR
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(ReportPath));
                 File.WriteAllText(ReportPath, ActionProcedureJson.Serialize(new { procedure = Session.Procedure, plan_source = PlanSource,
+                    demo = Patient == null, patient_id = Patient?.PatientId ?? (Plan != null ? patientId : null), plan_version = Plan?.Version,
                     run_id = Session.RunId, phase = Session.Phase.ToString(), current_action_id = Session.CurrentAction.action_id,
                     manual_completion_confirmed = Session.ActionCompletionConfirmed,
                     provider = LastProvider, history = Session.History.Where(h => h.run_id == Session.RunId).ToArray(),

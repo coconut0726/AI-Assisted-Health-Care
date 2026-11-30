@@ -84,6 +84,46 @@ export interface ActionProcedure {
   supplies?: SupplyItem[];
 }
 
+/** A patient as the server describes it. */
+export interface PatientInfo {
+  id: string;
+  name: string;
+  /** For example "Discharged Oct 6 · Week 1 at home". */
+  note: string;
+  nurse_name: string;
+  procedure_title: string;
+}
+
+export interface NursePatient extends PatientInfo {
+  needs_review: boolean;
+  headset_paired: boolean;
+}
+
+export interface Nurse {
+  id: string;
+  name: string;
+  unit: string;
+}
+
+export interface Device {
+  id: string;
+  name: string;
+  /** Unix seconds. */
+  paired_at: number;
+  paired_by: string;
+}
+
+export interface Devices {
+  headset: Device | null;
+  phones: Device[];
+}
+
+export interface InvitePreview {
+  name: string;
+  procedure_title: string;
+  nurse_name: string;
+}
+
 /** One stored version of a patient's care plan, as the server returns it. */
 export interface PlanVersion {
   patient_id: string;

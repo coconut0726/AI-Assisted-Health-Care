@@ -59,3 +59,38 @@ The server stores every version. The phone only reads the latest and writes a ne
 - `PUT /api/patients/:id/plan` with `{ base_version, plan, updated_by? }` checks the plan (rules above), asks the AI to fill in new Watch-out items and supply `itemId` / `keywords`, stores it as `version + 1` and returns the new `PlanVersion`. `updated_by` accepts `"ai"` (Unity publication) or `"nurse"` (default for existing phone clients). It is a source label, not an authorization or review decision: publishing does not clear expert-review flags. If `base_version` is not the latest, it answers `409`. Unknown patients return `404`.
 - `changed_step_ids` lists the steps that differ from the previous version. The patient app marks them "Updated".
 - The headset loads `plan` from the latest version at the start of a session.
+
+## Nurses, patients and devices
+
+The server gives every patient a random id and decides what each token may do (`CarePlanServer/accounts.py`). Phone and headset never match each other directly; both point at the same patient on the server.
+
+| Token | Who | May do |
+|---|---|---|
+| Demo (`CARE_PLAN_TOKEN`) | demo builds, Unity publisher | read and save `james` only |
+| Nurse session | signed-in nurse, 30 days | read and save assigned patients, pair headsets, invite phones |
+| Device | a paired headset or joined phone | read one patient's plan |
+| Admin (`CARE_PLAN_ADMIN_TOKEN`) | `manage.py` on a PC | add nurses and patients, read and save any plan. Never put it in an app build. |
+
+A patient that is not yours answers `404`, the same as one that does not exist. Only hashes of tokens and passwords are stored.
+
+| Request | Who | Result |
+|---|---|---|
+| `POST /api/auth/nurse` `{email, password}` | anyone | `{token, nurse}`. 5 wrong tries per email in 15 minutes. |
+| `POST /api/auth/sign-out` | nurse, device | ends the session, or leaves the patient |
+| `GET /api/me/patients` | nurse | assigned patients with `needs_review`, `headset_paired` |
+| `GET /api/patients/:id` | anyone allowed to read | name, note, nurse, plan title, version |
+| `GET /api/patients/:id/devices` | nurse | `{headset, phones}` |
+| `POST /api/pairing/headset` `{device_name}` | headset | `{code, secret, expires_in}`. The code lasts 5 minutes and works once. |
+| `GET /api/pairing/headset` (bearer = `secret`) | headset | `waiting`, `expired`, or `paired` with the patient. Once paired, `secret` is the headset's token. |
+| `POST /api/patients/:id/headset` `{code}` | nurse | pairs the headset. One per patient; a headset's earlier pairing ends. |
+| `DELETE /api/patients/:id/headset` | nurse | unpairs |
+| `POST /api/patients/:id/invites` | nurse | `{code}`, 24 hours, works once. A new one replaces an unused one. |
+| `POST /api/invites/preview`, `/accept` `{code}` | patient phone | who it is for, then `{token, patient}` |
+| `DELETE /api/patients/:id/devices/:device` | nurse | removes a joined phone or the headset |
+| `POST /api/admin/nurses`, `/api/admin/patients` | admin | used by `manage.py` |
+
+The QR code on N14 holds `ahc-invite:ABCD-2345`.
+
+**Headset.** A paired headset opens on "Is this the right patient?" before every session. It never uses the bundled demo plan for a real patient: without the server or a saved copy of that patient's plan it cannot start. On `401` it forgets the pairing and deletes the saved copy; pairing with someone else deletes it too. A headset that stays offline keeps its saved copy until it is online again. Reports of a paired patient go in `ActionFlowReports/<patient id>/` with `patient_id` and `plan_version`; demo reports stay in `ActionFlowReports/` with `demo: true`.
+
+**James Carter demo.** Always available on phone and headset without a sign-in or pairing. It never appears in a signed-in nurse's list, has no Devices tab, and cannot be paired or invited.

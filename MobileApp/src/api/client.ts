@@ -1,89 +1,128 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { demoVersion } from '@/data/demo';
+import { DEMO_PATIENT_ID, demoPatient, demoVersion } from '@/data/demo';
 import { changedStepIds } from '@/model/plan';
-import type { ActionProcedure, PlanVersion } from '@/model/types';
+import type { ActionProcedure, Devices, InvitePreview, Nurse, NursePatient, PatientInfo, PlanVersion } from '@/model/types';
 
-// Talks to the care-plan server on the Windows PC (planned, next to Tools/verification_bridge.py).
-// Set EXPO_PUBLIC_SERVER_URL, e.g. http://192.168.1.20:8770, to use it. Without it the app keeps the
-// plan on the phone so the screens can be tried in Expo Go before the server exists.
-//
-// Proposed endpoints (see docs/SCHEMA_mobile.md):
-//   GET /api/patients/:id/plan                      -> PlanVersion (latest)
-//   PUT /api/patients/:id/plan  { base_version, plan } -> PlanVersion (new version, or 409 if base_version is old)
-
+// Talks to the care-plan server (CarePlanServer/, see docs/SCHEMA_mobile.md).
+// Set EXPO_PUBLIC_SERVER_URL to use it. Without it only the James Carter demo works, kept on the phone.
 export const SERVER_URL = (process.env.EXPO_PUBLIC_SERVER_URL ?? '').replace(/\/$/, '');
-// Shared access token for the cloud server (CARE_PLAN_TOKEN there). It ships inside the app bundle,
-// so it only keeps strangers out of a demo; real patient data needs per-user sign-in.
-const SERVER_TOKEN = process.env.EXPO_PUBLIC_SERVER_TOKEN ?? '';
+
+// Opens the demo patient only. It ships inside the app bundle, so the server gives it nothing else.
+const DEMO_TOKEN = process.env.EXPO_PUBLIC_SERVER_TOKEN ?? '';
 
 export class ConflictError extends Error {}
+/** The server no longer accepts this sign-in or device: signed out, unpaired or expired. */
+export class SignedOutError extends Error {}
+
+async function request<T>(method: string, path: string, token = '', body?: unknown): Promise<T> {
+  if (!SERVER_URL) throw new Error('This build has no care-plan server. Only the demo works.');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(SERVER_URL + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new Error('Can’t reach the care-plan server. Check the internet connection.');
+  }
+  if (res.ok) return (await res.json()) as T;
+  const raw = await res.text();
+  let message = raw;
+  try {
+    message = (JSON.parse(raw) as { error?: string }).error ?? raw;
+  } catch {
+    // not JSON: show the text as is
+  }
+  if (res.status === 409) throw new ConflictError('The plan was changed somewhere else. Reload and try again.');
+  if (res.status === 401 && token && token !== DEMO_TOKEN) throw new SignedOutError(message);
+  throw new Error(message || `Server error ${res.status}`);
+}
+
+const patientPath = (id: string) => `/api/patients/${encodeURIComponent(id)}`;
+
+export const auth = {
+  signIn: (email: string, password: string) => request<{ token: string; nurse: Nurse }>('POST', '/api/auth/nurse', '', { email, password }),
+  signOut: (token: string) => request<unknown>('POST', '/api/auth/sign-out', token, {}),
+  patients: (token: string) => request<{ patients: NursePatient[] }>('GET', '/api/me/patients', token),
+  previewInvite: (code: string) => request<InvitePreview>('POST', '/api/invites/preview', '', { code }),
+  acceptInvite: (code: string, deviceName: string) =>
+    request<{ token: string; patient: PatientInfo }>('POST', '/api/invites/accept', '', { code, device_name: deviceName }),
+};
+
+export const devices = {
+  get: (token: string, id: string) => request<Devices>('GET', `${patientPath(id)}/devices`, token),
+  pairHeadset: (token: string, id: string, code: string) => request<Devices>('POST', `${patientPath(id)}/headset`, token, { code }),
+  unpairHeadset: (token: string, id: string) => request<Devices>('DELETE', `${patientPath(id)}/headset`, token),
+  invite: (token: string, id: string) => request<{ code: string; expires_in: number }>('POST', `${patientPath(id)}/invites`, token, {}),
+};
 
 export interface PlanApi {
   readonly mode: 'server' | 'on-device';
-  getPlan(patientId: string): Promise<PlanVersion>;
-  savePlan(patientId: string, baseVersion: number, plan: ActionProcedure): Promise<PlanVersion>;
-  reset?(patientId: string): Promise<PlanVersion>;
+  getPatient(): Promise<PatientInfo>;
+  getPlan(): Promise<PlanVersion>;
+  savePlan(baseVersion: number, plan: ActionProcedure): Promise<PlanVersion>;
+  reset?(): Promise<PlanVersion>;
 }
 
 class ServerApi implements PlanApi {
   readonly mode = 'server' as const;
-  constructor(private readonly base: string) {}
+  constructor(private readonly patientId: string, private readonly token: string) {}
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const auth: Record<string, string> = SERVER_TOKEN ? { Authorization: `Bearer ${SERVER_TOKEN}` } : {};
-    const res = await fetch(this.base + path, { ...init, headers: { 'Content-Type': 'application/json', ...auth, ...init?.headers } });
-    if (res.status === 401) throw new Error('The server refused the access token. Check EXPO_PUBLIC_SERVER_TOKEN.');
-    if (res.status === 409) throw new ConflictError('The plan was changed somewhere else. Reload and try again.');
-    if (!res.ok) throw new Error(`Server error ${res.status}: ${await res.text()}`);
-    return (await res.json()) as T;
+  async getPatient() {
+    return this.patientId === DEMO_PATIENT_ID ? demoPatient : request<PatientInfo>('GET', patientPath(this.patientId), this.token);
   }
 
-  getPlan(patientId: string) {
-    return this.request<PlanVersion>(`/api/patients/${encodeURIComponent(patientId)}/plan`);
+  getPlan() {
+    return request<PlanVersion>('GET', `${patientPath(this.patientId)}/plan`, this.token);
   }
 
-  savePlan(patientId: string, baseVersion: number, plan: ActionProcedure) {
-    return this.request<PlanVersion>(`/api/patients/${encodeURIComponent(patientId)}/plan`, {
-      method: 'PUT',
-      body: JSON.stringify({ base_version: baseVersion, plan }),
-    });
+  savePlan(baseVersion: number, plan: ActionProcedure) {
+    return request<PlanVersion>('PUT', `${patientPath(this.patientId)}/plan`, this.token, { base_version: baseVersion, plan });
   }
 }
 
+/** The demo patient without a server. */
 class OnDeviceApi implements PlanApi {
   readonly mode = 'on-device' as const;
-  private key = (patientId: string) => `ahc.plan.${patientId}`;
+  private readonly key = `ahc.plan.${DEMO_PATIENT_ID}`;
 
-  async getPlan(patientId: string): Promise<PlanVersion> {
+  async getPatient() {
+    return demoPatient;
+  }
+
+  async getPlan(): Promise<PlanVersion> {
     try {
-      const raw = await AsyncStorage.getItem(this.key(patientId));
+      const raw = await AsyncStorage.getItem(this.key);
       if (raw) return JSON.parse(raw) as PlanVersion;
     } catch {
       // storage unavailable: fall back to the demo plan
     }
-    return this.reset(patientId);
+    return this.reset();
   }
 
-  async savePlan(patientId: string, baseVersion: number, plan: ActionProcedure): Promise<PlanVersion> {
-    const current = await this.getPlan(patientId);
+  async savePlan(baseVersion: number, plan: ActionProcedure): Promise<PlanVersion> {
+    const current = await this.getPlan();
     if (current.version !== baseVersion) throw new ConflictError('The plan was changed somewhere else. Reload and try again.');
     const next: PlanVersion = {
-      patient_id: patientId,
+      patient_id: DEMO_PATIENT_ID,
       version: current.version + 1,
       updated_at: new Date().toISOString(),
       updated_by: 'nurse',
       plan,
       changed_step_ids: changedStepIds(current.plan, plan),
     };
-    await AsyncStorage.setItem(this.key(patientId), JSON.stringify(next)).catch(() => undefined);
+    await AsyncStorage.setItem(this.key, JSON.stringify(next)).catch(() => undefined);
     return next;
   }
 
-  async reset(patientId: string): Promise<PlanVersion> {
+  async reset(): Promise<PlanVersion> {
     const v = demoVersion();
-    await AsyncStorage.setItem(this.key(patientId), JSON.stringify(v)).catch(() => undefined);
+    await AsyncStorage.setItem(this.key, JSON.stringify(v)).catch(() => undefined);
     return v;
   }
 }
 
-export const api: PlanApi = SERVER_URL ? new ServerApi(SERVER_URL) : new OnDeviceApi();
+/** The demo patient never uses a real sign-in, and a real patient never uses the demo token. */
+export function planApi(patientId: string, token: string): PlanApi {
+  if (patientId === DEMO_PATIENT_ID) return SERVER_URL ? new ServerApi(patientId, DEMO_TOKEN) : new OnDeviceApi();
+  return new ServerApi(patientId, token);
+}

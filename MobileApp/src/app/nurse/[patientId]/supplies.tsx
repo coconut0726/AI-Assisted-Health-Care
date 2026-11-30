@@ -1,7 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
-import { PATIENT } from '@/data/demo';
 import { PlanStatus } from '@/features/status';
 import { itemIdFor } from '@/model/plan';
 import type { ActionProcedure, SupplyItem } from '@/model/types';
@@ -25,7 +24,7 @@ export default function EditSupplies() {
 }
 
 function Editor({ patientId, plan }: { patientId: string; plan: ActionProcedure }) {
-  const { save } = usePlan();
+  const { save, patient } = usePlan();
   const [rows, setRows] = useState<Row[]>(() => (plan.supplies ?? []).map((s) => ({ key: `s${++seq}`, orig: s, name: s.displayName })));
   const [added, setAdded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -57,7 +56,7 @@ function Editor({ patientId, plan }: { patientId: string; plan: ActionProcedure 
 
   return (
     <Screen>
-      <Nav title="Edit Supplies" sub={`${PATIENT.name} · ${plan.procedure_title}`} back />
+      <Nav title="Edit Supplies" sub={[patient?.name, plan.procedure_title].filter(Boolean).join(' · ')} back />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Body>
           <View style={styles.why}>

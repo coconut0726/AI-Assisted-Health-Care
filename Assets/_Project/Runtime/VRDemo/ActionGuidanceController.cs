@@ -28,10 +28,12 @@ namespace AHC.VR
         readonly Dictionary<string, TextMeshProUGUI> _labels = new();
         readonly List<Button> _confirmationButtons = new();
         readonly List<Button> _conditionalButtons = new();
+        ActionEntryFlow _entry;
 
         void Start()
         {
             _care = GetComponent<ActionGuidanceSession>(); _care.Changed += MarkDirty;
+            _entry = new ActionEntryFlow(_care, MarkDirty);
             var rig = FindAnyObjectByType<OVRCameraRig>();
             _head = rig != null && rig.centerEyeAnchor != null ? rig.centerEyeAnchor : Camera.main != null ? Camera.main.transform : transform;
 #if UNITY_EDITOR
@@ -57,11 +59,17 @@ namespace AHC.VR
             canvas.gameObject.AddComponent<GraphicRaycaster>(); _hud = (RectTransform)canvas.transform;
             Refresh();
         }
-        void OnDestroy() { if (_care != null) _care.Changed -= MarkDirty; }
+        void OnDestroy() { if (_care != null) _care.Changed -= MarkDirty; _entry?.Dispose(); }
         void MarkDirty() => _dirty = true;
         void Update()
         {
             if (_care == null) return;
+            if (_entry.Active)
+            {
+                _entry.Tick();
+                if (_dirty) Refresh();
+                return;
+            }
             var kb = Keyboard.current;
             if (OVRInput.GetDown(OVRInput.Button.One) || (kb != null && kb.spaceKey.wasPressedThisFrame))
             { if (!_care.Started) _care.Begin(); else if (_care.Session?.CanAdvance == true) _care.Next(); else _care.VerifyNow(); }
@@ -78,7 +86,15 @@ namespace AHC.VR
         {
             _dirty = false;
             var session = _care.Session;
-            string key = session == null ? _care.LoadError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable;
+            if (_entry.Active)
+            {
+                string entryKey = _entry.LayoutKey;
+                if (entryKey == _layoutKey) return;
+                _layoutKey = entryKey; _status = null; ClearPanel();
+                _entry.Build(_hud);
+                return;
+            }
+            string key = session == null ? _care.LoadError + _care.CloudLoading + _care.CloudError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable;
             if (key != _layoutKey || _status == null) { _layoutKey = key; Build(); }
             if (_status == null) return;
             _status.text = (_care.Paused ? "PAUSED · " : "") + _care.Status + "\n" + (_care.LastProvider ?? "Qwen / selected project backend") +
@@ -98,38 +114,45 @@ namespace AHC.VR
                 pair.Value.color = result?.status == ActionRequirementSession.Yes ? Theme.PrimaryDark : result?.status == ActionRequirementSession.No ? Theme.Red : Theme.Muted;
             }
         }
+        void ClearPanel() { Ui.Clear(_hud); _labels.Clear(); _confirmationButtons.Clear(); _conditionalButtons.Clear(); _next = _completeManually = _checkNow = null; }
         void Build()
         {
-            Ui.Clear(_hud); _labels.Clear(); _confirmationButtons.Clear(); _conditionalButtons.Clear(); _next = _completeManually = _checkNow = null;
+            ClearPanel();
             var panel = Ui.Card(_hud, "Phase-aware guidance", 1020, Theme.Panel, new RectOffset(28, 28, 24, 24), 10);
             Ui.Place(panel.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, 1020);
             Ui.PillRow(panel.transform, "ACTION REQUIREMENTS · 1 s polling slots", Theme.PrimaryDark, Theme.PrimaryBg);
-            if (_care.Session == null) { _status = Ui.Text(panel.transform, _care.LoadError, 20, Theme.Red); return; }
+            if (_care.Session == null)
+            {
+                _status = Ui.Text(panel.transform, _care.LoadError, 20, Theme.Red);
+                if (_care.showEntry) Ui.Button(panel.transform, "Start screen", false, _entry.GoToStart);
+                return;
+            }
             var s = _care.Session;
-            Ui.Text(panel.transform, s.Procedure.procedure_title, 26, Theme.Text, true);
+            Ui.Text(panel.transform, (_care.Patient != null ? _care.Patient.Name + " · " : "") + s.Procedure.procedure_title, 26, Theme.Text, true);
             if (!string.IsNullOrEmpty(_care.SkippedActionNotice))
                 Ui.Note(panel.transform, _care.SkippedActionNotice, Theme.PrimaryDark, Theme.PrimaryBg);
             if (!_care.Started)
             {
                 Ui.Text(panel.transform, (_care.PlanSource ?? "") + (_care.CloudLoading ? " · checking the cloud…" : ""), 15, Theme.Muted);
                 if (!string.IsNullOrEmpty(_care.CloudError))
-                    Ui.Note(panel.transform, "Cloud plan unavailable, using the bundled plan: " + _care.CloudError, Theme.Amber, Theme.AmberBg);
+                    Ui.Note(panel.transform, (_care.Patient != null ? "Care plan not refreshed: " : "Cloud plan unavailable, using the bundled plan: ") + _care.CloudError, Theme.Amber, Theme.AmberBg);
                 Ui.Text(panel.transform, "Task goal: " + s.Procedure.task_goal, 19, Theme.Text);
                 Ui.Text(panel.transform, "Image checks: preconditions → visible results and spatial rules. Actions without an image completion check require operator confirmation. Unknown never unlocks Next.", 17, Theme.Muted);
                 var cases = Ui.Row(panel.transform, "Examples", 8);
-                foreach (var asset in _care.examples.Where(a => a != null))
+                foreach (var asset in _care.examples.Where(a => a != null && _care.Patient == null))
                 {
                     var local = asset;
                     Ui.Button(cases.transform, asset.name.Replace("_action_requirements", "").Replace("_", " "), false, () => _care.Load(local));
                 }
                 if (_care.loadFromCloud) Ui.Button(cases.transform, "Cloud plan", false, _care.ReloadFromCloud);
+                if (_care.showEntry) Ui.Button(cases.transform, "Start screen", false, _entry.GoToStart);
                 Ui.Button(panel.transform, "Begin", true, _care.Begin, "A");
             }
             else if (s.Completed)
             {
                 Ui.Note(panel.transform, "All Actions finished. Model confirmations and operator confirmations remain distinguishable in the history.", Theme.PrimaryDark, Theme.PrimaryBg);
                 Ui.Text(panel.transform, _care.ReportPath ?? "", 14, Theme.Muted);
-                Ui.Button(panel.transform, "New run", true, _care.Restart);
+                Ui.Button(panel.transform, "New run", true, _entry.NewRun);
             }
             else
             {

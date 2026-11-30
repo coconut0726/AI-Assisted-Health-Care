@@ -22,13 +22,23 @@ namespace HomeCare.Procedures.Actions
         public string Label => $"Cloud plan v{Version}" + (UpdatedBy == "nurse" ? " · edited by nurse" : "") + (FromCache ? " · offline copy" : "");
     }
 
+    /// <summary>The care-plan server answered with an error.</summary>
+    public sealed class CarePlanServerException : InvalidOperationException
+    {
+        public readonly long Code;
+        public CarePlanServerException(long code, string message) : base(message) { Code = code; }
+        /// <summary>This headset may not read this patient (unpaired, wrong token): never use a saved copy instead.</summary>
+        public bool Refused => Code == 401 || Code == 403 || Code == 404;
+    }
+
     /// <summary>
     /// Reads the latest care plan the nurse saved on the phone (GET /api/patients/:id/plan, see docs/SCHEMA_mobile.md).
     /// The last good plan is cached under persistentDataPath so a session can still start offline.
     /// </summary>
     public static class CarePlanCloud
     {
-        /// <summary>Resources path of the access token file. The file is git-ignored; set it with AHC → Cloud Plan → Set Access Token.</summary>
+        /// <summary>Resources path of the demo token file. It only opens the demo patient; a paired headset has its own token
+        /// (HeadsetPairing). The file is git-ignored; set it with AHC → Cloud Plan → Set Access Token.</summary>
         public const string TokenResource = "CarePlanCloudToken";
 
         public static string LoadToken()
@@ -46,14 +56,16 @@ namespace HomeCare.Procedures.Actions
         {
             try
             {
-                string raw = await GetAsync(baseUrl.TrimEnd('/') + "/api/patients/" + Uri.EscapeDataString(patientId) + "/plan", token, cancellation);
+                string raw = await SendAsync("GET", baseUrl, "/api/patients/" + Uri.EscapeDataString(patientId) + "/plan", token, null, cancellation);
                 var plan = Parse(raw, false);
+                if (plan.PatientId != patientId) throw new InvalidOperationException("The server sent another patient's plan.");
                 ActionProcedureJson.Parse(plan.ProcedureJson); // reject a plan the session could not run, keep the cache
                 Directory.CreateDirectory(Path.GetDirectoryName(CachePath(patientId)));
                 File.WriteAllText(CachePath(patientId), raw);
                 return plan;
             }
             catch (OperationCanceledException) { throw; }
+            catch (CarePlanServerException e) when (e.Refused) { throw; }
             catch (Exception e)
             {
                 var cached = LoadCached(patientId);
@@ -66,6 +78,12 @@ namespace HomeCare.Procedures.Actions
         {
             try { return File.Exists(CachePath(patientId)) ? Parse(File.ReadAllText(CachePath(patientId)), true) : null; }
             catch (Exception) { return null; }
+        }
+
+        public static void DeleteCached(string patientId)
+        {
+            try { File.Delete(CachePath(patientId)); }
+            catch (IOException e) { Debug.LogWarning("Could not remove a saved care plan: " + e.Message); }
         }
 
         static CloudPlan Parse(string raw, bool fromCache)
@@ -83,11 +101,17 @@ namespace HomeCare.Procedures.Actions
             };
         }
 
-        static async Task<string> GetAsync(string url, string token, CancellationToken cancellation)
+        /// <summary>One request to the care-plan server; returns the reply or throws CarePlanServerException with the server's reason.</summary>
+        internal static async Task<string> SendAsync(string method, string baseUrl, string path, string token, string json, CancellationToken cancellation)
         {
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
+            if (!Uri.TryCreate((baseUrl ?? "").Trim().TrimEnd('/') + path, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
                 throw new ArgumentException("Configure a valid care-plan server URL in the Inspector.");
-            using var request = UnityWebRequest.Get(uri);
+            using var request = new UnityWebRequest(uri, method) { downloadHandler = new DownloadHandlerBuffer() };
+            if (json != null)
+            {
+                request.uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(json));
+                request.SetRequestHeader("Content-Type", "application/json");
+            }
             if (!string.IsNullOrEmpty(token)) request.SetRequestHeader("Authorization", "Bearer " + token);
             request.timeout = 20;
             var operation = request.SendWebRequest();
@@ -97,8 +121,10 @@ namespace HomeCare.Procedures.Actions
                 await Task.Yield();
             }
             if (request.result == UnityWebRequest.Result.Success) return request.downloadHandler.text;
-            if (request.responseCode == 401) throw new InvalidOperationException("The care-plan server refused the access token (AHC → Cloud Plan → Set Access Token).");
-            throw new InvalidOperationException($"Care-plan server HTTP {request.responseCode}: {request.error}");
+            if (request.responseCode == 0) throw new InvalidOperationException("Cannot reach the care-plan server: " + request.error);
+            string reason = null;
+            try { reason = (string)JObject.Parse(request.downloadHandler.text)["error"]; } catch (Exception) { }
+            throw new CarePlanServerException(request.responseCode, reason ?? $"Care-plan server HTTP {request.responseCode}: {request.error}");
         }
     }
 }

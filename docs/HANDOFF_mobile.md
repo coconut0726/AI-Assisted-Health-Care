@@ -196,3 +196,14 @@ Not built yet:
 - The headset loader: at session start, fetch `/api/patients/james/plan/procedure` from the Cloud Run URL with the token.
 - A patient-side "seen version" for the "Updated" banner.
 - Reports (N6–N9, P3–P4).
+
+## Pairing nurses, patients and headsets (2026-11-29)
+
+Branch `feature/patient-pairing`. Figma: Mobile page E1–E4 and N11–N14, XR page VE1–VE4.
+
+- Server: `CarePlanServer/accounts.py` and `manage.py`. Phone: see `MobileApp/README.md`. Headset: `ActionEntryFlow.cs`, `HeadsetPairing.cs` in the V3 scene.
+- Rules and API: `docs/SCHEMA_mobile.md`, "Nurses, patients and devices".
+- The James Carter demo opens on phone and headset without sign-in or pairing.
+- Checked on a local server: 44 server tests; the Expo web app (sign in, pair, invite, join, removed phone, demo); the V3 scene in the Editor (code, confirm, edit, offline copy, moving to another patient, unpairing, demo).
+- Not checked: iPhone (camera scan, keychain), Quest, and Firestore with the new account data. **Not deployed**: the cloud still runs the old server, so only the demo works there until it is redeployed.
+- Not built: forgot password, removing a joined phone from the app, report upload, recording in VR for a paired patient.

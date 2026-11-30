@@ -21,7 +21,7 @@ Browser preview on the Mac: `npx expo start --web`.
 
 Without a server, the care plan is stored on the phone and starts from the burn demo (`src/data/`). "Reset demo" on the first screen restores it.
 
-To use the care-plan server (Google Cloud Run, or a local copy on the PC; see `CarePlanServer/README.md`), start Expo with its address. The cloud also needs the access token:
+To use the care-plan server (Google Cloud Run, or a local copy on the PC; see `CarePlanServer/README.md`), start Expo with its address. `EXPO_PUBLIC_SERVER_TOKEN` opens the James Carter demo; nurses sign in and patients join with an invite:
 
 ```bash
 EXPO_PUBLIC_SERVER_URL=https://care-plan-xxxxx-ue.a.run.app EXPO_PUBLIC_SERVER_TOKEN=<token> npx expo start
@@ -34,13 +34,21 @@ The endpoints the app calls are listed in `src/api/client.ts` and `docs/SCHEMA_m
 | Figma | Route |
 |---|---|
 | S0 Splash | first launch, over any screen |
-| N1 Patients | `/nurse` |
+| E1 Welcome | `/` |
+| E2 Nurse Sign In | `/sign-in` |
+| E3 Scan Invite, E4 Confirm | `/join` |
+| N1 Patients | `/nurse` (signed-in nurse), `/nurse?demo=1` (demo) |
+| N11, N13 Devices | `/nurse/[patientId]`, Devices tab (not for the demo) |
+| N12 Pair Headset | `/nurse/[patientId]/pair` |
+| N14 Invite Patient | `/nurse/[patientId]/invite` |
 | N2 Care Steps, N3 Safety Rules, N5 Saved | `/nurse/[patientId]` (N5 = `?saved=1`) |
 | N4 / N4b Edit Action | `/nurse/[patientId]/action/[actionId]` |
 | N10 Edit Supplies | `/nurse/[patientId]/supplies` |
-| P1 Care Steps, P2 Safety Rules | `/patient` |
+| P1 Care Steps, P2 Safety Rules | `/patient` (joined phone), `/patient?demo=1` (demo) |
 
-Not built yet: feedback and weekly report (N6–N9, P3–P4), editing a safety rule or the "Call the nurse if" card (no Figma screen yet).
+The sign-in or invite is kept in the iPhone's keychain (`src/store/Session.tsx`). The demo needs neither and never uses them.
+
+Not built yet: forgot password, removing a joined phone, feedback and weekly report (N6–N9, P3–P4), editing a safety rule or the "Call the nurse if" card (no Figma screen yet).
 
 ## Checks
 

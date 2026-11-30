@@ -174,6 +174,20 @@ export function ActionBar({ children }: { children: ReactNode }) {
   return <View style={[s.actionBar, { paddingBottom: Math.max(16, insets.bottom) }]}>{children}</View>;
 }
 
+/** "Patient ........ Aisha Rahman" */
+export function Detail({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 12 }}>
+      <T size={14} c={color.muted}>
+        {label}
+      </T>
+      <T w="semibold" size={14} style={{ flex: 1, textAlign: 'right' }}>
+        {value}
+      </T>
+    </View>
+  );
+}
+
 export function Label({ children, c = color.muted }: { children: ReactNode; c?: string }) {
   return (
     <T w="semibold" size={12} c={c}>

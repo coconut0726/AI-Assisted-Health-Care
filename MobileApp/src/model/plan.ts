@@ -23,6 +23,10 @@ export function nurseCallAction(plan: ActionProcedure): ProcedureAction | undefi
   return allActions(plan).find((a) => a.notify_nurse);
 }
 
+export function initials(name: string): string {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+}
+
 export function sentenceCase(text: string): string {
   const t = text.trim();
   return t ? t[0].toUpperCase() + t.slice(1) : t;

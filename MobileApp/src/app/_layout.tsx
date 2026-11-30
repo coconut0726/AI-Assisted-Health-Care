@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { PlanProvider } from '@/store/PlanStore';
+import { SessionProvider } from '@/store/Session';
 import Splash, { splashSeen } from '@/ui/Splash';
 import { color } from '@/ui/theme';
 
@@ -29,13 +29,13 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <PlanProvider>
+      <SessionProvider>
         <View style={{ flex: 1, backgroundColor: color.bg }}>
           <StatusBar style="dark" />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg } }} />
           {showSplash && <Splash onDone={hideSplash} />}
         </View>
-      </PlanProvider>
+      </SessionProvider>
     </SafeAreaProvider>
   );
 }

@@ -24,6 +24,13 @@ namespace HomeCare.Guidance
         RectTransform _rect;
         Image _image;
         Color _baseColor;
+
+        /// <summary>Changes the button's resting colour (hover returns to it).</summary>
+        public void SetBaseColor(Color color)
+        {
+            _baseColor = color;
+            if (_image != null) _image.color = color;
+        }
         bool _armed = true, _rayHover;
         float _pressedAt = -1;
 

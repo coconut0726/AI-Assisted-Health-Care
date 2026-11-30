@@ -18,10 +18,23 @@ python -m unittest discover -s CarePlanServer -p "test_*.py"
 | Variable | Meaning |
 |---|---|
 | `CARE_PLAN_STORE` | `sqlite` (default) or `firestore` |
-| `CARE_PLAN_TOKEN` | When set, `/api` needs `Authorization: Bearer <token>`. The app sends `EXPO_PUBLIC_SERVER_TOKEN`. |
+| `CARE_PLAN_TOKEN` | Opens the demo patient `james` and nothing else. The app sends it as `EXPO_PUBLIC_SERVER_TOKEN`. Unset (local): the demo is open. |
+| `CARE_PLAN_ADMIN_TOKEN` | For `manage.py`. Unset: nurses and patients cannot be added. Never put it in an app build or in Unity's token window. |
 | `GEMINI_API_KEY` | Fills `error_type` / `violation_condition` for new Watch-out items. Without it a plain fallback is used. |
 | `CARE_PLAN_MODEL` | Gemini model, default `gemini-3.8-flash` |
 | `PORT` | Set by Cloud Run; locally 8770 |
+
+## Nurses and patients
+
+Permissions, pairing and invites are described in `docs/SCHEMA_mobile.md`. Add accounts with `manage.py`; it asks for the password:
+
+```bash
+export CARE_PLAN_ADMIN_TOKEN=...   # the same value the server has
+python CarePlanServer/manage.py add-nurse --server URL --email nurse@example.org --name "Nurse Lee" --unit "Burn Unit"
+python CarePlanServer/manage.py add-patient --server URL --name "Aisha Rahman" --note "Week 1 at home" --nurse nurse@example.org --plan CarePlanServer/seed/burn_action_requirements.json
+```
+
+Running `add-nurse` again for the same email sets a new password and signs out that nurse everywhere. Unity's publisher uses the demo token, so it can publish to `james` only.
 
 ## Deploy to Google Cloud (one time)
 
@@ -38,6 +51,7 @@ Secrets (the values never go into git or into the deploy command):
 ```bash
 printf '%s' "$GEMINI_API_KEY" | gcloud secrets create gemini-api-key --data-file=-
 python -c "import secrets; print(secrets.token_urlsafe(24), end='')" | gcloud secrets create care-plan-token --data-file=-
+python -c "import secrets; print(secrets.token_urlsafe(32), end='')" | gcloud secrets create care-plan-admin-token --data-file=-
 ```
 
 Let Cloud Run's service account read the secrets and use Firestore (`PROJECT_NUMBER` is shown by `gcloud projects describe PROJECT_ID`):
@@ -52,10 +66,10 @@ Deploy (also how to update it later):
 
 ```bash
 gcloud run deploy care-plan --source CarePlanServer --region us-east1 --allow-unauthenticated \
-  --max-instances 1 --set-secrets GEMINI_API_KEY=gemini-api-key:latest,CARE_PLAN_TOKEN=care-plan-token:latest
+  --max-instances 1 --set-secrets GEMINI_API_KEY=gemini-api-key:latest,CARE_PLAN_TOKEN=care-plan-token:latest,CARE_PLAN_ADMIN_TOKEN=care-plan-admin-token:latest
 ```
 
-The command prints the service URL, for example `https://care-plan-xxxxx-ue.a.run.app`. `--allow-unauthenticated` only opens the door to Cloud Run; every `/api` call still needs the token.
+The command prints the service URL, for example `https://care-plan-xxxxx-ue.a.run.app`. `--allow-unauthenticated` only opens the door to Cloud Run; `accounts.py` decides what each `/api` call may do.
 
 ## Point the app at it
 
@@ -76,4 +90,4 @@ The nurse app reads the same structured plan after a reload: preconditions appea
 
 ## Data and privacy
 
-Firestore layout: `patients/<id>` holds `latest_version`; `patients/<id>/versions/<n>` holds each version, with the plan as a JSON string. This setup is for demo data only. The shared token ships inside the app, so real patient data needs per-user sign-in and a compliant setup first.
+Firestore layout: `patients/<id>` holds `latest_version`; `patients/<id>/versions/<n>` holds each version, with the plan as a JSON string. `profiles`, `nurses`, `sessions`, `pairings` and `invites` hold the accounts. This setup is for made-up patients only: real patient data needs a compliant setup and approval first.

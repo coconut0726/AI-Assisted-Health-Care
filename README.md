@@ -44,6 +44,7 @@ V3 also adds a nurse review feature.
 
 1. **Generate and upload.** In **AHC → Requirement Generation**, generate the plan and choose **Save & publish to server…**. Check the server version, then publish. For an existing JSON, use **AHC → Cloud Plan → Publish JSON…**.
 2. **Nurse reviews.** Refresh the phone plan. Requirements appear under **Before**, **Done when**, **Watch out**, and **Safety Rules**. Edit as needed and choose **Save & sync** to save a new server version.
+   Publishing from Unity reaches the demo patient `james` only. Pairing a headset with another patient: `docs/SCHEMA_mobile.md`, "Nurses, patients and devices".
 3. **Load the reviewed version.** Open V3, select **Cloud plan** before **Begin**, and confirm **Cloud plan vN** matches the nurse's saved version. If loading fails, V3 can use an offline copy or the assigned local JSON; check the source label before starting.
 
 # V2: Hands-only care guidance (`VRGuidanceDemo_V2.unity`)

@@ -153,6 +153,36 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(find_action(saved["plan"], "A11")["notify_nurse"], True)
         self.assertEqual(self.call("GET", "/api/patients/james/plan")[1], saved)
 
+    def test_publish_without_mobile_fields_keeps_them(self):
+        _, v1, _ = self.call("GET", "/api/patients/james/plan")
+        plan = copy.deepcopy(v1["plan"])
+        del plan["supplies"]
+        del find_action(plan, "A11")["notify_nurse"]
+        status, saved, _ = self.call("PUT", "/api/patients/james/plan",
+                                     {"base_version": 1, "plan": plan, "updated_by": "ai"})
+        self.assertEqual((status, saved["plan"]["supplies"]), (200, v1["plan"]["supplies"]))
+        self.assertTrue(find_action(saved["plan"], "A11")["notify_nurse"])
+
+    def test_cleared_supplies_stay_cleared(self):
+        _, v1, _ = self.call("GET", "/api/patients/james/plan")
+        plan = v1["plan"]
+        plan["supplies"] = []
+        status, saved, _ = self.call("PUT", "/api/patients/james/plan", {"base_version": 1, "plan": plan})
+        self.assertEqual((status, saved["plan"]["supplies"]), (200, []))
+
+    def test_another_case_does_not_inherit_mobile_fields(self):
+        _, v1, _ = self.call("GET", "/api/patients/james/plan")
+        plan = copy.deepcopy(v1["plan"])
+        del plan["supplies"]
+        del find_action(plan, "A11")["notify_nurse"]
+        find_action(plan, "A11")["instruction"] = "Wash your hands again."
+        plan["instruction"] += " Another case."
+        status, saved, _ = self.call("PUT", "/api/patients/james/plan",
+                                     {"base_version": 1, "plan": plan, "updated_by": "ai"})
+        self.assertEqual(status, 200)
+        self.assertNotIn("supplies", saved["plan"])
+        self.assertNotIn("notify_nurse", find_action(saved["plan"], "A11"))
+
     def test_invalid_publisher_is_rejected(self):
         _, v1, _ = self.call("GET", "/api/patients/james/plan")
         status, _, _ = self.call("PUT", "/api/patients/james/plan",

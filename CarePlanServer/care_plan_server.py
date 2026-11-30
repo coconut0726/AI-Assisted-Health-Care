@@ -334,6 +334,12 @@ def prepare_plan(plan, previous, fill):
             e.setdefault("related_requirement_ids", [])
             e.setdefault("applicability_condition", "")
 
+    # A plan published from Unity has no mobile-only fields. Carry them over from the previous version of the same
+    # case; another case (different nurse instruction) must not inherit them. An explicit [] means the nurse cleared it.
+    same_case = bool(previous) and previous.get("instruction") == plan.get("instruction")
+    if same_case and "supplies" not in plan and "supplies" in previous:
+        plan["supplies"] = copy.deepcopy(previous["supplies"])
+
     # Supplies: the nurse edits displayName only.
     for supply in plan.get("supplies") or []:
         name = (supply.get("displayName") or "").strip()
@@ -344,7 +350,8 @@ def prepare_plan(plan, previous, fill):
 
     # "Call the nurse if": keep the flag the phone sent; otherwise carry it over or find the action that says so.
     if not any(a.get("notify_nurse") for a in actions):
-        before = {a.get("action_id") for s in (previous or {}).get("steps") or [] for a in s.get("actions") or [] if a.get("notify_nurse")}
+        before = {a.get("action_id") for s in (previous if same_case else {}).get("steps") or []
+                  for a in s.get("actions") or [] if a.get("notify_nurse")}
         match = [a for a in actions if a.get("action_id") in before] or \
                 [a for a in actions if re.search(r"\bcall\b.*\bnurse\b", a.get("instruction", ""), re.I)]
         if match:

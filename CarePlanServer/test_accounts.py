@@ -14,7 +14,7 @@ class PairingTests(unittest.TestCase):
     def setUp(self):
         self.store = SqliteStore(":memory:")
         self.store.seed("james", demo_plan())
-        self.server = create_server("127.0.0.1", 0, self.store, lambda items: {}, token=DEMO, admin_token=ADMIN)
+        self.server = self.make_server()
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
         self.thread.start()
         for email, name in (("lee@example.test", "Nurse Lee"), ("kim@example.test", "Nurse Kim")):
@@ -23,6 +23,9 @@ class PairingTests(unittest.TestCase):
         self.tom = self.add_patient("Tom Becker", "kim@example.test")
         self.lee = self.sign_in("lee@example.test")
         self.kim = self.sign_in("kim@example.test")
+
+    def make_server(self, **extra):
+        return create_server("127.0.0.1", 0, self.store, lambda items: {}, token=DEMO, admin_token=ADMIN, **extra)
 
     def tearDown(self):
         self.server.shutdown()
@@ -209,6 +212,52 @@ class PairingTests(unittest.TestCase):
         phone = self.join(self.lee, self.aisha)
         self.ok("POST", "/api/auth/sign-out", {}, phone)
         self.assertEqual(self.status("GET", f"/api/patients/{self.aisha}/plan", None, phone), 401)
+
+    # -- nurse invites ------------------------------------------------------------------------------------
+
+    def invite_nurse(self, email="new@example.test", name="Nurse New"):
+        return self.ok("POST", "/api/admin/nurse-invites", {"email": email, "name": name, "unit": "Burn Unit"}, ADMIN)["code"]
+
+    def test_nurse_invite_flow(self):
+        code = self.invite_nurse()
+        self.assertEqual(self.ok("POST", "/api/nurse-invites/preview", {"code": code.lower().replace("-", " ")}),
+                         {"email": "new@example.test", "name": "Nurse New", "unit": "Burn Unit"})
+        self.assertEqual(self.status("POST", "/api/nurse-invites/accept", {"code": code, "password": "short"}), 400)  # not used up
+        joined = self.ok("POST", "/api/nurse-invites/accept", {"code": code, "password": "a made-up one 2"})
+        self.assertEqual(joined["nurse"]["name"], "Nurse New")
+        self.assertEqual(self.ok("GET", "/api/me/patients", None, joined["token"])["patients"], [])  # sees no one yet
+        self.sign_in("new@example.test", "a made-up one 2")
+        self.assertEqual(self.status("POST", "/api/nurse-invites/accept", {"code": code, "password": "a made-up one 3"}), 404)  # used once
+
+    def test_nobody_registers_without_an_invite(self):
+        body = {"email": "x@example.test", "name": "X", "unit": ""}
+        for token, expected in ((None, 401), (DEMO, 403), (self.lee, 403)):
+            self.assertEqual(self.status("POST", "/api/admin/nurse-invites", body, token), expected)
+        self.assertEqual(self.status("POST", "/api/nurse-invites/accept", {"code": "AAAAA-22222", "password": "a made-up one 2"}), 404)
+        self.assertEqual(self.status("POST", "/api/auth/nurse", {"email": "x@example.test", "password": "a made-up one 2"}), 401)
+        self.assertEqual(len(self.store.all_docs("nurses")), 2)
+
+    def test_invites_of_one_kind_do_not_work_as_the_other(self):
+        nurse_code = self.invite_nurse()
+        phone_code = self.ok("POST", f"/api/patients/{self.aisha}/invites", {}, self.lee)["code"]
+        self.assertEqual(self.status("POST", "/api/invites/accept", {"code": nurse_code}), 404)
+        self.assertEqual(self.status("POST", "/api/nurse-invites/preview", {"code": phone_code}), 404)
+
+    def test_nurse_invite_expires_and_newest_wins(self):
+        first, second = self.invite_nurse(), self.invite_nurse()
+        self.assertEqual(self.status("POST", "/api/nurse-invites/preview", {"code": first}), 404)
+        key, invite = self.store.all_docs("nurse_invites")[0]
+        self.assertNotIn(second.replace("-", ""), key + json.dumps(invite))  # the code itself is not stored
+        self.store.put_doc("nurse_invites", key, dict(invite, expires=time.time() - 1))
+        self.assertEqual(self.status("POST", "/api/nurse-invites/accept", {"code": second, "password": "a made-up one 2"}), 404)
+
+    def test_invite_for_an_existing_nurse_resets_the_password(self):
+        code = self.invite_nurse("lee@example.test", "Nurse Lee")
+        self.assertEqual(self.status("GET", "/api/me/patients", None, self.lee), 200)  # nothing changes until it is used
+        joined = self.ok("POST", "/api/nurse-invites/accept", {"code": code, "password": "a made-up one 2"})
+        self.assertEqual(self.status("GET", "/api/me/patients", None, self.lee), 401)
+        self.assertEqual(self.status("POST", "/api/auth/nurse", {"email": "lee@example.test", "password": PASSWORD}), 401)
+        self.assertEqual([p["name"] for p in self.ok("GET", "/api/me/patients", None, joined["token"])["patients"]], ["Aisha Rahman"])
 
     # -- nurses -------------------------------------------------------------------------------------------
 

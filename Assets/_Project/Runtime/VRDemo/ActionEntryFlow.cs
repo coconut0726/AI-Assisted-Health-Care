@@ -14,7 +14,7 @@ namespace AHC.VR
     /// </summary>
     public sealed class ActionEntryFlow : IDisposable
     {
-        enum View { Welcome, Code, Confirm, Wrong, Done }
+        enum View { Welcome, Code, Confirm, Wrong, Record, Done }
         const float PollSeconds = 2;
 
         readonly ActionGuidanceSession _care;
@@ -22,6 +22,7 @@ namespace AHC.VR
         readonly CancellationTokenSource _lifetime = new();
         CancellationTokenSource _pairingRun;
         HeadsetPairing _pairing;
+        readonly NurseRecordingFlow _recording;
         View _view;
         string _notice, _error;
         TextMeshProUGUI _countdown;
@@ -31,6 +32,7 @@ namespace AHC.VR
         public ActionEntryFlow(ActionGuidanceSession care, Action changed)
         {
             _care = care; _changed = changed;
+            _recording = new NurseRecordingFlow(care, changed, () => { if (_care.Patient != null) Confirm(_care.Patient); else Show(View.Welcome); });
             _care.Unpaired += OnUnpaired;
             if (!care.showEntry) { _view = View.Done; return; }
             var paired = HeadsetPairing.Load();
@@ -41,6 +43,7 @@ namespace AHC.VR
         {
             _care.Unpaired -= OnUnpaired;
             StopPairing();
+            _recording.Dispose();
             _lifetime.Cancel(); _lifetime.Dispose();
         }
 
@@ -60,10 +63,11 @@ namespace AHC.VR
         }
 
         public string LayoutKey => "entry:" + _view + ":" + _notice + ":" + _error + ":" + _pairing?.Code + ":" + _care.Session?.RunId + ":" +
-                                   _care.Plan?.Version + ":" + _care.Plan?.FromCache + ":" + _care.CloudLoading + ":" + _care.CloudError;
+                                   (_view == View.Record ? _recording.LayoutKey : "") + ":" + _care.Plan?.Version + ":" + _care.Plan?.FromCache + ":" + _care.CloudLoading + ":" + _care.CloudError;
 
         public void Tick()
         {
+            if (_view == View.Record) { _recording.Tick(); return; }
             if (_view != View.Code || _countdown == null || _pairing?.Code == null) return;
             int left = Mathf.Max(0, (int)(_pairing.ExpiresAt - DateTime.UtcNow).TotalSeconds);
             _countdown.text = left > 0 ? $"Expires in {left / 60}:{left % 60:00}" : "This code has expired. Choose New code.";
@@ -89,6 +93,7 @@ namespace AHC.VR
         void OnUnpaired()
         {
             StopPairing();
+            _recording.Dispose();
             _notice = "This headset is no longer paired. The saved care plan was removed.";
             Show(View.Welcome);
         }
@@ -135,7 +140,7 @@ namespace AHC.VR
         // ---- panels ----
 
         // A white button disappears on the white panel, so secondary buttons get a light fill.
-        static void Secondary(Transform parent, string label, UnityEngine.Events.UnityAction onClick) =>
+        internal static void Secondary(Transform parent, string label, UnityEngine.Events.UnityAction onClick) =>
             Ui.Button(parent, label, false, onClick, stretch: true).GetComponent<HomeCare.Guidance.HandPokeButton>().SetBaseColor(Theme.Border);
 
         public void Build(RectTransform hud)
@@ -147,6 +152,7 @@ namespace AHC.VR
             if (_view == View.Code) BuildCode(p);
             else if (_view == View.Confirm) BuildConfirm(p);
             else if (_view == View.Wrong) BuildWrong(p);
+            else if (_view == View.Record) _recording.Build(p);
             else BuildWelcome(p);
         }
 
@@ -217,6 +223,7 @@ namespace AHC.VR
             if (_care.Session != null) Ui.Button(p, "Yes, continue", true, () => Show(View.Done));
             else if (!_care.CloudLoading) Ui.Button(p, "Try again", true, _care.ReloadFromCloud);
             Secondary(p, "No, someone else", () => Show(View.Wrong));
+            Secondary(p, "I’m the nurse: record an instruction", () => { _recording.Open(); Show(View.Record); });
         }
 
         void BuildWrong(Transform p)

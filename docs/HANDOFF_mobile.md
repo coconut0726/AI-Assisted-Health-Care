@@ -205,5 +205,18 @@ Branch `feature/patient-pairing`. Figma: Mobile page E1–E4 and N11–N14, XR p
 - Rules and API: `docs/SCHEMA_mobile.md`, "Nurses, patients and devices".
 - The James Carter demo opens on phone and headset without sign-in or pairing.
 - Checked on a local server: 44 server tests; the Expo web app (sign in, pair, invite, join, removed phone, demo); the V3 scene in the Editor (code, confirm, edit, offline copy, moving to another patient, unpairing, demo).
-- Not checked: iPhone (camera scan, keychain), Quest, and Firestore with the new account data. **Not deployed**: the cloud still runs the old server, so only the demo works there until it is redeployed.
+- Deployed to Cloud Run on 2026-11-29 (revision `care-plan-00004-62r`). Checked live: the demo, refused requests, sign-in lookup, and starting a pairing on Firestore. The admin token is the secret `care-plan-admin-token`. No nurses or patients except James have been added yet (`manage.py`).
+- Not checked: iPhone (camera scan, keychain), Quest, and on Firestore claiming a code, invites, and nurse accounts.
 - Not built: forgot password, removing a joined phone from the app, report upload, recording in VR for a paired patient.
+
+## Hosted web app (2026-11-30)
+
+https://home-care-app-751280443418.us-east1.run.app, see `MobileApp/README.md`. Checked live in Chrome: the demo (saved on the phone, no cloud calls), sign-in error from the cloud, QR scan with Safari's kind of scanner served from our own site, offline demo. Not checked on an iPhone. Still open: a native build (Xcode or TestFlight).
+
+## Nurse recordings and nurse invites (2026-11-30)
+
+- Nurse invites: an administrator makes a one-time code (`manage.py invite-nurse`); nobody can register without one. Deployed.
+- Recordings: the nurse speaks on a paired headset, checks the words, and accepts the draft plan on the phone. Figma: XR page VR1–VR5, Mobile page N2c and N15. Headset: `NurseRecorder.cs`, `NurseRecordingFlow.cs`. Server: `recordings.py`, `planner.py`. Deployed (server `care-plan-00009-tif`).
+- Checked: 116 server tests; end to end on a local server with real Gemini calls, a synthesized voice in place of the microphone, the V3 scene in the Editor and the web app.
+- Not checked: the real microphone, Quest, iPhone, Firestore drafts, long recordings, other languages.
+- Not built: showing spoken prohibitions on the headset, video or photos of the procedure (only the voice is used), live words while recording.

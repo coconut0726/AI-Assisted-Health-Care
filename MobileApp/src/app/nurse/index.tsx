@@ -88,6 +88,7 @@ function RealList({ token, name, unit }: { token: string; name: string; unit: st
         {rows?.length === 0 && <Banner>No patients are assigned to you yet.</Banner>}
         {rows?.map((p) => {
           const flags: Flag[] = [];
+          if (p.has_draft) flags.push({ label: 'New recording to review', tone: 'lav' });
           if (p.needs_review) flags.push({ label: 'Instruction needs review', tone: 'amber' });
           if (!p.headset_paired) flags.push({ label: 'Headset not paired', tone: 'amber' });
           return (

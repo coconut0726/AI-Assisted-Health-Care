@@ -19,6 +19,7 @@ import time
 DEMO_PATIENT = "james"
 PAIRING_SECONDS = 5 * 60
 INVITE_SECONDS = 24 * 3600
+NURSE_INVITE_SECONDS = 7 * 24 * 3600
 NURSE_SESSION_SECONDS = 30 * 24 * 3600
 INVITE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"  # no 0/O, 1/I/L
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
@@ -138,13 +139,22 @@ class Accounts:
 
     # -- nurses -------------------------------------------------------------------------------------------
 
-    def add_nurse(self, body):
+    @staticmethod
+    def _email(body):
         email = text(body, "email").lower()
-        password = body.get("password")
         if not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
             raise ApiError(400, "Missing or invalid email")
+        return email
+
+    @staticmethod
+    def _new_password(body):
+        password = body.get("password")
         if not isinstance(password, str) or not 10 <= len(password) <= 200:
             raise ApiError(400, "The password needs at least 10 characters")
+        return password
+
+    def add_nurse(self, body):
+        email, password = self._email(body), self._new_password(body)
         existing = self.store.query("nurses", "email", email)
         nurse_id = existing[0][0] if existing else "n_" + secrets.token_hex(8)
         self.store.put_doc("nurses", nurse_id, {"email": email, "name": text(body, "name"), "unit": text(body, "unit", required=False),
@@ -164,11 +174,44 @@ class Accounts:
         if not found or not ok:
             self.sign_in_limit.add(email)
             raise ApiError(401, "Wrong email or password")
-        nurse_id, nurse = found[0]
+        return self._start_nurse_session(*found[0])
+
+    def _start_nurse_session(self, nurse_id, nurse):
         token = secrets.token_urlsafe(32)
         self.store.put_doc("sessions", hash_token(token), {"kind": "nurse", "nurse_id": nurse_id,
                                                            "expires": self.clock() + NURSE_SESSION_SECONDS})
         return {"token": token, "nurse": {"id": nurse_id, "name": nurse["name"], "unit": nurse["unit"]}}
+
+    def invite_nurse(self, body):
+        """Admin: a one-time code with which this nurse sets a password. For an existing email it resets the password."""
+        email = self._email(body)
+        invite = {"email": email, "name": text(body, "name"), "unit": text(body, "unit", required=False),
+                  "expires": self.clock() + NURSE_INVITE_SECONDS}
+        for key, _ in self.store.query("nurse_invites", "email", email):  # only the newest invite works
+            self.store.delete_doc("nurse_invites", key)
+        for _ in range(20):
+            code = "".join(secrets.choice(INVITE_ALPHABET) for _ in range(10))
+            if self.store.create_doc("nurse_invites", hash_token(code), invite):
+                return {"code": code[:5] + "-" + code[5:], "email": email, "expires_in": NURSE_INVITE_SECONDS}
+        raise ApiError(503, "No invite code available. Try again.")
+
+    def _nurse_invite(self, body, address, take=False):
+        code = self._invite_code(body, address)
+        key = hash_token(code)
+        invite = (self.store.take_doc if take else self.store.get_doc)("nurse_invites", key) if len(code) == 10 else None
+        if invite is None or invite["expires"] < self.clock():
+            raise self._bad_invite(address, "your administrator")
+        return invite
+
+    def preview_nurse_invite(self, body, address):
+        invite = self._nurse_invite(body, address)
+        return {"email": invite["email"], "name": invite["name"], "unit": invite["unit"]}
+
+    def accept_nurse_invite(self, body, address):
+        password = self._new_password(body)  # checked first, so a short password does not use up the invite
+        invite = self._nurse_invite(body, address, take=True)
+        added = self.add_nurse(dict(invite, password=password))
+        return self._start_nurse_session(added["id"], invite)
 
     def sign_out(self, who):
         """Ends this session. For a joined phone or a headset, it also leaves the patient."""
@@ -217,7 +260,8 @@ class Accounts:
             record = self.store.latest(patient_id)
             needs_review = any(item.get("requires_expert_review") for item in plan_items(record["plan"]))
             devices = self.devices(patient_id)
-            rows.append(dict(self.summary(patient_id), needs_review=needs_review, headset_paired=devices["headset"] is not None))
+            rows.append(dict(self.summary(patient_id), needs_review=needs_review, headset_paired=devices["headset"] is not None,
+                             has_draft=self.store.get_doc("drafts", patient_id) is not None))
         return {"nurse": {"id": who["nurse_id"], "name": self.nurse_name(who["nurse_id"])},
                 "patients": sorted(rows, key=lambda r: r["name"])}
 
@@ -308,9 +352,9 @@ class Accounts:
         self.invite_limit.check(address)
         return re.sub(r"[^A-Z0-9]", "", str(body.get("code", "")).upper())
 
-    def _bad_invite(self, address):
+    def _bad_invite(self, address, whom="your nurse"):
         self.invite_limit.add(address)
-        return ApiError(404, "That invite is wrong, used or expired. Ask your nurse for a new one.")
+        return ApiError(404, f"That invite is wrong, used or expired. Ask {whom} for a new one.")
 
     def preview_invite(self, body, address):
         code = self._invite_code(body, address)

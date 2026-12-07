@@ -87,6 +87,8 @@ A patient that is not yours answers `404`, the same as one that does not exist. 
 | `POST /api/patients/:id/invites` | nurse | `{code}`, 24 hours, works once. A new one replaces an unused one. |
 | `POST /api/invites/preview`, `/accept` `{code}` | patient phone | who it is for, then `{token, patient}` |
 | `DELETE /api/patients/:id/devices/:device` | nurse | removes a joined phone or the headset |
+| `POST /api/admin/nurse-invites` `{email, name, unit}` | admin | `{code}`, 7 days, works once. Nobody can register without one. |
+| `POST /api/nurse-invites/preview` `{code}`, `/accept` `{code, password}` | invited nurse | who it is for, then `{token, nurse}`. For an existing email it sets a new password and ends old sessions. |
 | `POST /api/admin/nurses`, `/api/admin/patients` | admin | used by `manage.py` |
 
 The QR code on N14 holds `ahc-invite:ABCD-2345`.
@@ -94,3 +96,19 @@ The QR code on N14 holds `ahc-invite:ABCD-2345`.
 **Headset.** A paired headset opens on "Is this the right patient?" before every session. It never uses the bundled demo plan for a real patient: without the server or a saved copy of that patient's plan it cannot start. On `401` it forgets the pairing and deletes the saved copy; pairing with someone else deletes it too. A headset that stays offline keeps its saved copy until it is online again. Reports of a paired patient go in `ActionFlowReports/<patient id>/` with `patient_id` and `plan_version`; demo reports stay in `ActionFlowReports/` with `demo: true`.
 
 **James Carter demo.** Always available on phone and headset without a sign-in or pairing. It never appears in a signed-in nurse's list, has no Devices tab, and cannot be paired or invited.
+
+## Recording an instruction
+
+The nurse records on a paired headset. The words become a **draft** for that patient; the plan in use changes only when the nurse accepts the draft on the phone. So a caregiver who taps Record by mistake changes nothing.
+
+1. Headset: 16 kHz mono WAV from the microphone, up to 5 minutes, kept in memory only.
+2. `POST /api/patients/:id/transcribe` (audio) returns `{transcript, title}`. The server refuses recordings without speech before asking the AI, because on silence it invents sentences. The audio is not stored.
+3. The nurse checks the words on the headset (all pages).
+4. `POST /api/patients/:id/drafts` `{transcript, title}` makes the plan in two stages with Ke's prompts (`CarePlanServer/planner.py`, about two minutes) and stores the draft. Supplies come from the tools and materials the Actions name.
+5. Phone: `GET .../draft`, then `POST .../draft/accept` `{id, base_version}` (a normal save by the nurse, so versions and checks apply) or `DELETE .../draft/:id`.
+
+Who may record: the paired headset and the patient's nurse, not a patient phone and not the James demo. Limits per device and hour: 12 transcriptions, 6 plans. One draft per patient, the newest.
+
+The prompts in `CarePlanServer/prompts/` are copies of `RequirementsPrompts.cs`. After changing the C# prompts run `python CarePlanServer/sync_prompts.py`; a test fails while they differ. Changes to the C# schemas or `Merge` have to be repeated in `planner.py` by hand.
+
+Spoken prohibitions ("Do not touch the clean side of the pad") are stored with the steps (`associated_constraints`). The phone lists them on the review screen; the headset does not show them yet.

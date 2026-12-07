@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { reviewBadge, SafetyRules, StepList, SuppliesCard } from '@/features/CarePlan';
 import { DevicesTab } from '@/features/Devices';
+import { NewRecording } from '@/features/Draft';
 import { ComingSoon, PlanStatus, stepNames } from '@/features/status';
 import { actionNeedsReview } from '@/model/plan';
 import { usePlan } from '@/store/PlanStore';
@@ -39,6 +40,7 @@ export default function NurseInstruction() {
         <ComingSoon what="Home care feedback" />
       ) : (
         <Body>
+          {!demo && <NewRecording />}
           <Segmented
             items={[
               { label: 'Care Steps', active: view === 'steps', onPress: () => setView('steps') },

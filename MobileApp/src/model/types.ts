@@ -97,6 +97,8 @@ export interface PatientInfo {
 export interface NursePatient extends PatientInfo {
   needs_review: boolean;
   headset_paired: boolean;
+  /** A recorded instruction waits for this nurse's decision. */
+  has_draft: boolean;
 }
 
 export interface Nurse {
@@ -116,6 +118,18 @@ export interface Device {
 export interface Devices {
   headset: Device | null;
   phones: Device[];
+}
+
+/** A plan made from a nurse's recording. It is not in use until the nurse accepts it. */
+export interface Draft {
+  id: string;
+  created_at: string;
+  procedure_title: string;
+  steps: number;
+  actions: number;
+  transcript: string;
+  recorded_with: string;
+  plan: ActionProcedure;
 }
 
 export interface InvitePreview {

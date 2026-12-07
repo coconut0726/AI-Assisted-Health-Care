@@ -102,18 +102,22 @@ namespace HomeCare.Procedures.Actions
         }
 
         /// <summary>One request to the care-plan server; returns the reply or throws CarePlanServerException with the server's reason.</summary>
-        internal static async Task<string> SendAsync(string method, string baseUrl, string path, string token, string json, CancellationToken cancellation)
+        internal static Task<string> SendAsync(string method, string baseUrl, string path, string token, string json, CancellationToken cancellation) =>
+            SendAsync(method, baseUrl, path, token, json == null ? null : System.Text.Encoding.UTF8.GetBytes(json), "application/json", 20, cancellation);
+
+        internal static async Task<string> SendAsync(string method, string baseUrl, string path, string token, byte[] body, string contentType,
+            int timeoutSeconds, CancellationToken cancellation)
         {
             if (!Uri.TryCreate((baseUrl ?? "").Trim().TrimEnd('/') + path, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
                 throw new ArgumentException("Configure a valid care-plan server URL in the Inspector.");
             using var request = new UnityWebRequest(uri, method) { downloadHandler = new DownloadHandlerBuffer() };
-            if (json != null)
+            if (body != null)
             {
-                request.uploadHandler = new UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(json));
-                request.SetRequestHeader("Content-Type", "application/json");
+                request.uploadHandler = new UploadHandlerRaw(body);
+                request.SetRequestHeader("Content-Type", contentType);
             }
             if (!string.IsNullOrEmpty(token)) request.SetRequestHeader("Authorization", "Bearer " + token);
-            request.timeout = 20;
+            request.timeout = timeoutSeconds;
             var operation = request.SendWebRequest();
             while (!operation.isDone)
             {

@@ -22,18 +22,17 @@ import os
 import re
 import sqlite3
 import threading
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import planner
 from accounts import DEMO_PATIENT, Accounts, ApiError
+from recordings import MAX_AUDIO_BYTES, Recordings
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB = HERE / "data" / "care_plan.sqlite3"
 SEED_JSON = HERE / "seed" / "burn_action_requirements.json"  # copy of the burn case from feature/periodical-sampling-with-localVLM
-GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash"
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 SCHEMA_VERSION = "action_requirements_v1"
@@ -129,7 +128,7 @@ def _forbidden_keys(node):
             _forbidden_keys(value)
 
 
-def validate_plan(plan):
+def validate_plan(plan, requirements=True):
     """Raises PlanError with the headset's reason when the plan would not load on the headset."""
     if not isinstance(plan, dict) or plan.get("schema_version") != SCHEMA_VERSION:
         raise PlanError("Expected " + SCHEMA_VERSION + ".")
@@ -176,7 +175,7 @@ def validate_plan(plan):
                 _quote(text, instruction)
             pre, post = _arr(a, "preconditions", aid), _arr(a, "postconditions", aid)
             manual = bool(a.get("manual_completion_required"))
-            if not post and not manual:
+            if requirements and not post and not manual:
                 raise PlanError(aid + " needs an image postcondition or explicit manual completion.")
             if manual and post:
                 raise PlanError(aid + ": manual completion is reserved for Actions without image postconditions.")
@@ -248,23 +247,8 @@ def gemini_fill(items, api_key, model):
     prompt = ("A nurse wrote safety rules for a home-care procedure. For each item, classify the mistake it guards against "
               "as one error_type and write violation_condition: one short sentence describing what a camera image would "
               "show when the rule is broken. Keep the same key.")
-    body = json.dumps({
-        "model": model, "store": False, "system_instruction": prompt,
-        "input": [{"type": "text", "text": json.dumps({"items": items}, ensure_ascii=False)}],
-        "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-    }).encode()
-    request = urllib.request.Request(GEMINI_ENDPOINT, data=body, method="POST",
-                                     headers={"Content-Type": "application/json", "x-goog-api-key": api_key})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        interaction = json.loads(response.read())
-    if interaction.get("status") != "completed":
-        raise ValueError("The model interaction did not complete.")
-    for step in reversed(interaction.get("steps") or []):
-        if step.get("type") == "model_output":
-            text = "".join(p.get("text", "") for p in step.get("content") or [] if p.get("type") == "text")
-            if text.strip():
-                return {x["key"]: x for x in json.loads(text)["items"]}
-    raise ValueError("The model returned no output.")
+    parts = [{"type": "text", "text": json.dumps({"items": items}, ensure_ascii=False)}]
+    return {x["key"]: x for x in json.loads(planner.gemini_json(prompt, parts, schema, api_key, model, 60))["items"]}
 
 
 def fallback_fill(item):
@@ -663,8 +647,9 @@ class FirestoreStore(BaseStore):
 # ---------------------------------------------------------------------------
 # HTTP
 
-def create_server(host, port, store, fill, token="", admin_token=""):
+def create_server(host, port, store, fill, token="", admin_token="", complete=None):
     accounts = Accounts(store, token, admin_token)
+    recordings = Recordings(store, accounts, complete, validate_plan, lambda plan: prepare_plan(plan, None, lambda items: {})[0], now_iso)
 
     def create_plan(patient_id, plan):
         if not isinstance(plan, dict):
@@ -676,6 +661,8 @@ def create_server(host, port, store, fill, token="", admin_token=""):
             raise ApiError(422, str(exc)) from exc
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 120  # seconds without any data from the client
+
         def log_message(self, format, *args):  # keep plans and codes out of the console
             pass
 
@@ -703,17 +690,34 @@ def create_server(host, port, store, fill, token="", admin_token=""):
             forwarded = self.headers.get("X-Forwarded-For", "") if os.environ.get("K_SERVICE") else ""
             return forwarded.split(",")[-1].strip() or self.client_address[0]
 
-        def body(self):
+        def raw_body(self, limit):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
             except ValueError:
                 length = -1
-            if length > MAX_REQUEST_BYTES:
+            if length > limit:
                 raise ApiError(413, "Bad request size")
             if length < 0:
                 raise ApiError(400, "Bad request size")
+            self.body_read = True
+            return self.rfile.read(length)
+
+        def drain(self):
+            # A refusal sent while the client is still uploading can reach it as a broken connection.
             try:
-                data = json.loads(self.rfile.read(length) or b"{}")
+                left = 0 if self.body_read else min(int(self.headers.get("Content-Length", "0")), MAX_AUDIO_BYTES)
+            except ValueError:
+                left = 0
+            while left > 0:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+
+        def body(self):
+            raw = self.raw_body(MAX_REQUEST_BYTES)
+            try:
+                data = json.loads(raw or b"{}")
             except ValueError as exc:
                 raise ApiError(400, "Expected a JSON object") from exc
             if not isinstance(data, dict):
@@ -726,6 +730,7 @@ def create_server(host, port, store, fill, token="", admin_token=""):
             self.end_headers()
 
         def handle_api(self):
+            self.body_read = False
             try:
                 status, payload = self.dispatch(self.command, [p for p in self.path.split("?")[0].split("/") if p])
             except ApiError as exc:
@@ -733,6 +738,7 @@ def create_server(host, port, store, fill, token="", admin_token=""):
             except Exception as exc:  # noqa: BLE001 - never leak details or drop the connection
                 print("Unhandled " + type(exc).__name__ + " in " + self.command, flush=True)
                 status, payload = 500, {"error": "Server error"}
+            self.drain()
             self.reply(status, payload)
 
         do_GET = do_PUT = do_POST = do_DELETE = handle_api
@@ -750,6 +756,10 @@ def create_server(host, port, store, fill, token="", admin_token=""):
                 return 200, accounts.start_pairing(self.body(), self.address(), self.bearer())
             if route == ("GET", "pairing", "headset"):
                 return 200, accounts.pairing_status(self.bearer())
+            if route == ("POST", "nurse-invites", "preview"):
+                return 200, accounts.preview_nurse_invite(self.body(), self.address())
+            if route == ("POST", "nurse-invites", "accept"):
+                return 200, accounts.accept_nurse_invite(self.body(), self.address())
             if route == ("POST", "invites", "preview"):
                 return 200, accounts.preview_invite(self.body(), self.address())
             if route == ("POST", "invites", "accept"):
@@ -765,6 +775,8 @@ def create_server(host, port, store, fill, token="", admin_token=""):
                     raise ApiError(403, "Admin only")
                 if parts[2] == "nurses":
                     return 200, accounts.add_nurse(self.body())
+                if parts[2] == "nurse-invites":
+                    return 200, accounts.invite_nurse(self.body())
                 if parts[2] == "patients":
                     return 200, accounts.add_patient(self.body(), create_plan)
             if len(parts) >= 3 and parts[1] == "patients" and PATIENT_ID.match(parts[2]):
@@ -788,6 +800,17 @@ def create_server(host, port, store, fill, token="", admin_token=""):
                 return store.save(patient_id, base_version, plan, fill, updated_by)
             if method == "GET" and not rest:
                 return 200, accounts.summary(patient_id)
+            if method == "POST" and rest == ["transcribe"]:
+                return 200, recordings.transcribe(who, patient_id, self.raw_body)
+            if method == "POST" and rest == ["drafts"]:
+                return 200, recordings.create_draft(who, patient_id, self.body())
+            if method == "GET" and rest == ["draft"]:
+                return 200, recordings.get_draft(who, patient_id)
+            if method == "POST" and rest == ["draft", "accept"]:
+                return recordings.accept_draft(who, patient_id, self.body(),
+                                               lambda base, plan: store.save(patient_id, base, plan, fill, "nurse"))
+            if method == "DELETE" and len(rest) == 2 and rest[0] == "draft":
+                return 200, recordings.discard_draft(who, patient_id, rest[1])
             if rest[:1] in (["headset"], ["devices"], ["invites"]):
                 accounts.require_nurse(who, patient_id)
                 if method == "GET" and rest == ["devices"]:
@@ -821,11 +844,12 @@ def main():
     token = os.environ.get("CARE_PLAN_TOKEN", "").strip()
     admin_token = os.environ.get("CARE_PLAN_ADMIN_TOKEN", "").strip()
     fill = (lambda items: gemini_fill(items, api_key, model)) if api_key else (lambda items: {})
-    server = create_server(args.host, args.port, store, fill, token, admin_token)
+    complete = (lambda system, parts, schema: planner.gemini_json(system, parts, schema, api_key, model)) if api_key else None
+    server = create_server(args.host, args.port, store, fill, token, admin_token, complete)
     print(f"Care-plan server on port {args.port}, storage: {args.store}", flush=True)
     print("Demo token: " + ("required" if token else "off (CARE_PLAN_TOKEN not set, the demo patient is open)"), flush=True)
     print("Admin token: " + ("set" if admin_token else "not set (manage.py cannot add nurses or patients)"), flush=True)
-    print("AI fill for Watch-out items: " + (model if api_key else "off (GEMINI_API_KEY not set, plain fallback)"), flush=True)
+    print("AI: " + (model if api_key else "off (GEMINI_API_KEY not set: plain Watch-out fallback, no recordings)"), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

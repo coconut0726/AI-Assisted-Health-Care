@@ -26,15 +26,19 @@ python -m unittest discover -s CarePlanServer -p "test_*.py"
 
 ## Nurses and patients
 
-Permissions, pairing and invites are described in `docs/SCHEMA_mobile.md`. Add accounts with `manage.py`; it asks for the password:
+Permissions, pairing and invites are described in `docs/SCHEMA_mobile.md`. Nobody can register on their own. `manage.py invite-nurse` prints a one-time code (7 days); the nurse types it in the app under Nurse sign in, "I have an invite", and sets their own password:
 
 ```bash
 export CARE_PLAN_ADMIN_TOKEN=...   # the same value the server has
-python CarePlanServer/manage.py add-nurse --server URL --email nurse@example.org --name "Nurse Lee" --unit "Burn Unit"
+python CarePlanServer/manage.py invite-nurse --server URL --email nurse@example.org --name "Nurse Lee" --unit "Burn Unit"
 python CarePlanServer/manage.py add-patient --server URL --name "Aisha Rahman" --note "Week 1 at home" --nurse nurse@example.org --plan CarePlanServer/seed/burn_action_requirements.json
 ```
 
-Running `add-nurse` again for the same email sets a new password and signs out that nurse everywhere. Unity's publisher uses the demo token, so it can publish to `james` only.
+An invite for an existing email sets a new password when it is used and signs out that nurse everywhere. `add-nurse` does the same from the PC and asks for the password. Unity's publisher uses the demo token, so it can publish to `james` only.
+
+## Recordings
+
+`recordings.py` and `planner.py` turn a nurse's recording into a draft plan; see `docs/SCHEMA_mobile.md`. They need `GEMINI_API_KEY`. One recording makes about 12 to 20 Gemini calls.
 
 ## Deploy to Google Cloud (one time)
 
@@ -65,7 +69,7 @@ gcloud projects add-iam-policy-binding PROJECT_ID --member=serviceAccount:$SA --
 Deploy (also how to update it later):
 
 ```bash
-gcloud run deploy care-plan --source CarePlanServer --region us-east1 --allow-unauthenticated \
+gcloud run deploy care-plan --source CarePlanServer --region us-east1 --allow-unauthenticated --timeout 600 \
   --max-instances 1 --set-secrets GEMINI_API_KEY=gemini-api-key:latest,CARE_PLAN_TOKEN=care-plan-token:latest,CARE_PLAN_ADMIN_TOKEN=care-plan-admin-token:latest
 ```
 

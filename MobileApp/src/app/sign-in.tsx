@@ -3,10 +3,10 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform } from 'react-native';
 import { auth } from '@/api/client';
 import { useSession } from '@/store/Session';
-import { Banner, Body, Button, Label, Nav, Screen } from '@/ui/components';
+import { Banner, Body, Button, Label, LinkText, Nav, Screen } from '@/ui/components';
 import { Input } from '@/ui/fields';
 
-// E2 Nurse Sign In. Accounts are added on the server with CarePlanServer/manage.py.
+// E2 Nurse Sign In. There is no open registration: an administrator makes an invite (CarePlanServer/manage.py).
 export default function SignIn() {
   const { start } = useSession();
   const [email, setEmail] = useState('');
@@ -40,6 +40,9 @@ export default function SignIn() {
           <Input multiline={false} value={password} onChangeText={setPassword} secureTextEntry textContentType="password" accessibilityLabel="Password" onSubmitEditing={() => void submit()} />
           {error && <Banner tone="red">{error}</Banner>}
           <Button label={busy ? 'Signing in…' : 'Sign in'} onPress={() => void submit()} disabled={busy || !email.trim() || !password} />
+          <LinkText style={{ paddingVertical: 8 }} onPress={() => router.push('/nurse-invite')}>
+            I have an invite
+          </LinkText>
         </Body>
       </KeyboardAvoidingView>
     </Screen>

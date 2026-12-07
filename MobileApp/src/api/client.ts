@@ -1,13 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DEMO_PATIENT_ID, demoPatient, demoVersion } from '@/data/demo';
 import { changedStepIds } from '@/model/plan';
-import type { ActionProcedure, Devices, InvitePreview, Nurse, NursePatient, PatientInfo, PlanVersion } from '@/model/types';
+import type { ActionProcedure, Devices, Draft, InvitePreview, Nurse, NursePatient, PatientInfo, PlanVersion } from '@/model/types';
 
 // Talks to the care-plan server (CarePlanServer/, see docs/SCHEMA_mobile.md).
 // Set EXPO_PUBLIC_SERVER_URL to use it. Without it only the James Carter demo works, kept on the phone.
 export const SERVER_URL = (process.env.EXPO_PUBLIC_SERVER_URL ?? '').replace(/\/$/, '');
 
 // Opens the demo patient only. It ships inside the app bundle, so the server gives it nothing else.
+// Left out of the public web app: there the demo stays on the phone and cannot reach the cloud.
 const DEMO_TOKEN = process.env.EXPO_PUBLIC_SERVER_TOKEN ?? '';
 
 export class ConflictError extends Error {}
@@ -32,7 +33,7 @@ async function request<T>(method: string, path: string, token = '', body?: unkno
   } catch {
     // not JSON: show the text as is
   }
-  if (res.status === 409) throw new ConflictError('The plan was changed somewhere else. Reload and try again.');
+  if (res.status === 409) throw new ConflictError(message || 'The plan was changed somewhere else. Reload and try again.');
   if (res.status === 401 && token && token !== DEMO_TOKEN) throw new SignedOutError(message);
   throw new Error(message || `Server error ${res.status}`);
 }
@@ -41,6 +42,9 @@ const patientPath = (id: string) => `/api/patients/${encodeURIComponent(id)}`;
 
 export const auth = {
   signIn: (email: string, password: string) => request<{ token: string; nurse: Nurse }>('POST', '/api/auth/nurse', '', { email, password }),
+  previewNurseInvite: (code: string) => request<{ email: string; name: string; unit: string }>('POST', '/api/nurse-invites/preview', '', { code }),
+  acceptNurseInvite: (code: string, password: string) =>
+    request<{ token: string; nurse: Nurse }>('POST', '/api/nurse-invites/accept', '', { code, password }),
   signOut: (token: string) => request<unknown>('POST', '/api/auth/sign-out', token, {}),
   patients: (token: string) => request<{ patients: NursePatient[] }>('GET', '/api/me/patients', token),
   previewInvite: (code: string) => request<InvitePreview>('POST', '/api/invites/preview', '', { code }),
@@ -53,6 +57,13 @@ export const devices = {
   pairHeadset: (token: string, id: string, code: string) => request<Devices>('POST', `${patientPath(id)}/headset`, token, { code }),
   unpairHeadset: (token: string, id: string) => request<Devices>('DELETE', `${patientPath(id)}/headset`, token),
   invite: (token: string, id: string) => request<{ code: string; expires_in: number }>('POST', `${patientPath(id)}/invites`, token, {}),
+};
+
+export const drafts = {
+  get: (token: string, id: string) => request<{ draft: Draft | null }>('GET', `${patientPath(id)}/draft`, token),
+  accept: (token: string, id: string, draftId: string, baseVersion: number) =>
+    request<PlanVersion>('POST', `${patientPath(id)}/draft/accept`, token, { id: draftId, base_version: baseVersion }),
+  discard: (token: string, id: string, draftId: string) => request<unknown>('DELETE', `${patientPath(id)}/draft/${draftId}`, token),
 };
 
 export interface PlanApi {
@@ -80,7 +91,7 @@ class ServerApi implements PlanApi {
   }
 }
 
-/** The demo patient without a server. */
+/** The demo patient without a server or demo token (the public web app): kept on this phone. */
 class OnDeviceApi implements PlanApi {
   readonly mode = 'on-device' as const;
   private readonly key = `ahc.plan.${DEMO_PATIENT_ID}`;
@@ -123,6 +134,6 @@ class OnDeviceApi implements PlanApi {
 
 /** The demo patient never uses a real sign-in, and a real patient never uses the demo token. */
 export function planApi(patientId: string, token: string): PlanApi {
-  if (patientId === DEMO_PATIENT_ID) return SERVER_URL ? new ServerApi(patientId, DEMO_TOKEN) : new OnDeviceApi();
+  if (patientId === DEMO_PATIENT_ID) return SERVER_URL && DEMO_TOKEN ? new ServerApi(patientId, DEMO_TOKEN) : new OnDeviceApi();
   return new ServerApi(patientId, token);
 }

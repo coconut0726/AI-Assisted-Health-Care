@@ -30,6 +30,8 @@ namespace AHC.VR
         public string patientId = "james";
         [Tooltip("Start with the entry screens: pair this headset with a patient, or try the demo. Off: go straight to the demo.")]
         public bool showEntry = true;
+        [Tooltip("Editor only: use this clip as the nurse's recording instead of the microphone.")]
+        public AudioClip editorTestRecording;
         public ActionRequirementSession Session { get; private set; }
         public AfterStepCamera CameraSource { get; private set; }
         public string Status { get; private set; }
@@ -68,6 +70,15 @@ namespace AHC.VR
             Patient = null;
             Load(procedureJson);
             if (loadFromCloud) ReloadFromCloud();
+        }
+
+        /// <summary>The server ended this pairing: forget the patient and the saved plan.</summary>
+        public void ForgetPairing()
+        {
+            HeadsetPairing.Clear();
+            Patient = null;
+            LoadText(null, null);
+            Unpaired?.Invoke();
         }
 
         /// <summary>Opens the paired patient's plan. The bundled demo plan is never used for a real patient.</summary>
@@ -131,10 +142,7 @@ namespace AHC.VR
             catch (CarePlanServerException e) when (patient != null && e.Code == 401) // only a clear "unpaired", not a wrong URL
             {
                 if (request != _cloudRequest || this == null) return;
-                HeadsetPairing.Clear();
-                Patient = null;
-                LoadText(null, null);
-                Unpaired?.Invoke();
+                ForgetPairing();
             }
             catch (Exception e)
             {

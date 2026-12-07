@@ -136,7 +136,7 @@ export function StepList({
   onActionPress,
 }: {
   plan: ActionProcedure;
-  badgeFor: (step: ActionStep) => { label: string; tone: 'amber' | 'lav' } | undefined;
+  badgeFor?: (step: ActionStep) => { label: string; tone: 'amber' | 'lav' } | undefined;
   initiallyOpen?: string[];
   onActionPress?: (a: ProcedureAction) => void;
 }) {
@@ -157,7 +157,7 @@ export function StepList({
           index={i}
           open={open.has(step.step_id)}
           onToggle={() => toggle(step.step_id)}
-          badge={badgeFor(step)}
+          badge={badgeFor?.(step)}
           onActionPress={onActionPress}
         />
       ))}

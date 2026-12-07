@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { router, useIsFocused } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 import { auth } from '@/api/client';
 import { parseInvite } from '@/model/invite';
@@ -8,6 +8,7 @@ import type { InvitePreview } from '@/model/types';
 import { useSession } from '@/store/Session';
 import { Banner, Body, Button, Card, Detail, Label, LinkText, Nav, Screen, T } from '@/ui/components';
 import { Input } from '@/ui/fields';
+import { prepareScanner } from '@/ui/scanner';
 import { color } from '@/ui/theme';
 
 const DEVICE_NAME = Platform.OS === 'ios' ? 'iPhone' : Platform.OS === 'android' ? 'Android phone' : 'Web browser';
@@ -23,6 +24,11 @@ export default function Join() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lastScan = useRef('');
+  const [scannerReady, setScannerReady] = useState(false);
+
+  useEffect(() => {
+    prepareScanner().catch(() => undefined).finally(() => setScannerReady(true));
+  }, []);
 
   const check = async (value: string) => {
     setBusy(true);
@@ -91,7 +97,7 @@ export default function Join() {
         ) : (
           <>
             <View style={styles.camera}>
-              {permission?.granted && focused ? (
+              {permission?.granted && focused && scannerReady ? (
                 <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={(e) => scanned(e.data)} />
               ) : (
                 <View style={styles.ask}>

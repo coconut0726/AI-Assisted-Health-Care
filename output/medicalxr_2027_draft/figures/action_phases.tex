@@ -1,0 +1,18 @@
+% Original schematic of the implemented phases; not a system screenshot.
+\begin{tikzpicture}[
+  phase/.style={draw=black!60,rounded corners=2pt,line width=0.55pt,
+    text width=6.9cm,align=center,inner sep=5pt,font=\sffamily\footnotesize},
+  flow/.style={-{Stealth[length=1.7mm]},line width=0.65pt}
+]
+\node[phase,fill=blue!5] (app) at (0,0)
+  {\textbf{Establish applicability}\\Conditional actions only};
+\node[phase,fill=blue!5,below=0.38cm of app] (pre)
+  {\textbf{Check preconditions}\\When the plan specifies them};
+\node[phase,fill=orange!8,below=0.38cm of pre] (done)
+  {\textbf{Assess completion and execution rules}\\Check current visible conditions; obtain\\manual completion when required};
+\node[phase,fill=green!7,below=0.38cm of done] (next)
+  {\textbf{Enable Next Action when session gates are met}\\The user chooses when to advance};
+\draw[flow] (app)--(pre);
+\draw[flow] (pre)--(done);
+\draw[flow] (done)--(next);
+\end{tikzpicture}

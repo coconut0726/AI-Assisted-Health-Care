@@ -1,0 +1,1265 @@
+
+--- PAGE 1 ---
+Published as a conference paper at ICLR 2026
+PROCEDURALMISTAKEDETECTION VIA
+ACTIONEFFECTMODELING
+Wenliang Guo, Yujiang Pu, Yu Kong
+Michigan State University, USA
+{guowenli,puyujian,yukong}@msu.edu
+ABSTRACT
+Mistake detection in procedural tasks is essential for building intelligent systems
+that support learning and task execution. Existing approaches primarily analyze
+how an action is performed, while overlooking what it produces, i.e., theaction
+effect. Yet many errors manifest not in the execution itself but in the resulting
+outcome, such as an unintended object state or incorrect spatial arrangement. To
+address this gap, we propose Action Effect Modeling (AEM), a unified framework
+that jointly captures action execution and its outcomes through a probabilistic for-
+mulation. AEM first identifies the outcome of an action by selecting the most
+informative effect frame based on semantic relevance and visual quality. It then
+extracts complementary cues from visual grounding and symbolic scene graphs,
+aligning them in a shared latent space to form robust effect-aware representations.
+To detect mistakes, we further design a prompt-based detector that incorporates
+task-specific prompts and aligns each action segment with its intended execution
+semantics. Our approach achieves state-of-the-art performance on the EgoPER
+and CaptainCook4D benchmarks under the challenging one-class classification
+(OCC) setting. These results demonstrate that modeling both execution and out-
+come yields more reliable mistake detection, and highlight the potential of effect-
+aware representations to benefit a broader range of downstream applications. 1
+1 INTRODUCTION
+Mistakes are inevitable in procedural tasks, from cooking and assembly to medical procedures.
+While humans refine their skills through learning and experience, they often overlook subtle execu-
+tion details that lead to unintended outcomes. For instance, a person might follow what seems to be
+the correct cutting motion, yet still produce irregular cucumber slices due to a slight misalignment in
+technique. These errors may not be immediately apparent from the action itself but become evident
+in the final result. To better support users in performing tasks, intelligent systems must therefore
+assess not only how actions are performed, but also what those actions ultimately produce.
+Existing mistake detection approaches focus primarily on modeling the execution process, assessing
+correctness by analyzing motion patterns and action sequences. Previous works have explored such
+methods in structured tasks, such as assembly (Sener et al., 2022) and cooking (Wang et al., 2023;
+Peddi et al., 2023), often relying on frame-level classification or multimodal features. More recently,
+Lee et al. (2024) introduced prototype learning to evaluate execution similarity across instances,
+while Huang et al. (2025a) utilized task graphs to predict all possible next actions and compared
+them with actual executions in the latent space. However, a shared limitation of these methods is
+the assumption that mistakes can be identified solely from the execution process, without verifying
+whether the final outcome aligns with the intended result.
+In real-world scenarios, the execution may appear correct, yet minor deviations can lead to flawed
+outcomes. As illustrated in Figure 1a, an imprecise stirring position might resemble a correct motion,
+while the resulting spillage reveals the error. In Figure 1b, subtle differences in slicing technique
+may produce irregularly shaped slices. These examples underscore a critical limitation: mistake
+detection should account for not only the execution process but also the resulting action effect.
+1Project page:https://wenliangguo.github.io/Mistake_Detection
+1
+arXiv:2512.03474v2  [cs.CV]  14 Feb 2026
+--- PAGE 2 ---
+Published as a conference paper at ICLR 2026
+Activity: Make Butter Corn CupAction: Stir Mixture in the Bowl
+(a) Positional Mistake, i.e., spill out mixture onto table.
+Activity: Make Cucumber RaitaAction: Cut Cucumber to Pieces
+(b) State mistake, i.e., cucumber is cut into unexpected shape.
+Figure 1: Examples of two types of mistakes: object positional and state mistakes, in cooking
+scenario from CaptainCook4D dataset (Peddi et al., 2023).
+We address this challenge by casting mistake detection as a marginalization problem over latent
+variables including potential action effects. Concretely, the probability of a mistake is modeled
+as a joint function of both the execution of an action and its outcome. This probabilistic view
+naturally decomposes the task into three subproblems: identifying the action effect, interpreting
+the effect, and determining whether it reveals a mistake. Based on this formulation, we propose
+Action Effect Modeling (AEM), a unified framework that enriches action representations with
+effect-aware features. AEM first selects an effect frame that best reflects the result based on both
+semantic relevance and visual quality. The action effect is then modeled from two complementary
+perspectives:object states, which capture visual attributes such as shape and size changes, and
+spatial relationships, which describe how objects are arranged relative to one another.
+To learn robust and interpretable effect-aware representations, AEM leverages multimodal super-
+vision from vision-language models (Hurst et al., 2024) through dual branches. The visual branch
+encodes grounded object features and positions, while a textual branch constructs symbolic scene
+graphs to extract attributes and relational descriptions. During training, these supervision signals are
+aligned in a shared latent space via contrastive objectives, allowing the model to distill structured ef-
+fect knowledge into a compact representation. At test time, the learned effect representation is fused
+with the action segment features, providing enriched context for downstream mistake detection.
+While action effects provide valuable cues, effective mistake detection also requires modeling the
+execution itself. To this end, we develop a prompt-based detector that evaluates whether an action
+segment aligns with its execution process within the task context. Rather than relying on frame-level
+classifiers, our detector encodes each action using a learnable representation and aligns it with a task-
+specific textual prompt in a contrastive manner. By modeling both the temporal dynamics and the
+resulting effect of an action, the model captures rich semantic cues to distinguish subtle execution
+errors as well as outcome discrepancies. Our approach is evaluated on two challenging egocentric
+datasets, EgoPER (Lee et al., 2024) and CaptainCook4D (Peddi et al., 2023), achieving state-of-the-
+art performance. Extensive ablations further demonstrate the necessity and effectiveness of action
+effect modeling in improving mistake detection.
+In summary, our contributions are threefold:
+• We formulate mistake detection as a probabilistic marginalization over latent action effects, de-
+composing the task into effect frame sampling, effect modeling, and mistake classification.
+• We propose Action Effect Modeling to learn effect-aware action representations by capturing
+object state and spatial relationships using complementary visual and symbolic cues.
+• We develop a prompt-based detector that aligns action segments with task-specific textual
+prompts, enabling effective detection of both execution errors and outcome errors in context.
+2 RELATEDWORK
+Mistake Detectionconsists of two main branches: online detection (Jang et al., 2019; Ding et al.,
+2023; Narasimhan et al., 2023; Ashutosh et al., 2024; Flaborea et al., 2024; Plini et al., 2024; Soran
+2
+--- PAGE 3 ---
+Published as a conference paper at ICLR 2026
+et al., 2015; Jang et al., 2023) and offline detection (Sener et al., 2022; Wang et al., 2023; Haneji
+et al., 2024; Peddi et al., 2023; Schoonbeek et al., 2024; Ghoddoosian et al., 2023; Lee et al., 2024;
+Mazzamuto et al., 2024; Storks et al., 2024; Huang et al., 2025a). Online mistake detection focuses
+on detecting sequential mistakes in real time, while offline detection aims to recognize incorrect
+action execution. This work primarily addresses offline mistake detection.
+Zooming into offline detection, early approaches relied on training binary classifiers with visual or
+multimodal input (e.g., text, audio, depth) to learn implicit action representations, without explicitly
+modeling the underlying action dynamics (Sener et al., 2022; Haneji et al., 2024; Peddi et al., 2023).
+More recently, Lee et al. (2024) introduced a prototype-based method that explicitly models actions
+by clustering features during training to learn representative action embeddings. Huang et al. (2025a)
+utilized task graphs to predict possible next steps and reconstructed action feature in the latent space.
+Both methods realized error detection through comparison of similarity between the predicted and
+input action features at inference time.
+While these methods achieve strong performance, they predominantly focus on modeling the execu-
+tion process. However, the inherent variability of human behavior poses a significant challenge for
+detecting fine-grained mistakes solely from execution dynamics. This limitation motivates us to go
+beyond modeling the action itself by incorporating action effects as complementary signals, thereby
+enhancing the robustness and reliability of mistake detection.
+Video Anomaly Detection(Wu et al., 2019; Gong et al., 2019; Pu & Wu, 2022; Wu et al., 2022;
+Al-Lahham et al., 2024; Pu et al., 2024) is closely related to mistake detection, where models are
+typically trained on normal videos and identify anomalies as statistical deviations, without requiring
+prior knowledge of specific abnormal events. However, mistake detection in procedural videos is in-
+herently goal-oriented, as it requires an understanding of structured workflows to assess whether an
+action is executed correctly. In addition, V AD is predominantly used in surveillance systems, where
+the camera view remains fixed and the dynamics of the scene is relatively stable. In contrast, pro-
+cedural videos, especially in egocentric views, involve more fine-grained human activities, explicit
+scene transitions, and dynamic human motion, making action-effect modeling more challenging but
+crucial for building life assistive system.
+3 METHODOLOGY
+3.1 PROBLEMFORMULATION
+Given a procedural video corresponding to a predefined task, our goal is to determine whether each
+segmented action is executed correctly or contains a mistake. We operate on non-overlapping seg-
+ments, where each segment is denoted as a tuples= (t s, te, a, y), withts andt e denoting the start
+and end timestamps,athe action label, andy∈ {0,1}the binary mistake label (y= 1indicates
+a mistake). Following the one-class classification (OCC) setting (Lee et al., 2024; Huang et al.,
+2025a), the training set includes only normal actions (y= 0), while the test set contains both correct
+and erroneous segments.
+Formally, the objective is to estimate the probability of a mistake given a visual representation of
+the segment, expressed asP(ˆy|X), whereXdenotes the encoded segment feature andˆyis the
+predicted mistake label. Unlike prior methods that classify segments solely based on execution dy-
+namics, we argue that procedural correctness depends on both the execution process and its outcome.
+This motivates a probabilistic formulation in which mistake detection is expressed as a marginaliza-
+tion over effect frames and the latent effect descriptors:
+KX
+i=1
+X
+fe
+P(ˆy|X, ei)| {z }
+mistake detection
+·P(e i |f e,X)| {z }
+effect-aware learning
+·P(f e |X)| {z }
+frame sampling
+,(1)
+wheref e denotes the discrete effect frame sampled from the video, andei represents thei-th possible
+descriptor of the action effect extracted fromf e.Kis the total number of effect descriptors, which
+in our case includes two complementary perspectives: object states and spatial relationships, as they
+reveal common mistakes in procedural activities. Here we assume that once the segment feature
+Xand the effect descriptore i are obtained, the specific effect framef e does not provide additional
+3
+--- PAGE 4 ---
+Published as a conference paper at ICLR 2026
+information for mistake prediction, i.e.,ˆy⊥f e |(X, ei), andP(ˆy|X, e i, fe) =P(ˆy|X, e i).
+Intuitively, Eq. 1 indicates that we consider every possible effect frame and each of its associated
+action-effect descriptors, estimate the likelihood of each(f e, ei)combination, evaluate whether it
+suggests a mistake, and then aggregate these weighted probabilities to obtain the final prediction.
+This formulation provides a structured view of the mistake detection pipeline: frame sampling,
+effect-aware learning, and mistake classification, bridging the gap between how an action is per-
+formed and what outcomes it produces. Next, we will build a framework following this formulation.
+3.2 FRAMEWORKOVERVIEW
+….
+Action Segmentation Backbone
+….
+Segment Features
+Detection Result
+Mistake Detection
+Action Effect Modeling 
+Video Frames
+!"!#) !(&|"!,#)
+!()*|#,&)
+Effect Frame
+Sampling
+Multimodal 
+Knowledge Extraction
+Effect-Aware
+Learning
+Figure 2: Framework overview.
+Figure 2 illustrates the overall framework. We first adopt
+an action segmentation backbone to obtain frame-wise
+features and non-overlapping action segments. The frame
+features are concatenated along the temporal dimension
+based on segment boundaries. The resulting segment fea-
+turesXare fed into the Action Effect Modeling (AEM)
+module which (i) performs effect frame samplingP(f e |
+X)to identify the frame most indicative of the outcome,
+(ii) extracts multimodal effect knowledgeP(e|f e,X)
+including object states and spatial relationships, and (iii)
+learns an effect-aware representation aligned across vi-
+sual and symbolic cues. Finally, the enriched segment
+features are passed into the mistake detection module,
+which modelsP(ˆy|X,e)using a prompt-based detector.
+In the following, we detail three core components: action
+segmentation, effect modeling and mistake detection.
+3.3 ACTIONSEGMENTATION
+Following Lee et al. (2024) and Huang et al. (2025a), we adopt ActionFormer (Zhang et al., 2022) as
+the action segmentation backbone, which outputs a feature pyramid with multi-scale temporal reso-
+lutions. Inspired by prior work (Yang et al., 2024; Meng et al., 2020), we design a dynamic fusion
+module to refine temporal representations by adaptively aggregating the multi-scale features from
+the backbone, while preserving the hierarchical pyramid structure for segment boundary regression.
+This design aims to provide more discriminative segment featuresXfor subsequent action effect
+modeling and mistake detection. Please refer to Appendix A for details about this module.
+3.4 ACTIONEFFECTMODELING
+While the segment feature encodes the temporal dynamics of action execution, it is insufficient to
+capture the subtle yet critical cues manifested in the action’s outcome. To bridge this gap, AEM
+integrates action effects by extracting multimodal features from selected effect frames and using
+them as external supervision. These features guide a learnableeffect token, which distills outcome
+semantics into the action representation. As illustrated in Figure 3, the entire AEM pipeline consists
+of three steps: effect frame sampling, multimodal knowledge extraction, and effect-aware learning.
+It produces enriched effect-aware action representations that capture both execution and outcome.
+Effect Frame Sampling.To identify the frame that best captures the outcome of a given action,
+we rank candidate frames within each action segment based on semantic relevance and visual clar-
+ity. For semantic relevance, motivated by Niu et al. (2024), we use GPT-4o (Hurst et al., 2024) to
+generate textual descriptions of the anticipated post-action states. Then we compute the frame-wise
+similarity between the segment’s visual featureXand the description embeddings obtained from a
+pre-trained text encoder, followed by softmax normalization. For visual clarity, we apply the Lapla-
+cian operator to estimate the sharpness of each frame within the segment and normalize the scores
+between the5thand95thpercentiles. The final ranking score combines both semantic relevance
+and visual clarity, and the top-ranked frame is selected as the effect frame.
+Multimodal Knowledge Extraction.From the selected effect frame, we extract cues capturing
+both object states and spatial configurations, as they can reveal errors that occur in most procedural
+4
+--- PAGE 5 ---
+Published as a conference paper at ICLR 2026
+Prompt: 
+“You should 
+recognize the 
+objects and 
+generate scene 
+graph …”
+Object Vocab.
+!!
+Relation Attribute Object 
+Grounding DINO
+GPT-4o
+Spatial Relation
+Objects
+Θ!
+Θ"
+"#
++
+Transformer Layers
+Repeat & 
+Concatenate
+Linear
+Layer
+Effect Frame "!
+Multimodal Knowledge Extraction Effect-Aware Learning
+[Task] Make coffee  [Step] Pour water on grounds
+Quality Score 0.97 0.950.37
+Final Score 0.55 0.690.41
+GPT-4o Response:
+Object: Coffee Kettle 
+Subject: Coffee Grounds
+State: Coffee grounds appear wet and evenly 
+saturated, the brewed coffee drips into 
+container.
+User Prompt:
+For the [Step] in [Task], you should:
+(1)Predict the Subject and Objectinvolved 
+in this action,
+(2)Describe their ResultingStatesafter the 
+action is complete.
+Semantic Score 0.12 0.430.45
+Effect Frame Sampling
+Φ(#)
+Φ(#)
+Ψ(#)
+!"
+"!
+""
+EFT Token
+ℒ#$
+#Θ" #Θ!
+$! $"
+$
+% &%
+ℒ%&&
++"
++#
+Figure 3: Overview of the Action Effect Modeling (AEM) module. Effect frame sampling and
+multimodal knowledge extraction are only used to learn effect state and relation projectorsΘ s,Θ r
+during training. Both of them are skipped during testing.
+activities. We adopt a dual-branch strategy: a visual branch for grounded object-centric features,
+and a textual branch for symbolic scene abstraction.
+In the visual branch, we use Grounding DINO (Liu et al., 2024) to detect relevant objects, then we
+extract object state and relation featuresv s,v r by concatenating and projecting embeddings:
+vs = Θs
+
+Φ(fe)∥(Φ(f oie )Ni=1) ,v r = Θr Φ(fe)∥(Ψ(p oie )Ni=1) ,(2)
+wheref e is the effect frame,f oie is the croppedi-th object regions, andp oie is the corresponding
+coordinates of the object bounding boxes.Φ(·)is a pre-trained image encoder,Ψ(·)is a positional
+encoding layer, andΘs,Θ r are two different multilayer perceptrons (MLPs).∥denotes channel-wise
+concatenation, and(·)
+N
+i=1 represents the successive concatenation of multiple embeddings.
+Although visual grounding provides object-centric features that capture appearance and spatial cues
+from the effect frame, it lacks high-level semantic abstraction and relational reasoning. To address
+this, we introduce a textual scene graph branch to model the symbolic structure of the action effect.
+Given an effect frame and objects detected by Grounding DINO, we leverage the recognition and
+reasoning capabilities of a Multimodal Large Language Model (MLLM) by prompting GPT-4o to
+generate a scene graphG= (V,E), whereVcontains three types of nodes:object,relation, and
+attribute, andErepresents the set of directed edges. We encode the textual labels of all nodes inV
+using a pre-trained text encoder to obtain node embeddings, which are then fed into a Graph Neural
+Network (GNN) (Veliˇckovi´c et al., 2017) to compute context-aware featurest v for each node.
+To abstract finer-grained effect information from text modality, we propose to decompose the gen-
+erated scene graphGinto two disentangled subgraphs: a state subgraphG s = (Vs,E s)and a relation
+subgraphG r = (Vr,E r). Specifically, the state subgraph includes the object nodes along with their
+adjacent attribute nodes, capturing object-level changes such as color or texture. The relation sub-
+graph consists of the same object nodes and the intermediate relation node connecting them, repre-
+senting spatial relationships such as “above” or “inside.”Givent v as the GNN feature of each node,
+we compute the textual features for object states and spatial relations by applying the following
+average pooling over subgraphs, where|V s|and|V r|are the number of nodes in each subgraph:
+ts =
+P
+v∈Vs tv
+|Vs| ,t r =
+P
+v∈Vr tv
+|Vr| ,(3)
+Effect-Aware Learning.After acquiring multimodal effect features, a central challenge is how to
+effectively integrate these features into the action representation. A naive approach is to concatenate
+the effect and action segment features, but this would require querying MLLMs during inference,
+introducing prohibitive computational overhead. To circumvent this, we treat the effect features as
+supervision signals and employ a distillation-inspired strategy. Specifically, we introduce a learn-
+able effect token that implicitly captures task-specific action effects through self-attention. During
+training, this token is aligned with the multimodal effect features to distill external knowledge into a
+5
+--- PAGE 6 ---
+Published as a conference paper at ICLR 2026
+compact representation. Crucially, at inference time the framework relies only on the learned token,
+eliminating any dependency on external models to ensure efficient deployment.
+As shown in Figure 3, we append the learnable effect tokeneto the segment-level features, which
+are then fed into Transformer encoding layers for temporal modeling. Subsequently, we align the
+projected effect tokens with the multimodal effect features in the state and relation latent spaces,
+respectively, which is formulated as:
+Leffs =|| eΘs(e)−v s||2 +|| eΘs(e)−t s||2,
+Leffr =|| eΘr(e)−v r||2 +|| eΘr(e)−t r||2, (4)
+where eΘs(·)and eΘr(·)are spatial and relation projection layers, respectively. This enables efficient
+learning of a compact and generalizable effect-aware representation without relying on expensive
+effect-frame computation by MLLMs during inference time.
+To enhance the consistency between the two supervision signals, we introduce a contrastive objective
+that explicitly aligns their visual and textual representations. While the effect loss encourages the
+learnable token to match each modality individually, this objective ensures that both modalities
+encode the same underlying semantics from complementary perspectives. Taking the object state as
+an example, we treat the visual and textual features(v s,t s)as positive pairs, and all other samples
+in the batch as negatives. The contrastive loss is formulated as:
+LCLs = X
+i
+
+−log exp
+ 
+cos(vis,t is)/ρP
+j exp
+
+cos(vis,t js)/ρ
+
+ ,(5)
+whereiandjindex samples in the batch, cos(·)denotes the cosine similarity, andρis a temperature
+coefficient. Similarly, we can calculate the relation contrastive loss asL CLr . Together, these objec-
+tives enable the effect token to learn a compact multimodal representation of action effects, which
+is further integrated into the segment features as:
+eX=F(X∥ eΘs(e)∥ eΘr(e))(6)
+where∥denotes channel-wise concatenation andF(·)is a linear projection layer. The resulting
+fused segment features serve as a strong signal for downstream mistake detection.
+3.5 MISTAKEDETECTION
+Following previous work (Lee et al., 2024; Huang et al., 2025a), we adopt an one-class classification
+(OCC) setting for mistake detection, which learns canonical action patterns from correct samples
+only. Given the effect-enhanced segment features, we first perform an average-pooling over the
+enhanced effect-aware segment feature eXacross temporal dimension to obtain the action embedding
+xa. Instead of learning a binary classifier, we introduce a prompt-based detector to increase task-
+specific discriminability. For each action labela, we construct a template-based textual promptP a
+(e.g., “An image showing[ACTION]for[TASK]”), and obtain its representation by:
+ya =E(p∥Embed(Tokenize(P a))),(7)
+wherepis a learnable prefix embedding andE(·)is the frozen text encoder.∥denotes concatenation.
+During training, we align the action embedding with its corresponding prompt features while re-
+pulsing it from other prompt embeddings through a contrastive objective:
+Ldet =− 1B
+BX
+i=1
+log
+ 
+exp
+ 
+cos(xia,y ia)/ρPC
+c=1 exp (cos(xia,y ca)/ρ)
+!
+,(8)
+wherex ia denotes thei-th action embedding in a mini-batchB, andCis the total number of actions
+in a specific task. During inference, we compute the similarity scoresim(x a,y a)between the
+action embedding and its corresponding textual prompt bysim(x a,y a) =cos(x a,y a)/ρ. The final
+prediction of mistake probability can be obtained byP(ˆy|X,e) = 1−sim(x a,y a). The mistake
+detection result is determined by thresholding the mistake probability:
+ˆy=
+1, P(ˆy|X,e)> τ,
+0,otherwise. (9)
+whereˆyis the predicted mistake label andτis a predefined threshold.
+6
+--- PAGE 7 ---
+Published as a conference paper at ICLR 2026
+Table 1: Mistake detection results on the EgoPER dataset (Lee et al., 2024). AUC and EDA are in
+percentage (%). Best results arebold, and second-best are underlined .
+Method Quesadilla Oatmeal Pinwheel Coffee Tea AllAUC EDA AUC EDA AUC EDA AUC EDA AUC EDA AUC EDA
+Random 50.0 19.9 50.0 11.8 50.0 15.7 50.0 8.2 50.0 17.0 50.0 14.5
+HF2-V AD 62.6 34.5 62.3 25.4 52.7 29.1 59.6 10.0 62.1 36.6 59.9 27.1
+HF2-V AD + SSPCAB 60.9 30.4 61.9 25.3 51.7 33.9 60.1 10.0 63.2 35.4 59.6 27.0
+S3R 51.8 52.6 61.6 47.8 52.4 50.5 51.0 16.3 57.9 47.8 54.9 43.0
+EgoPED 65.6 62.7 65.1 51.4 55.0 59.6 58.3 55.3 66.0 56.0 62.0 57.0
+AMNAR 71.9 61.4 75.4 65.0 65.4 65.067.8 73.561.9 57.0 68.5 64.4
+Ours 80.8 68.1 77.0 68.6 69.961.2 70.366.4 71.1 69.4 73.8 66.7
+Table 2: Mistake detection results on the CaptainCook4D dataset (Peddi et al., 2023).
+Method Precision AUC EDA
+Random 44.9 51.2 49.7
+EgoPED 56.5 54.9 69.8
+AMNAR 66.8 60.2 72.3
+Ours 68.1 62.571.9
+3.6 TRAININGOBJECTIVE
+Finally, we jointly optimize three objectives to train the model in an end-to-end fashion: the seg-
+mentation lossL seg following Zhang et al. (2022), the action-effect modeling lossL eff andL CL, and
+the mistake detection lossL det. The overall training objective is defined as:
+L=L seg +L eff +L CL +L det,(10)
+whereL eff andL CL comprise both state and relation terms. By incorporating action-effect modeling
+into the training process, our framework learns to attend to semantically meaningful object state
+transitions and spatial relationships, thereby enhancing both representation and mistake detection.
+4 EXPERIMENTS
+4.1 EXPERIMENTALSETUP
+Mistake Datasets.We evaluate our method on two egocentric video datasets: EgoPER (Lee et al.,
+2024) and CaptainCook4D (Huang et al., 2025a). The EgoPER dataset consists of 385 egocentric
+cooking videos spanning 5 recipe categories, with a total duration of 28 hours. Among these, 213
+videos contain only correct actions, while the remaining 178 include various execution mistakes.
+Following Lee et al. (2024), we use 80% of the normal videos for training, 10% for validation,
+and the remaining 10% together with all erroneous videos for testing. The CaptainCook4D dataset
+contains 384 videos covering 24 recipes, with a total length of 94.5 hours. Among all recordings,
+164 are labeled as normal, while the remaining 220 videos include incorrect action steps. Following
+Huang et al. (2025a), we use all normal recordings for training and the erroneous ones for testing.
+Evaluation Metrics.We follow prior work (Lee et al., 2024; Huang et al., 2025a) by using Area
+Under the Curve (AUC) and Error Detection Accuracy (EDA) to jointly measure model’s ability
+to distinguish correct and erroneous actions within each video. AUC assesses frame-level discrim-
+ination between errors and non-errors, whereas EDA measures segment-level detection accuracy.
+Both metrics are computed by aggregating detection results across a densely sampled threshold
+range from 0 to 1, rather than relying on a single fixed threshold, enabling a more comprehensive
+evaluation of the model’s behavior across the full spectrum of thresholds.
+Implementation Details.We use off-the-shelf EV A-02 CLIP (Fang et al., 2024) for all image and
+text encoding. For the EgoPER dataset, we follow Lee et al. (2024) to use additional features based
+on Active Object Detection (AOD). For effect frame sampling, the final score is an average of the se-
+mantic relevance and visual quality scores. Following Lee et al. (2024) and Huang et al. (2025a), we
+7
+--- PAGE 8 ---
+Published as a conference paper at ICLR 2026
+Table 3: Ablation studies (a–d), action segmentation results (e), and performance comparison with
+different scene graph generation models (f) on EgoPER dataset (Lee et al., 2024).
+(a) Alignment between multimodal supervision with
+the projected state and relation effect tokens.
+AEM Leffs Leffr AUC EDAVisual Textual Visual Textual
+✗N/A 67.6 65.6
+✓
+✗ ✗ ✗ ✗67.9 65.8
+✓ ✓ ✗ ✗68.4 66.1
+✗ ✗ ✓ ✓69.4 66.3
+✓ ✗ ✓ ✗71.7 66.4
+✗ ✓ ✗ ✓69.9 66.0
+✓ ✓ ✓ ✓73.8 66.7
+(b) Effect-frame sampling strategies.
+Method AUC EDA
+w/o Effect 67.6 65.6
+Last Frame 70.6 65.7
+Ours 73.8 66.7
+(c) Dynamic cross-level interactions.
+Method AUC EDA
+AMNAR 68.5 64.4
+w/o Dyn 71.8 63.4
+w/ Dyn 73.8 66.7
+(d) Alignment of supervisions in state and relation spaces.
+LCLs LCLr AUC EDA
+✗ ✗66.8 64.7
+✓ ✗69.9 64.5
+✗ ✓72.6 65.1
+✓ ✓73.8 66.7
+(e) Action segmentation performance.
+Method IoU Edit F1@0.5 Acc
+EgoPED 44.6 61.3 47.5 68.5
+AMNAR 56.3 69.4 57.3 75.3
+Ours 58.5 69.7 58.573.5
+(f) Performance comparison of our method with different scene graph generation models.
+Models Quesadilla Oatmeal Pinwheel Coffee Tea AllAUC EDA AUC EDA AUC EDA AUC EDA AUC EDA AUC EDA
+Qwen3-VL 77.869.0 77.3 68.8 70.0 62.270.2 64.371.468.7 73.3 66.6
+GPT-4o80.868.1 77.0 68.6 69.9 61.270.3 66.471.169.4 73.8 66.7
+independently train and test the model in each recipe and report the average of all recipes as the final
+performance. Both the effect-frame sampling and multimodal knowledge extraction are performed
+during thedata pre-processingstage to avoid additional training overhead. All experiments were
+conducted with an NVIDIA RTX 6000 Ada GPU (48GB memory). More implementation details
+can be found in the Appendix A.
+4.2 COMPARISON WITHSTATE-OF-THE-ART
+We compare our methods with video anomaly detection methods HF2-V AD (Liu et al., 2021), HF2-
+V AD + SSPCAB (Ristea et al., 2022) and S3R (Wu et al., 2022), as well as mistake detection
+methods EgoPED (Lee et al., 2024) and AMNAR (Huang et al., 2025a). As shown in Table 1,
+on the EgoPER dataset, our method outperforms in both metrics on most of the five tasks, with an
+average improvement of 5.3% on AUC and 2.3% on EDA. The results in Table 2 further demonstrate
+its effectiveness on the CaptainCook4D dataset, surpassing AMNAR by 2.7% in Precision and 2.3%
+in AUC. On both datasets, our EDA is occasionally lower than that of AMNAR. This gap is likely
+due to AMNAR’s use of a dynamic programming block to construct task graphs that mitigate noise
+in action-segment labels. Since incorporating task graphs lies beyond the scope of our work, we
+leave it for future exploration.
+4.3 ABLATIONSTUDIES
+In the ablation study, we aim to answer the following questions:
+1. Is Action Effect Modeling effective and generalizable?
+2. Which is more important: object state effect or spatial relation effect?
+3. How do visual and textual signals contribute to AEM?
+8
+--- PAGE 9 ---
+Published as a conference paper at ICLR 2026
+4. Is aligning external multimodal features necessary?
+5. How do different effect-frame sampling strategies perform?
+6. Does multi-scale dynamic fusion module contribute to mistake detection?
+7. Can open-source MLLMs replace the expensive closed-source models?
+1) Action Effect Modeling.As shown in Table 3a, the first row reports the performance of baseline,
+which already achieves a comparable performance to AMNAR. This is attributed to the prompt-
+based detector’s ability to capture task-specific action representations, thereby enhancing the dis-
+criminability of action execution. The2 nd row further demonstrates that the learnable token can
+implicitly model action effects without relying on contextual knowledge provided by Grounding
+DINO or GPT-4o. After introducing different forms of external supervision, our model achieves
+consistent improvements, verifying its generalizability. Finally, when combining all multimodal ef-
+fect supervision signals, our model achieves the best performance due to supervised effect modeling.
+2) State vs. Relation Effect.The3 rd and4 th rows of Table 3a show the impact of state and relational
+effects. Compared to implicit token learning, explicitly introducing supervision signals for state or
+relational effects leads to performance gains, where relational supervision performs better, yielding
+a 1.0% improvement in AUC over state supervision. We argue that spatial relationships between ob-
+jects provide more consistent and discriminative cues for action correctness. In contrast, object state
+changes are often subtle and visually ambiguous, making them more difficult to capture reliably.
+3) Visual vs. Textual Supervision.The5 th and6 th rows of Table 3a report the impact of incorporating
+visual and textual features as external knowledge. Compared to baseline, using visual features
+improves AUC to 71.7% and EDA to 66.4%, while textual features yield a smaller gain. We argue
+that visual features are more effective because they directly capture object appearance and spatial
+layout, offering fine-grained cues to reflect execution-related visual differences. In contrast, textual
+features, although semantically informative, are abstracted from generated scene graphs and may
+introduce noise or miss subtle visual distinctions in complex egocentric environments.
+4) Effect Feature Alignment.We further study the impact of aligning multimodal supervision fea-
+tures in state and relation effect representation spaces. As shown in Table 3d, using unaligned visual
+and textual supervisions leads to a suboptimal AUC of 66.8% and EDA of 64.7%, even lower than
+the model without effect modeling, highlighting the importance of cross-modal alignment. Intro-
+ducing contrastive alignment in either the state space or the relation space improves AUC to 69.9%
+and 72.6%, improves EDA to 64.5% and 65.1%. The stronger gain from relation alignment suggests
+that object spatial relationships play a more critical role in modeling action effects. Finally, aligning
+both state and relation representations achieves the best AUC, demonstrating the complementary
+nature of these two effect types and the effectiveness of joint cross-modal supervision.
+5) Effect Frame Sampling.To assess the effectiveness of our effect-frame sampling strategy, we
+compare it with a naive baseline that selects the last frame of each action segment, assuming that
+action effects are most visible at the end. As shown in Table 3b, this heuristic raises AUC to 70.6%,
+confirming that incorporating effect information benefits mistake detection. In contrast, our pro-
+posed strategy, which jointly considers semantic relevance and visual clarity further, boosts AUC
+to 73.8% and EDA to 66.7%. These results imply that a more informed selection of effect frames
+yields more discriminative representations, thereby improving detection performance.
+6) Dynamic Fusion Module.Table 3c evaluates whether enhancing multi-scale temporal represen-
+tations contributes to the final detection performance. The results show that incorporating dynamic
+fusion yields a 2% improvement in AUC and a 3.3% gain in EDA, highlighting the importance of
+expressive action segment representations for downstream mistake detection. Notably, even with-
+out this module, our model still surpasses AMNAR by 3.3% AUC and achieves comparable EDA,
+further highlighting the superiority of our overall framework.
+7) Alternative open-source MLLM.In this work, we employ a state-of-the-art closed-source MLLM
+GPT-4o (Hurst et al., 2024) to generate action scene graphs that provide supervision signals for our
+method. To assess whether alternative models can fulfill the same role, we replace GPT-4o with
+the latest open-source MLLM Qwen3-VL (30B) (Bai et al., 2025). As shown in Table 3f, the scene
+graphs generated by Qwen3-VL yield mistake detection performance comparable to that by GPT-
+4o, indicating that open-source models can serve as a cost-effective alternative for the generation of
+scene graphs while maintaining strong performance.
+9
+--- PAGE 10 ---
+Published as a conference paper at ICLR 2026
+Action: Put Tortilla on Cutting Board Mistake: Put Tortilla on Table
+ w/o 
+Effectw/ Effect
+0.2
+0.4
+0.6
+0.8
+Action: Stir Mixture using Spoon Mistake: Stir Mixture using Knife
+0.2
+0.4
+0.6
+0.8
+w/o 
+Effectw/ Effect
+Action: Weigh Coffee Beans Mistake: Spill out Coffee Beans
+0.2
+0.4
+0.6
+0.8
+w/o 
+Effectw/ Effect
+w/o 
+Effect
+Action: Fold Tortilla into Half-CircleMistake: Fold Tortilla into Quarter-Circle
+0.2
+0.4
+0.6
+0.8
+w/ Effect
+Figure 4: Examples of mistakes occurring in different actions. The right bar charts show mistake
+probabilities predicted by models without (in blue) and with (in orange) effect modeling. Red boxes
+in images are only used to highlight mistake regions for clearer visualization.
+4.4 ACTIONSEGMENTATION
+Table 3e presents a comparison of action segmentation performance. All models, including ours, use
+ActionFormer (Zhang et al., 2022) as the segmentation backbone, ensuring a fair comparison. Our
+approach outperforms prior methods across most evaluation metrics, highlighting its effectiveness
+in enhancing action segmentation in addition to mistake detection. These results also indicate that
+our framework holds promise for broader video understanding tasks where action effects serve as
+critical cues, such as action recognition (Bao et al., 2021) and action analysis (Huang et al., 2025b).
+4.5 QUALITATIVEANALYSIS
+Figure 4 shows visualizations of the action segments and the prediction of mistake probabilities.
+The results highlight two key advantages of our approach: (i) the model effectively detects errors
+that appear in the final outcomes through action–effect modeling (row 1 to row 3), and (ii) it can
+also identify execution errors that arise during the process enabled by the prompt-based detector,
+even when the visual outcome seems correct (row 4). Together, these findings demonstrate the com-
+plementarity between effect-aware representations and temporal execution modeling in capturing a
+broader spectrum of procedural errors. More visualization can be found in the Appendix C.
+5 CONCLUSION
+We presented a unified framework for procedural mistake detection that explicitly models the re-
+lationship between action execution and its resulting effect. The proposed Action Effect Modeling
+(AEM) enriches action representations with effect-aware cues by integrating object states and spa-
+tial relationships, guided through multimodal supervision. Combined with a prompt-based detector,
+our framework effectively captures both subtle execution errors and outcome discrepancies, achiev-
+ing substantial improvements over prior methods on mistake detection benchmarks. Future work
+includes extending the framework to spatial-temporal action effect modeling for long-range pro-
+cedural reasoning and improving mistake interpretability via human-understandable explanations
+generated by Large Language Models (LLMs).
+10
+--- PAGE 11 ---
+Published as a conference paper at ICLR 2026
+ACKNOWLEDGMENT
+This research was partially sponsored by the MSU Jenison Fund and Army Research Office (un-
+der Grant Number W911NF-24-1-0385). The views and conclusions contained in this document
+are those of the authors and should not be interpreted as representing the official policies, either
+expressed or implied, of the Army Research Office or the U.S. Government. The U.S. Govern-
+ment is authorized to reproduce and distribute reprints for Government purposes notwithstanding
+any copyright notation herein. The authors thank Wentao Bao for insightful suggestions on the
+methodological aspects of this work.
+REFERENCES
+Anas Al-Lahham, Nurbek Tastan, Muhammad Zaigham Zaheer, and Karthik Nandakumar. A
+coarse-to-fine pseudo-labeling (c2fpl) framework for unsupervised video anomaly detection. In
+Proceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision, pp. 6793–
+6802, 2024.
+Kumar Ashutosh, Santhosh Kumar Ramakrishnan, Triantafyllos Afouras, and Kristen Grauman.
+Video-mined task graphs for keystep recognition in instructional videos.Advances in Neural
+Information Processing Systems, 36, 2024.
+Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng,
+Wei Ding, Chang Gao, Chunjiang Ge, Wenbin Ge, Zhifang Guo, Qidong Huang, Jie Huang, Fei
+Huang, Binyuan Hui, Shutong Jiang, Zhaohai Li, Mingsheng Li, Mei Li, Kaixin Li, Zicheng Lin,
+Junyang Lin, Xuejing Liu, Jiawei Liu, Chenglong Liu, Yang Liu, Dayiheng Liu, Shixuan Liu,
+Dunjie Lu, Ruilin Luo, Chenxu Lv, Rui Men, Lingchen Meng, Xuancheng Ren, Xingzhang Ren,
+Sibo Song, Yuchong Sun, Jun Tang, Jianhong Tu, Jianqiang Wan, Peng Wang, Pengfei Wang, Qi-
+uyue Wang, Yuxuan Wang, Tianbao Xie, Yiheng Xu, Haiyang Xu, Jin Xu, Zhibo Yang, Mingkun
+Yang, Jianxin Yang, An Yang, Bowen Yu, Fei Zhang, Hang Zhang, Xi Zhang, Bo Zheng, Hu-
+men Zhong, Jingren Zhou, Fan Zhou, Jing Zhou, Yuanzhi Zhu, and Ke Zhu. Qwen3-vl technical
+report.arXiv preprint arXiv:2511.21631, 2025.
+Wentao Bao, Qi Yu, and Yu Kong. Evidential deep learning for open set action recognition. In
+Proceedings of the IEEE/CVF international conference on computer vision, pp. 13349–13358,
+2021.
+Guodong Ding, Fadime Sener, Shugao Ma, and Angela Yao. Every mistake counts in assembly.
+arXiv preprint arXiv:2307.16453, 2023.
+Yuxin Fang, Quan Sun, Xinggang Wang, Tiejun Huang, Xinlong Wang, and Yue Cao. Eva-02: A
+visual representation for neon genesis.Image and Vision Computing, pp. 105171, 2024.
+Alessandro Flaborea, Guido Maria D’Amely di Melendugno, Leonardo Plini, Luca Scofano,
+Edoardo De Matteis, Antonino Furnari, Giovanni Maria Farinella, and Fabio Galasso. Prego:
+online mistake detection in procedural egocentric videos. InProceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pp. 18483–18492, 2024.
+Reza Ghoddoosian, Isht Dwivedi, Nakul Agarwal, and Behzad Dariush. Weakly-supervised action
+segmentation and unseen error detection in anomalous instructional videos. InProceedings of the
+IEEE/CVF International Conference on Computer Vision, pp. 10128–10138, 2023.
+Dong Gong, Lingqiao Liu, Vuong Le, Budhaditya Saha, Moussa Reda Mansour, Svetha Venkatesh,
+and Anton van den Hengel. Memorizing normality to detect anomaly: Memory-augmented deep
+autoencoder for unsupervised anomaly detection. InProceedings of the IEEE/CVF international
+conference on computer vision, pp. 1705–1714, 2019.
+Yuto Haneji, Taichi Nishimura, Hirotaka Kameko, Keisuke Shirai, Tomoya Yoshida, Keiya Ka-
+jimura, Koki Yamamoto, Taiyu Cui, Tomohiro Nishimoto, and Shinsuke Mori. Egooops: A
+dataset for mistake action detection from egocentric videos with procedural texts.arXiv preprint
+arXiv:2410.05343, 2024.
+11
+--- PAGE 12 ---
+Published as a conference paper at ICLR 2026
+Wei-Jin Huang, Yuan-Ming Li, Zhi-Wei Xia, Yu-Ming Tang, Kun-Yu Lin, Jian-Fang Hu, and Wei-
+Shi Zheng. Modeling multiple normal action representations for error detection in procedural
+tasks. InProceedings of the Computer Vision and Pattern Recognition Conference, pp. 27794–
+27804, 2025a.
+Zhanbo Huang, Xiaoming Liu, and Yu Kong. H-more: Learning human-centric motion representa-
+tion for action analysis. InProceedings of the Computer Vision and Pattern Recognition Confer-
+ence, pp. 22702–22713, 2025b.
+Aaron Hurst, Adam Lerer, Adam P Goucher, Adam Perelman, Aditya Ramesh, Aidan Clark, AJ Os-
+trow, Akila Welihinda, Alan Hayes, Alec Radford, et al. Gpt-4o system card.arXiv preprint
+arXiv:2410.21276, 2024.
+Youngkyoon Jang, Brian Sullivan, Casimir Ludwig, Iain Gilchrist, Dima Damen, and Walterio
+Mayol-Cuevas. Epic-tent: An egocentric video dataset for camping tent assembly. InProceedings
+of the IEEE/CVF International Conference on Computer Vision Workshops, pp. 0–0, 2019.
+Yunseok Jang, Sungryull Sohn, Lajanugen Logeswaran, Tiange Luo, Moontae Lee, and Honglak
+Lee. Multimodal subtask graph generation from instructional videos.arXiv preprint
+arXiv:2302.08672, 2023.
+Shih-Po Lee, Zijia Lu, Zekun Zhang, Minh Hoai, and Ehsan Elhamifar. Error detection in egocentric
+procedural task videos. InProceedings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition, pp. 18655–18666, 2024.
+Xiang Lisa Li and Percy Liang. Prefix-tuning: Optimizing continuous prompts for generation.arXiv
+preprint arXiv:2101.00190, 2021.
+Shilong Liu, Zhaoyang Zeng, Tianhe Ren, Feng Li, Hao Zhang, Jie Yang, Qing Jiang, Chunyuan
+Li, Jianwei Yang, Hang Su, et al. Grounding dino: Marrying dino with grounded pre-training
+for open-set object detection. InEuropean Conference on Computer Vision, pp. 38–55. Springer,
+2024.
+Zhian Liu, Yongwei Nie, Chengjiang Long, Qing Zhang, and Guiqing Li. A hybrid video anomaly
+detection framework via memory-augmented flow reconstruction and flow-guided frame predic-
+tion. InProceedings of the IEEE/CVF international conference on computer vision, pp. 13588–
+13597, 2021.
+Michele Mazzamuto, Antonino Furnari, and Giovanni Maria Farinella. Eyes wide unshut: Unsu-
+pervised mistake detection in egocentric video by detecting unpredictable gaze.arXiv preprint
+arXiv:2406.08379, 2024.
+Yue Meng, Chung-Ching Lin, Rameswar Panda, Prasanna Sattigeri, Leonid Karlinsky, Aude Oliva,
+Kate Saenko, and Rogerio Feris. Ar-net: Adaptive frame resolution for efficient action recogni-
+tion. InEuropean conference on computer vision, pp. 86–104. Springer, 2020.
+Medhini Narasimhan, Licheng Yu, Sean Bell, Ning Zhang, and Trevor Darrell. Learning and verifi-
+cation of task structure in instructional videos.arXiv preprint arXiv:2303.13519, 2023.
+Yulei Niu, Wenliang Guo, Long Chen, Xudong Lin, and Shih-Fu Chang. Schema: State changes
+matter for procedure planning in instructional videos.arXiv preprint arXiv:2403.01599, 2024.
+OpenAI. Gpt-5: Large language model, 2025. URLhttps://openai.com/index/
+introducing-gpt-5/. Accessed: 2025-11-13.
+Rohith Peddi, Shivvrat Arya, Bharath Challa, Likhitha Pallapothula, Akshay Vyas, Jikai Wang,
+Qifan Zhang, Vasundhara Komaragiri, Eric Ragan, Nicholas Ruozzi, et al. Captaincook4d: A
+dataset for understanding errors in procedural activities.arXiv preprint arXiv:2312.14556, 2023.
+Leonardo Plini, Luca Scofano, Edoardo De Matteis, Guido Maria D’Amely di Melendugno,
+Alessandro Flaborea, Andrea Sanchietti, Giovanni Maria Farinella, Fabio Galasso, and Antonino
+Furnari. Ti-prego: Chain of thought and in-context learning for online mistake detection in pro-
+cedural egocentric videos.arXiv preprint arXiv:2411.02570, 2024.
+12
+--- PAGE 13 ---
+Published as a conference paper at ICLR 2026
+Yujiang Pu and Xiaoyu Wu. Audio-guided attention network for weakly supervised violence detec-
+tion. In2022 2nd International Conference on Consumer Electronics and Computer Engineering
+(ICCECE), pp. 219–223. IEEE, 2022.
+Yujiang Pu, Xiaoyu Wu, Lulu Yang, and Shengjin Wang. Learning prompt-enhanced context fea-
+tures for weakly-supervised video anomaly detection.IEEE Transactions on Image Processing,
+2024.
+Nicolae-C˘at˘alin Ristea, Neelu Madan, Radu Tudor Ionescu, Kamal Nasrollahi, Fahad Shahbaz
+Khan, Thomas B Moeslund, and Mubarak Shah. Self-supervised predictive convolutional at-
+tentive block for anomaly detection. InProceedings of the IEEE/CVF conference on computer
+vision and pattern recognition, pp. 13576–13586, 2022.
+Tim J Schoonbeek, Tim Houben, Hans Onvlee, Fons Van der Sommen, et al. Industreal: A dataset
+for procedure step recognition handling execution errors in egocentric videos in an industrial-like
+setting. InProceedings of the IEEE/CVF Winter Conference on Applications of Computer Vision,
+pp. 4365–4374, 2024.
+Fadime Sener, Dibyadip Chatterjee, Daniel Shelepov, Kun He, Dipika Singhania, Robert Wang,
+and Angela Yao. Assembly101: A large-scale multi-view video dataset for understanding pro-
+cedural activities. InProceedings of the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pp. 21096–21106, 2022.
+Bilge Soran, Ali Farhadi, and Linda Shapiro. Generating notifications for missing actions: Don’t
+forget to turn the lights off! InProceedings of the IEEE International Conference on Computer
+Vision, pp. 4669–4677, 2015.
+Shane Storks, Itamar Bar-Yossef, Yayuan Li, Zheyuan Zhang, Jason J Corso, and Joyce Chai. Ex-
+plainable procedural mistake detection.arXiv preprint arXiv:2412.11927, 2024.
+Petar Veliˇckovi´c, Guillem Cucurull, Arantxa Casanova, Adriana Romero, Pietro Lio, and Yoshua
+Bengio. Graph attention networks.arXiv preprint arXiv:1710.10903, 2017.
+Xin Wang, Taein Kwon, Mahdi Rad, Bowen Pan, Ishani Chakraborty, Sean Andrist, Dan Bohus,
+Ashley Feniello, Bugra Tekin, Felipe Vieira Frujeri, et al. Holoassist: an egocentric human in-
+teraction dataset for interactive ai assistants in the real world. InProceedings of the IEEE/CVF
+International Conference on Computer Vision, pp. 20270–20281, 2023.
+Jhih-Ciang Wu, He-Yen Hsieh, Ding-Jie Chen, Chiou-Shann Fuh, and Tyng-Luh Liu. Self-
+supervised sparse representation for video anomaly detection. InEuropean Conference on Com-
+puter Vision, pp. 729–745. Springer, 2022.
+Peng Wu, Jing Liu, and Fang Shen. A deep one-class neural network for anomalous event detection
+in complex scenes.IEEE transactions on neural networks and learning systems, 31(7):2609–
+2622, 2019.
+Le Yang, Ziwei Zheng, Yizeng Han, Hao Cheng, Shiji Song, Gao Huang, and Fan Li. Dyfadet:
+Dynamic feature aggregation for temporal action detection. InEuropean Conference on Computer
+Vision (ECCV), 2024.
+Chen-Lin Zhang, Jianxin Wu, and Yin Li. Actionformer: Localizing moments of actions with
+transformers. InEuropean Conference on Computer Vision, pp. 492–510. Springer, 2022.
+13
+--- PAGE 14 ---
+Published as a conference paper at ICLR 2026
+APPENDIX
+This appendix is organized as follows:
+•Appendix Aintroduces more details about the implementation.
+•Appendix Bpresents more experimental results and analysis.
+•Appendix Cprovides more visualizations for demonstration.
+•Appendix Dshares further discussion on limitations and future directions.
+•Appendix Eclarifies the use of the large language model.
+AIMPLEMENTATIONDETAILS
+A.1 DYNAMICFUSIONMODULE
+As described in Section 3, we design a simple yet effective dynamic fusion module to bridge inter-
+actions among multi-scale frame features produced by the ActionFormer backbone, thereby refining
+temporal representations. The internal structure of this module is illustrated in Figure 5. Frame
+features at each level, with different temporal lengths, are first passed through a convolutional layer
+followed by a normalization layer to capture temporal information at varying granularities. For each
+feature, the features from its adjacent levels are up-sampled or down-sampled along the temporal
+dimension via linear interpolation to match its length, after which a weighted sum is applied. The
+weights are learnable and specific to each feature. The resulting features preserve their original
+length and dimensionality while being enriched with aggregated temporal information. An ablation
+study in Table 3e validates the effectiveness of this dynamic fusion module for mistake detection.
+Action Segmentation Backbone
+….
+Video Frames Multi-scale 
+Frame Feature
+Conv & Norm
+Conv & Norm
+Conv & Norm
+Conv & Norm
+WS
+WS
+WS
+WS
+Temporally Enhanced 
+Multi-scale Frame Feature
+Figure 5: Structure of the dynamic fusion module. EachConv&Normblock represents a convolu-
+tional layer followed by a normalization layer, and eachWSblock denotes a weighted-sum operation.
+A.2 EFFECT-FRAMESAMPLING
+In this work, we perform action-effect modeling by leveraging the effect knowledge embedded in
+effect frames. To sample effect frames within action segments, we first predict key objects that
+indicate the action effect and then apply semantic scoring to evaluate the relevance of each video
+frame to the effect. Figure 7a presents the complete GPT-4o prompt used for key-object prediction
+and generation of textual effect descriptions.
+A.3 ACTIONSCENEGRAPH
+In this work, we construct a symbolic action scene graph from sampled effect frames to generate
+textual supervision for effect learning. This subsection details the implementation of the action scene
+graph, including: (1) generating the scene graph by prompting GPT-4o and parsing its output, (2)
+decomposing the graph into object-state and spatial-relation subgraphs, and (3) presenting a concrete
+example that illustrates the overall process.
+A.3.1 SCENEGRAPHCONSTRUCTION
+We prompt the powerful GPT-4o to recognize the action scene and output the scene information.
+Figure 7b shows the complete prompt we used. Scene information is returned in the format of the
+14
+--- PAGE 15 ---
+Published as a conference paper at ICLR 2026
+dictionary (JSON file), and we design algorithms to parse the output and construct the action scene
+graph based on it. Algorithm 1 describes the graph construction process, where the input includes
+the object relation dictionary (Relation Dict) and the object attribute dictionary (AttributeDict) gen-
+erated by the VLM. The output consists of two dictionaries: one containing the graph nodes catego-
+rized by type (Nodes) and the other storing the edges connecting pairs of nodes (Nodes).
+A.3.2 ACTIONSCENEGRAPHDECOMPOSITION
+Algorithm 2 describes the graph decomposition process, where the input includesNodesandNodes
+obtained from graph construction, as well as the specified action-related objects generated by effect
+frame sampling. The outputs are separate sub-graphs of object state (S-Graph) and object spatial
+relationships (R-Graph).
+A.3.3 EXAMPLE OFSCENEGRAPHPROCESSING
+Figure 6 illustrates how an action scene graph is constructed and decomposed for the effect frame
+ofPouring Water on Coffee Groundwithin the task ofMaking Coffee.
+Object Relation Attribute
+Action Scene Graph
+AboveKettle CoffeeGround
+FoamyBlack Saturated
+Filter In
+Object State Sub-graph
+Object Relation Sub-graphWhite
+Kettle
+Black
+Coffee
+Ground
+FoamySaturated
+AboveKettle CoffeeGround
+Objects:  Coffee Ground, Kettle
+Input Prompt:
+Effect Frame:
+{“ground” -> “in” -> “filter”,
+“kettle” -> “above” -> “ground”}
+{“ground” -> [“saturated”,“foamy”],
+“kettle”->[“black”],“[“filter”]->[white]”}
+GPT-4o Output:
+Spatial Relation:
+Visual Attribute:
+Youshould Identify spatial relationship 
+and Capture key visual attributes for 
+specified objects and relevant objects.
+Figure 6: An example showing the construction and decomposition of action scene graph.
+A.4 SOLUTION TOFAILEDKNOWLEDGEEXTRACTION
+During effect-frame preprocessing for multimodal feature extraction, several failure cases were ob-
+served. Grounding DINO may miss relevant objects or yield low-confidence detections, while GPT-
+4o may fail to recognize the image, leading to missing object states or spatial relations. To address
+these issues, we introduce an Effect Mask. The mask is assigned a value of1only when both
+Grounding DINO and GPT-4o successfully process the effect frame; otherwise, it is set to0. During
+feature alignment, only instances with a mask value of 1 contribute to loss computation and are
+used to generate enhanced segment features for mistake detection. For masked-out instances, effect
+modeling is bypassed, and segment features from the segmentation backbone are directly fed into
+the mistake detector.
+15
+--- PAGE 16 ---
+Published as a conference paper at ICLR 2026
+Algorithm 1Action Scene Graph Construction
+Input:Relation Dict,Attribute Dict
+Output:Nodes,Edges
+// Initialization.
+1:Nodes←dict(”Object”:[], ”Attribute”:[], ”Relation”:[])
+2:Edges←list([])
+// Add object-relation edges.
+3:foreach(obj A, rel, objB)inRelation Dictdo
+4:ifobj A /∈Nodes[”Object”]then
+5:Appendobj A toNodes[”Object”]
+6:end if
+7:ifobj B /∈Nodes[”Object”]then
+8:Appendobj B toNodes[”Object”]
+9:end if
+10:ifrel /∈Nodes[”Relation”]then
+11:AppendreltoNodes[”Relation”]
+12:end if
+13:Append(obj A, rel),(rel, objB)toEdges
+14:end for
+// Add object-attribute edges
+15:foreach(obj, attr)inAttribute Dictdo
+16:ifobj /∈Nodes[”Object”]then
+17:AppendobjtoNodes[”Object”]
+18:end if
+19:ifattr /∈Nodes[”Attribute”]then
+20:AppendattrtoNodes[”Attribute”]
+21:end if
+22:Append(obj, attr)toEdges
+23:end for
+24:returnNodes,Edges
+Algorithm 2Action Scene Graph Decomposition
+Input:Extracted graphN odes, graphEdges, and key objectsObjs={obj i}Ni=1
+Output:State graphS-Graph, relation graphR-Graph
+// Initialization.
+1:InitializeS-Graph←dict({“Nodes”:[], “Edges”:[]})
+2:InitializeR-Graph←dict({“Nodes”:[], “Edges”:[]})
+// Construct the state graph from object-attribute edges
+3:foreach edge(a, b)inEdgesdo
+4:ifa∈Objsandb∈N odes[”Attribute”]then
+5:AppendaandbtoS-Graph[”N odes”]
+6:Append(a, b)toS-Graph[”Edges”]
+7:end if
+8:end for
+// Construct the state graph from object-attribute edges
+9:foreach edge(a, b)inEdgesdo
+10:ifa∈Objsandb∈N odes[”Relation”]then
+11:AppendaandbtoR-Graph[”N odes”]
+12:Append(a, b)toR-Graph[”Edges”]
+13:end if
+14:end for
+15:returnS-Graph, R-Graph
+16
+--- PAGE 17 ---
+Published as a conference paper at ICLR 2026
+You are an expert in spatial reasoning and visual scene understanding. Given an image, your task is to:
+1. Recognize all objects in the image.
+2. Identify the spatial relationship between objects in the image.
+3. Capture key attributes of objects.
+4. Generate a structured scene graph that accurately represents the real-world state in the image.
+Important Guidelines:
+1. Describe spatial relations using clear spatial terms: ("above", "below", "on", "under",   "to the left 
+of", "to the right of", "next to", "in front of", "behind").
+2. Ensure each object's attributes (e.g., shape, color, material) are captured accurately.
+3. Only describe what you see in the image; do not infer beyond the visual evidence.
+Input Format (Image and Text):
+Image: (Provided image)
+Text: Generate a scene graph for the objects in the image, focusing on their relationships and attributes.
+Output Format (JSON - Relations + Attributes + Sentences):
+{  
+    "objects": ["<object_1>", "<object_2>", "<object_3>", ...],  
+   "relation": [    
+        {"subject": "<object_1>", "relation": "<relation>", "object": "<object_2>"},    
+  {"subject": "<object_1>", "relation": "<relation>", "object": "<object_3>"}, 
+        {"subject": "<object_2>", "relation": "<relation>", "object": "<object_3>"},    
+        ...  
+    ], 
+    "attribute": [
+        {"subject": "<object_1>", "attribute": ["<attribute_1>", "<attribute_2>"]},  
+        {"subject": "<object_2>", "attribute": ["<attribute_1>", "<attribute_2>"]},   
+        ...  
+    ]
+}
+For the following step in process of [goal], you should:
+(1) predict relevant objects,
+(2) describe resulting states of relevant objects after the action is complete. Use three concise 
+sentences. Do not use the verb in [step].
+Example A:
+[goal]: Make Kimchi Fried Rice [step]: add ham
+Objects: [ham, fried rice, pan]
+Descriptions:
+- The diced ham is mixed with fried rice.
+- The ham is on the pan.
+- The pan contains ham.
+Example B:
+[goal]: Make Pancakes [step]: pour egg
+Objects: [egg, batter, bowl]
+Descriptions:
+- The egg is mixed with the pancake batter.
+- The egg is in the mixing bowl.
+- The pancake batter contains egg.
+[goal]: {task} [step]: {step}
+(a) Prompt used to generate relevant objects and resulting outcome descriptions.
+You are an expert in spatial reasoning and visual scene understanding. Given an image, your task is to:
+1. Recognize all objects in the image.
+2. Identify the spatial relationship between objects in the image.
+3. Capture key attributes of objects.
+4. Generate a structured scene graph that accurately represents the real-world state in the image.
+Important Guidelines:
+1. Describe spatial relations using clear spatial terms: ("above", "below", "on", "under",   "to the left 
+of", "to the right of", "next to", "in front of", "behind").
+2. Ensure each object's attributes (e.g., shape, color, material) are captured accurately.
+3. Only describe what you see in the image; do not infer beyond the visual evidence.
+Input Format (Image and Text):
+Image: (Provided image)
+Text: Generate a scene graph for the objects in the image, focusing on their relationships and attributes.
+Output Format (JSON - Relations + Attributes + Sentences):
+{  
+    "objects": ["<object_1>", "<object_2>", "<object_3>", ...],  
+   "relation": [    
+        {"subject": "<object_1>", "relation": "<relation>", "object": "<object_2>"},    
+  {"subject": "<object_1>", "relation": "<relation>", "object": "<object_3>"}, 
+        {"subject": "<object_2>", "relation": "<relation>", "object": "<object_3>"},    
+        ...  
+    ], 
+    "attribute": [
+        {"subject": "<object_1>", "attribute": ["<attribute_1>", "<attribute_2>"]},  
+        {"subject": "<object_2>", "attribute": ["<attribute_1>", "<attribute_2>"]},   
+        ...  
+    ]
+}
+For the following step in process of [goal], you should:
+(1) predict relevant objects,
+(2) describe resulting states of relevant objects after the action is complete. Use three concise 
+sentences. Do not use the verb in [step].
+Example A:
+[goal]: Make Kimchi Fried Rice [step]: add ham
+Objects: [ham, fried rice, pan]
+Descriptions:
+- The diced ham is mixed with fried rice.
+- The ham is on the pan.
+- The pan contains ham.
+Example B:
+[goal]: Make Pancakes [step]: pour egg
+Objects: [egg, batter, bowl]
+Descriptions:
+- The egg is mixed with the pancake batter.
+- The egg is in the mixing bowl.
+- The pancake batter contains egg.
+[goal]: {task} [step]: {step}
+(b) Prompt used to recognize object attributes and spatial relationships.
+Figure 7: Prompts used in this work.
+17
+--- PAGE 18 ---
+Published as a conference paper at ICLR 2026
+B EXPERIMENTS
+B.1 IMPACT OFVLMON PERFORMANCE
+Table 4: Performance by using different VLMs for action scene generation on EgoPER dataset.
+Model Quesadilla Oatmeal Pinwheel Coffee Tea AllAUC EDA AUC EDA AUC EDA AUC EDA AUC EDA AUC EDA
+Qwen3-VL 77.8 69.0 77.3 68.8 70.062.270.2 64.371.468.7 73.3 66.6
+GPT-4o80.868.1 77.0 68.6 69.9 61.2 70.3 66.4 71.1 69.4 73.8 66.7
+GPT-5 78.969.1 79.1 70.1 70.461.970.4 66.471.369.8 74.0 67.5
+At the time of completing the main paper, we employed the SOTA closed-source VLM GPT-4o
+(Hurst et al., 2024) and the open-source VLM Qwen3-VL (Bai et al., 2025) to generate action scene
+graphs. In this subsection of the Appendix, we extend Table 3f in the main paper by providing further
+evaluation results of our proposed method using a more recent GPT-5 model (OpenAI, 2025). Table
+4 shows that the GPT-5 variant achieves the best detection performance which exceeds both models,
+suggesting that our method continues to benefit from ongoing advances in VLMs.
+B.2 ACTIONSEGMENTATION
+Table 5: Impact of predicted vs. ground-truth action segmentation on EgoPER dataset.
+Action Seg Quesadilla Oatmeal Pinwheel Coffee Tea AverageAUC EDA AUC EDA AUC EDA AUC EDA AUC EDA AUC EDA
+Pred 80.8 68.1 77.0 68.6 69.9 61.2 70.3 66.4 71.1 69.4 73.8 66.7
+GT 92.8 78.4 94.2 75.0 80.7 72.0 80.8 71.3 84.8 76.7 86.7 74.7
+To assess the impact of action segmentation on mistake detection, we evaluated our method by re-
+placing predicted segments with ground-truth segmentsduring inferenceon the test set. As shown
+in Table 5, using ground-truth segmentation yields a significant improvement in mistake detection
+performance, which can be regarded as an upper bound for the current framework. This result sug-
+gests that improvements in segmentation can consistently enhance detection performance; therefore,
+future work will explore leveraging more advanced action segmentation models.
+B.3 PROMPTTUNING INMISTAKEDETECTOR
+Table 6: Ablation results for the learnable prompts on EgoPER dataset.
+Learnable Quesadilla Oatmeal Pinwheel Coffee Tea AllAUC EDA AUC EDA AUC EDA AUC EDA AUC EDA AUC EDA
+✗77.468.976.6 57.5 69.5 60.7 68.567.0 72.163.6 72.8 63.5
+✓80.868.177.0 68.6 69.9 61.2 70.366.4 71.169.4 73.8 66.7
+In the mistake detector, we adopt learnable prompts combined with prefix-tuning techniques (Li &
+Liang, 2021) to capture action patterns. To evaluate the effectiveness of the prompt-based detec-
+tor, we compare learnable prompts with fixed prompts. Both methods use the same template, “an
+image showing[ACTION]for[TASK]”, to generate contextual embeddings. The fixed prompt
+does not include learnable embeddings; instead, it directly uses the frozen text encoder of EV A-02
+CLIP (Fang et al., 2024) to extract features. As shown in Table 6, the learnable prompt achieves
+superior performance on most subtasks as well as on average compared to the fixed prompt. This
+indicates that fixed textual descriptions, due to the lack of temporal and contextual motion encoding,
+fail to align effectively with visual action features. Therefore, additional learnable embeddings are
+necessary to capture the temporal dynamics of actions.
+18
+--- PAGE 19 ---
+Published as a conference paper at ICLR 2026
+Figure 8: Web interface for scene recognition manual check.
+For tasks where the performance of learnable prompts is slightly lower than that of fixed prompts,
+such asMake Quesadilla, we observed that many erroneous actions and their corresponding mistakes
+are less related to temporal dynamics. For example,Place tortilla on table(instead of on cutting
+board) andF old tortilla into a quarter-circle(instead of a half-circle) already encode sufficient
+object-related information by using their textual labels. In such cases, our effect-aware model can
+distinguish the errors effectively, and introducing additional learnable prompts to capture action
+dynamics brings limited benefit and may even interfere with effect encoding, leading to performance
+degradation. As this work provides an initial exploration of encoding action temporal dynamics in
+mistake detection, extending it to a broader range of action labels is an interesting research direction.
+B.4 EFFECTFRAMESCENERECOGNITION
+In this work, we employ GPT-4o (Hurst et al., 2024) to recognize the environments of effect frames,
+which are then used to build scene graphs and extract symbolic knowledge. Recognition errors in
+this process may introduce noise into the effect modeling. Although the main paper demonstrates
+that effect modeling substantially improves mistake detection, we further conducted a quantitative
+evaluation of GPT-4o’s recognition performance on complex scenes.
+Specifically, we randomly sampled 20 recognition results from each sub-dataset of the EgoPER
+dataset (Lee et al., 2024), yielding 100 scene instances in total. As shown in Figure 8, we developed
+an HTML-based interface to display the recognized attributes and spatial relations for each effect
+frame. Two graduate students from the computer science department, with no domain conflicts,
+were recruited and randomly assigned 50 scenes each for manual evaluation. We define two met-
+rics to assess recognition performance: Success Rate, the proportion of effect frames in which all
+recognition results are correct, and Accuracy, the proportion of correctly recognized items among
+all recognition results. The final scores were obtained by averaging the results of the two annotators.
+Manual evaluation yielded a success rate of 48.4% and an accuracy of 87.0%. Although GPT-4o
+occasionally produces recognition errors, its multi-perspective scene descriptions generally com-
+plement one another, enabling reliable reconstruction of object states and spatial relationships. This
+provides a solid foundation for effect modeling, and we anticipate that such limitations will diminish
+as multimodal large language models continue to advance.
+19
+--- PAGE 20 ---
+Published as a conference paper at ICLR 2026
+C VISUALIZATIONS
+C.1 ACTIONSCENEGRAPH
+Figure 9 demonstrates examples of action scene graph build upon GPT-4o recognition and parsed
+by Algorithm 1. They captures attributes and spatial relationship of objects in a structured manner.
+Action: Stir using spoon
+White
+Bowl SpoonIn
+Shiny
+Hand
+Held 
+by
+Action: Spread jelly on nut butter
+Creamy
+Nut 
+butter JellyOn
+Red
+Next 
+to
+Brown
+Action: Fold tortilla
+Red
+Cutting 
+board TortillaOn
+White
+Hand
+Touch 
+on
+Above
+Soft
+Action: Weigh coffee beans
+White
+Bowl Coffee beans
+In
+Dark
+Scale
+OnIn front 
+of
+Round
+Figure 9: Examples of action scene graphs built upon effect frames.
+C.2 ACTIONSEGMENTFRAMESCORING
+Figure 10 shows examples of the top-3 video frames with the highest weighted scores in effect-
+frame sampling. In our implementation, semantic and quality scores are averaged to produce the
+final weights. Visual inspection indicates that these frames, which are often consecutive in the
+video, contain highly similar content. Empirically, we find that using the top-Kframes instead
+of only the top-1 provides negligible performance gains while substantially increasing annotation
+and training costs. WhenKis larger (e.g.,K= 5), lower-scoring frames may introduce noisy or
+mismatched content, leading to reduced mistake-detection performance. Therefore, we select only
+the highest-scoring frame as the effect frame in our sampling strategy.
+20
+--- PAGE 21 ---
+Published as a conference paper at ICLR 2026
+Semantic0.99 Semantic0.94 Semantic0.92
+Quality 0.78 Quality 0.78 Quality 0.99
+Weighted0.89 Weighted0.86 Weighted0.96
+Semantic0.93 Semantic0.99 Semantic0.88
+Quality 0.85 Quality 0.34 Quality 0.99
+Weighted0.89 Weighted0.67 Weighted0.94
+Semantic0.94 Semantic0.71 Semantic0.89
+Quality 0.51 Quality 0.52 Quality 0.97
+Weighted0.73 Weighted0.62 Weighted0.93
+Action:Checkwatertemperature
+ Action:Foldpaperfiltertocreatesemi-circle
+ Action:Pourasmallamountofwaterongrounds
+Semantic
+Quality
+0.99
+0.91
+Action:Stirusingspoon
+Semantic0.93
+Quality 0.74
+Action:Putbanana
+Semantic0.96
+Quality 0.99
+Weighted0.95 Weighted0.84 Weighted0.98
+Semantic0.93 Semantic0.85 Semantic0.98
+Quality 0.89 Quality 0.65 Quality 0.78
+Weighted0.91 Weighted0.75 Weighted0.88
+Semantic0.95 Semantic0.93 Semantic0.99
+Quality 0.49 Quality 0.40 Quality 0.58
+Weighted0.72 Weighted0.67 Weighted0.79
+Action:Spreadbutterontotortilla Action:Sliceusingfloss Action:Rolltortilla
+Semantic0.78 Semantic0.99 Semantic0.93
+Quality 0.99 Quality 0.59 Quality 0.77
+Weighted0.89 Weighted0.79 Weighted0.85
+Semantic0.99 Semantic0.85 Semantic0.95
+Quality 0.71 Quality 0.59 Quality 0.61
+Weighted0.67 Weighted0.72 Weighted0.78
+Semantic0.79 Semantic0.75 Semantic0.99
+Quality 0.53 Quality 0.68 Quality 0.15
+Weighted0.66 Weighted0.72 Weighted0.57
+Action:UseknifetoscoopNutella Action:Measure12ouncesofcoldwater Action:Steepteabaginmug
+Semantic0.90 Semantic0.99 Semantic0.99
+Quality 0.66 Quality 0.99 Quality 0.68
+Weighted0.78 Weighted0.99 Weighted0.84
+Semantic0.79 Semantic0.98 Semantic0.71
+Quality 0.75 Quality 0.84 Quality 0.85
+Weighted0.77 Weighted0.91 Weighted0.78
+Semantic0.99 Semantic0.87 Semantic0.73
+Quality 0.27 Quality 0.94 Quality 0.77
+Weighted0.63 Weighted0.91 Weighted0.75
+Action:Drizzlehoneyinbowl
+Figure 10: Examples of scores by effect frame sampling for different actions.
+21
+--- PAGE 22 ---
+Published as a conference paper at ICLR 2026
+D FURTHERDISCUSSION
+Dependence on object detection and scene graphs.The performance of our framework remains
+tied to the accuracy of object detection and scene graph generation. In egocentric and cluttered envi-
+ronments, objects are frequently occluded, blurred, or partially visible, leading to unstable detection
+and relationship modeling, which in turn degrades the reliability of error detection. Future directions
+include incorporating stronger spatiotemporal representations, such as 3D or 4D modeling, together
+with multimodal cues, such as depth maps or point clouds, to improve robustness under occlusion
+and enhance object localization and relational reasoning.
+Spatial-temporal modeling.Current effect modeling focuses on single-step actions and does not
+explicitly capture long-range dependencies across multiple steps. In real procedural tasks, small
+early deviations can accumulate and lead to significant downstream errors. Future directions include
+modeling cross-step dependencies through hierarchical task graphs, causal reasoning structures, or
+program-level state transition models, thereby extending the framework to long-horizon, multi-step
+reasoning and enabling more comprehensive detection of complex procedural errors.
+Supervision of effect modeling.Our framework currently relies on multimodal supervision gen-
+erated by large pretrained models, which may hinder generalization to new domains or resource-
+constrained settings. To reduce this dependency, future work may explore weakly supervised or
+self-supervised signals, for example, leveraging temporal consistency, action outcome comparisons,
+or environment state transitions to automatically construct supervision, thereby improving scalabil-
+ity in broader domains and scenarios.
+Dependence on large models.Our method relies on large models to generate pseudo-labels or
+auxiliary signals for action effect modeling, yet their outputs can be stochastic and inconsistent.
+For instance, in experiments, we observed that an identical effect frame may yield slightly different
+spatial relationship descriptions across runs, and such noise can propagate into learned effect repre-
+sentations and impact training stability. Potential mitigation strategies include adopting open-source
+models with reproducible checkpoints and fixed random seeds, as well as introducing consistency
+constraints, cross-model voting, or automatic filtering mechanisms to reduce noise propagation.
+Interpretability of mistakes.Most existing methods, including ours, formulate error detection as
+binary classification, which provides limited insight into the underlying causes of errors. Enhancing
+interpretability therefore represents an important research direction. One possible solution is to inte-
+grate LLMs or LVLMs to generate human-understandable explanations, improving the transparency
+and usability of error detection systems.
+Potential of world models.World models have recently emerged as an active research direction,
+as they capture environment dynamics and predict future scenes based on historical observations.
+These capabilities make them promising for procedural video mistake detection, particularly for
+online and one-class classification (OCC) settings. Future directions include predicting future states
+in pixel or latent space conditioned on past observations and comparing them with actual outcomes
+to identify inconsistencies, which correspond to procedural errors.
+E USE OFLARGELANGUAGEMODEL
+In this work, large language models (LLMs) were employed solely for English translation and lan-
+guage polishing, with the goal of improving fluency and clarity of the manuscript so that the con-
+tributions can be presented to readers more effectively. LLMs werenotused for idea generation,
+conceptualization, or any other aspect of the research.
+22

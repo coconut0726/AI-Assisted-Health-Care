@@ -18,6 +18,9 @@ namespace HomeCare.Guidance
         /// <summary>True for the Editor mouse stand-in. Poke buttons ignore it (the mouse clicks them directly).</summary>
         public bool IsSimulated;
         public Vector3 IndexTip, ThumbTip, Palm, IndexKnuckle;
+        /// <summary>Valid XR joint centres in world space, refreshed each Update; empty when tracking is lost.</summary>
+        public readonly List<Vector3> JointPositions = new(26);
+        public double SampledAtRealtime { get; internal set; }
         public Quaternion PalmRotation = Quaternion.identity;
         public bool IsPinching, IsGrabbing;
         /// <summary>Pinch or fist: the hand is closed around something.</summary>
@@ -99,6 +102,8 @@ namespace HomeCare.Guidance
         void Read(TrackedHand hand, XRHand source)
         {
             bool wasHolding = hand.IsHolding;
+            hand.JointPositions.Clear();
+            hand.SampledAtRealtime = Time.realtimeSinceStartupAsDouble;
             hand.IsSimulated = false;
             Pose index = default, thumb = default, palm = default;
             hand.IsTracked = source.isTracked &&
@@ -116,6 +121,9 @@ namespace HomeCare.Guidance
             hand.Palm = palm.position;
             hand.IndexKnuckle = TryJoint(source, XRHandJointID.IndexProximal, out var knuckle) ? knuckle.position : palm.position;
             hand.PalmRotation = palm.rotation;
+
+            for (var id = XRHandJointID.BeginMarker; id < XRHandJointID.EndMarker; id++)
+                if (TryJoint(source, id, out var joint)) hand.JointPositions.Add(joint.position);
 
             float pinch = Vector3.Distance(hand.IndexTip, hand.ThumbTip);
             hand.IsPinching = hand.IsPinching ? pinch < pinchOff : pinch < pinchOn;
@@ -165,6 +173,7 @@ namespace HomeCare.Guidance
             else if (!mouse.leftButton.isPressed) hand.IsPinching = false;
             hand.IsGrabbing = false;
             hand.IndexTip = hand.ThumbTip = hand.Palm = hand.IndexKnuckle = ray.GetPoint(_simDepth);
+            hand.JointPositions.Add(hand.Palm);
             hand.PalmRotation = cam.transform.rotation;
             Finish(hand, wasHolding);
         }

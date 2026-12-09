@@ -1,0 +1,1397 @@
+
+--- PAGE 1 ---
+EgoOops: A Dataset for Mistake Action Detection
+from Egocentric Videos referring to Procedural Texts
+Yuto Haneji1, Taichi Nishimura2, Hirotaka Kameko1, Keisuke Shirai1, Tomoya Yoshida1,
+Keiya Kajimura1, Koki Yamamoto1, Taiyu Cui1, Tomohiro Nishimoto1, Shinsuke Mori1
+1Kyoto University, 2Sony Interactive Entertainment
+haneji.yuto.s66@kyoto-u.jp, Taichi.A.Nishimura@sony.com,
+shirai.keisuke.5y@kyoto-u.ac.jp, {kameko,forest}@i.kyoto-u.ac.jp
+Leave the end of the liner for gluing. Fold along the incisions of the fold. Adhere the liner with glue.
+Unintended action Correct Working in the wrong way
+Cut off the end of the liner N/A Use tape but should use glue
+StepsMistakes
+Ego-cam
+Procedure
+Annotations
+Video
+time
+Figure 1. An example task (cardboard) from our EgoOops dataset. EgoOops includes 50 egocentric videos across five procedural domains
+and corresponding procedural texts. It contains three types of annotations: video-text alignment, mistake labels, and descriptions explaining
+the errors in each segment.
+Abstract
+Mistake action detection is crucial for developing intelli-
+gent archives that detect workers’ errors and provide feed-
+back. Existing studies have focused on visually apparent
+mistakes in free-style activities, resulting in video-only ap-
+proaches to mistake detection. However, in text-following
+activities, models cannot determine the correctness of some
+actions without referring to the texts. Additionally, cur-
+rent mistake datasets rarely use procedural texts for video
+recording except for cooking. To fill these gaps, this pa-
+per proposes the EgoOops dataset, where egocentric videos
+record erroneous activities when following procedural texts
+across diverse domains. It features three types of annota-
+tions: video-text alignment, mistake labels, and descrip-
+tions for mistakes. We also propose a mistake detection ap-
+proach, combining video-text alignment and mistake label
+classification to leverage the texts. Our experimental re-
+sults show that incorporating procedural texts is essential
+for mistake detection. Data is available through https:
+/ / y - haneji . github . io / EgoOops - project -
+page/.
+1. Introduction
+Procedural activities are common in daily life and expert
+fields, such as assembly, experimentation, and cooking.
+People often carry them out by following procedural texts
+in the real world. During this process, mistakes negatively
+impact quality, speed, cost, and safety. Common mistakes
+include skipped necessary steps or wrong execution ways,
+which can sometimes result in life-or-death situations. One
+promising solution to this problem is to develop an intelli-
+gent video archive that records workers’ activities, detects
+their mistakes, and shows them the mistake clips to prevent
+recurrences.
+The intelligent video archives are developed using video
+datasets recording workers’ steps in detail. Many egocentric
+video datasets [1, 5, 10, 16, 22, 24, 26, 27, 31, 38] have been
+proposed by equipping a worker with an egocentric camera
+to capture activity details. Previously, most datasets were
+interested in correct execution of activities [1, 5, 10, 22, 26].
+arXiv:2410.05343v3  [cs.CV]  31 Jul 2025
+--- PAGE 2 ---
+Table 1. Comparison of mistake datasets. Range: mistake labels to a video or each step segment with start and end times; Cat.: finer-
+grained categorization than correct, mistake, and correction; Desc.: descriptions explaining why each segment is incorrect; OM, EM: order
+mistakes, execution mistakes (see Sec. 3.1); Proc.: workers follow step-by-step procedural texts. ∗Domain specific ( e.g., extra screws).
+†Orders unseen in the training set, not always faulty.
+Dataset Mistake annotations Domain Proc. Ego #videos Duration (hour)Range Cat. Desc. OM EM
+Assembly101 [31] Segment × × ✓ × Assembly × ✓ 1,425 167
+ATA [9] Video ✓∗ × ✓† ✓ Assembly × × 1,152 24.8
+HoloAssist [38] Segment × ✓ × ✓ Assembly × ✓ 2,221 166
+IndustReal [27] Segment × ✓ ✓ ✓ Assembly × ✓ 84 5.8
+EgoPER [16] Segment ✓ ✓ ✓ ✓ Cooking ✓ ✓ 386 28
+CaptainCook4D [24] Segment ✓∗ ✓ ✓ ✓ Cooking ✓ ✓ 384 94.5
+EgoOops (Ours) Segment ✓ ✓ ✓ ✓ Diverse ✓ ✓ 50 6.8
+Some recent studies have also included and annotated mis-
+take actions in their assembly [9, 27, 31, 38] and cook-
+ing [16, 24] video datasets. Using these mistake video
+datasets, researchers have proposed mistake detection ap-
+proaches [8, 9, 16, 24, 29, 31].
+However, these studies have the following three limita-
+tions (see Tab. 1). L1: video-focused approaches. Ex-
+isting studies [8, 9, 13, 16, 24, 29, 31] have focused on
+video-only approaches to mistake detection and not utilized
+procedural texts. Their approaches are suitable for visually
+apparent mistakes like incorrectly attached parts and falling
+plates. Nevertheless, in text-following activities, some mis-
+takes are deviations from procedural texts, thus not obvi-
+ous only from visual cues ( e.g., in Fig. 1, the use of tape
+is a mistake because the text designates glue). Therefore,
+besides videos, texts are essential for models to detect mis-
+takes accurately. L2: specific domains. Procedural texts
+are included in only a few mistake datasets recording cook-
+ing [16, 24]. Since many real-world activities follow pro-
+cedural texts, it is essential to collect data from more do-
+mains. L3: rough mistake labels. Most datasets define
+coarse-grained (correct/mistake/correction) [27, 31, 38] or
+domain-specific (e.g., extra screws) [9, 24] categories. Gen-
+eral and fine-grained categorization enables analysis of mis-
+take patterns across diverse domains (e.g., a commonly fre-
+quent category of mistakes).
+To address these issues, we propose a novel dataset
+called EgoOops (see Fig. 1), where egocentric videos
+record erroneous activities when following procedural texts
+(L1) across diverse domains (L2). Given the collected
+videos and texts, we perform the following three steps for
+annotations. First, we align steps in the procedural text with
+video segments (i.e., start and end timestamps). Second, if a
+segment contains a mistake action, we categorize it into six
+mistake classes (L3). Finally, the segments assigned mis-
+take labels are provided with descriptions of why the actions
+are considered mistakes. As for the size and tasks, EgoOops
+contains 50 egocentric videos totaling 6.8 hours across five
+tasks of new domains: electrical circuits, color mixture ex-
+periments, ionic reaction experiments, toy building blocks,
+and cardboard crafts.
+We also propose an approach to the problem of mistake
+action detection, especially focusing on the utilization of
+procedural texts (L1). To leverage the texts, our approach
+combines video-text alignment and mistake label classifi-
+cation; the former localizes the start and end times of each
+procedural step, and the latter assigns the step segments one
+label of mistake classes. In experiments using EgoOops,
+our multi-modal approach outperforms a video-only base-
+line, and the ablation of textual inputs decreases our perfor-
+mance. These results demonstrate that incorporating proce-
+dural texts is essential for mistake detection. Additionally,
+we test existing mistake classifiers and multi-modal large
+language models for the classification problem. As for the
+alignment problem, we compare our fully-supervised ap-
+proach with zero-shot and self-supervised ones. The results
+confirm that EgoOops targets novel domains of procedural
+activities and contains useful alignment annotations.
+2. Related work
+In this section, we compare EgoOops with other datasets in
+terms of two perspectives: procedural activity dataset and
+mistake action dataset.
+2.1. Procedural activity datasets
+Procedural activity understanding is an important capabil-
+ity for enhancing smart systems, such as AR/VR assis-
+tants [38] and intelligent archives. In particular, aligning
+a sequence of step instructions with a video (i.e., video-text
+alignment) is fundamental. To support research in this di-
+rection, a variety of procedural activity datasets have been
+developed. While early datasets collected third-person per-
+spective videos accompanied by textual descriptions of each
+timestep from YouTube [20, 34, 41], recent datasets focus
+--- PAGE 3 ---
+on first-person (egocentric) videos that capture fine-grained
+details of workers’ activities [1, 5, 10, 17, 22, 26, 33]. For
+example, EPIC-KITCHENS [5] dataset consists of 432 ego-
+centric videos with step instructions in the cooking domain,
+including start and end times for each segment. Our dataset
+provides similar video-text alignment annotations as exist-
+ing datasets, but distinguishes itself by focusing on erro-
+neous actions, thereby enabling the study of error detection
+within procedural activities.
+2.2. Mistake action datasets
+Mistakes are critical in procedural activities, as they can
+propagate through subsequent steps and significantly affect
+task success. This has led to the development of various
+datasets (see Tab. 1). These datasets are categorized into
+free-style and text-following settings.
+In free-style activity datasets [9, 27, 31, 38], workers aim
+to complete goals not relying on procedural texts. For ex-
+ample, Assembly101 [31] records toy assembly and anno-
+tates segment-level labels of correct, mistake, and correc-
+tion. Building on such datasets, previous studies have pro-
+posed various approaches to find mistakes in videos [8, 9,
+29, 31, 38]. These approaches rely only on videos because
+mistakes in free-style activities are mainly visually apparent
+such as incorrectly attached parts and dropped screws.
+Another line of studies records workers following pro-
+cedural texts in their datasets [16, 24]. EgoPER [16] an-
+notates recipe-execution videos with order and execution
+mistakes, and CaptainCook4D [24] proposes categorization
+specific to cooking ( e.g., temperature error). One prob-
+lem is that they still do not utilize procedural texts to find
+mistakes in videos. In text-following activities, some mis-
+takes are deviations from procedural texts, thus the texts
+are essential for models. In addition, to the best of our
+knowledge, no datasets besides cooking involve procedu-
+ral texts, whereas many real-world activities follow them.
+Our EgoOops dataset annotates video-text alignment and
+mistake labels across diverse domains, promoting the uti-
+lization of texts in mistake detection.
+3. EgoOops dataset
+EgoOops dataset provides procedural activity videos in-
+cluding erroneous work and annotations for these mis-
+takes. The activities are performed by following instruc-
+tional steps of procedural texts in order. In this section,
+we first define mistakes and then describe task selection,
+video recording, and annotations. Finally, dataset statistics
+are provided.
+3.1. Mistake definition
+We define mistakes as “deviations from instructional steps.”
+Out of mistake types that meet this definition, we consider
+executions mistakes in this study.1
+Execution mistakes occur when a worker misinterprets
+and executes steps. We classify the execution mistakes into
+the six types of errors:
+1. Incorrect-object-use (Object) executes a step with a dif-
+ferent object specified in the text. This includes cases
+when the incorrect number of objects is used.
+2. Incorrect-object-picking (Mispick) picks up an incor-
+rect object, but the worker recognizes the mistake and
+releases the object. This mistake does not execute a step,
+unlike incorrect-object-use.
+3. Self-correction ( Correction) recognizes and corrects
+mistakes in a step that has been executed in a wrong way.
+4. Accidental-mistakes (Accident) causes accidental hap-
+penings mainly due to carelessness.
+5. Wrong-way (Way) picks a correct object but executes a
+step in a way that misaligns with the instruction in the
+text.
+6. Other-mistakes ( Others) induces other types of mis-
+takes. This also includes cases where multiple types of
+the above mistakes occur simultaneously.
+3.2. Task selection
+To capture a broad range of mistake types described in
+Sec. 3.1, we construct the EgoOops dataset with activity
+videos from diverse domains. Accordingly, we select the
+following five tasks:
+• Electrical circuits (EC): Connecting electrical elements
+to complete an electrical circuit that turns a propeller.
+• Color mixture experiments (CM): Examining the color
+of various solutions of detergent and fluorescent paint
+when illuminating them with a blacklight.
+• Ionic reaction experiments (IR): Examining ionic reac-
+tion by dropping chemical solutions to metal plates.
+• Toy building blocks (BB): Piling up building blocks to
+construct the specified structure.
+• Cardboard crafts (CB): Crafting Omikuji boxes,
+Japanese random fortunes, from cardboard.
+We prepare procedural texts for each task as follows: CM
+and CB use procedures collected from the web; IR and EC
+use instruction manuals included with out-of-box kits; BB
+uses a procedure that we manually write from scratch.
+3.3. Video recording
+We asked four graduate students to perform the tasks based
+on the procedural texts. To record their activities, a head-
+mounted camera (Panasonic HX-A500) was used (Fig. 2).
+The egocentric videos were recorded at 30 fps with 4K RGB
+resolution. We chose the egocentric perspective to cap-
+1Other types of mistakes such as order mistakes (e.g., skipping and
+reordering steps) may also occur during activities, but we focus on the
+execution mistakes which are our main concern. We leave the study of the
+other types of mistakes to future work.
+--- PAGE 4 ---
+Egocentric
+Camera
+Egocentric
+Camera
+Figure 2. Egocentric head-mounted camera on participants.
+ture the participants’ visual attention and fine-grained hand-
+object interactions, which are critical for modeling proce-
+dural understanding. During the recordings of EC and BB,
+images of the final products were given to the participants.2
+To avoid the influence of background changes, we fixed the
+initial locations of the objects, tools, and printed procedural
+texts. Further, the participants were instructed to work in
+the chair to capture manipulated objects in detail.
+Each participant was asked to perform each task two or
+four times, totaling 10 recordings per task. For each task,
+five of 10 recordings contain mistakes that the participants
+performed intentionally. For the other five recordings, the
+participants were asked to follow the procedural texts avoid-
+ing mistakes. Note that the latter five recordings still contain
+mistakes due to their careless errors.
+3.4. Annotations
+EgoOops provides annotations of video-text alignment,
+mistake labels, and textual descriptions of the mistakes.
+Video-text alignment refers to the segments in the
+recorded videos, and each segment is represented as a start
+and end timestamp. Each segment corresponds to a human
+action, which is a step in the procedural text or a mistake
+(e.g., grasping the wrong object).
+Mistake labels are assigned to segments that correspond
+to execution mistakes. A mistake label is one of the six
+mistake types in Sec. 3.1. In addition to the mistake labels,
+we also provide textual descriptions of why the performed
+actions are considered mistakes.
+We asked two persons for annotation, who are
+called annotator-A and annotator-B to avoid confusion.
+Annotator-A was asked to annotate the whole dataset us-
+ing a web annotation tool that we developed. After the an-
+notation, annotator-B was asked to annotate several videos
+from the dataset again to calculate inter-annotator agree-
+ments. For video-text alignment, annotator-B extracted seg-
+ments from videos and mapped them to the corresponding
+step labels. The temporal Intersection over the union (tIoU)
+to the original segments was then calculated. For mis-
+take labels and descriptions, annotator-B was asked to pro-
+2Our preliminary experiments showed these tasks were difficult to com-
+plete only with the texts.
+Table 2. Statistics of recorded videos and procedural texts.
+Task
+Videos Segments Texts
+#vid. Avg.(min) #seg. #seg./ #vid. Avg.(sec) #stepsper text #words/ #steps
+EC 10 3.2 98 9.8 15.4 8 7.6
+CM 10 4.4 91 9.1 25.8 8 17.0
+IR 10 5.4 95 9.5 29.7 9 12.7
+BB 10 1.9 87 8.7 9.0 7 18.6
+CB 10 26.1 167 16.7 86.7 14 9.6
+All 50 8.2 538 10.8 40.7 9.2 13.5
+vide mistake labels and descriptions based on the segments
+annotator-A annotated. The labels and descriptions between
+the annotators were compared using Cohen’s kappa [3] and
+BERTScore [40]. The tIOU was 88.8, and Cohen’s kappa
+and BERTScore were 86.8 and 96.3, respectively, ensuring
+that the annotations of the dataset are consistent.
+3.5. Statistics
+In this section, we first report video- and text-side statis-
+tics on EgoOops, then discuss mistake label statistics. The
+statistics of mistake descriptions are written in the supple-
+mentary materials.
+Table 2 shows different trends between the tasks in terms
+of video duration, segment duration, and the number of seg-
+ments. For video duration, the longest is the cardboard task
+at 26.1 minutes, while the shortest is the building block task
+at 1.9 minutes. As for the texts, Tab. 2 compares the num-
+ber of steps in a procedural text and the number of words
+per step. The task with the most steps is the cardboard task,
+while the task with the longest instructions is the building
+block task. These statistics indicate that EgoOops covers a
+variety of procedural tasks ranging from short to long.
+Table 3 shows the counts of the labels for execution
+mistakes. In total, EgoOops contains 95 execution mis-
+takes. Counting the number of each type of mistake, the
+two most frequent labels are incorrect-object-picking (label
+2) and wrong-way (label 5). In addition, we also find unique
+mistake patterns of each task. For example, accidental-
+mistakes (label 4) frequently happen in ionic reaction exper-
+iments but rarely in the other tasks. We expect the reason is
+that the ionic reaction experiments involve moving a small
+metal piece with tweezers and dropping solution into a nar-
+row space. Overall, many execution mistakes occur in the
+videos of EgoOops, and the tasks have their own frequent
+mistake types.
+4. Application: mistake action detection
+We propose a text-oriented approach to mistake action de-
+tection. This section formalizes the problem as consisting
+of video-text alignment and mistake label classification and
+explains our approach to them.
+--- PAGE 5 ---
+Table 3. The number of mistake labels.
+Task Mistake label1. Object 2. Mispick 3. Correction 4. Accident 5. Way 6. Others
+EC 9 5 1 2 3 2
+CM 4 8 0 2 5 3
+IR 0 3 1 5 6 4
+BB 2 5 5 1 5 1
+CB 5 3 0 1 2 2
+Total 20 24 7 11 21 12
+4.1. Problem formalization
+Mistake action detection consists of two problems in our
+formalization: video-text alignment and mistake label clas-
+sification. It leads to localizing temporal segments and
+classes of mistakes in a video.
+Given an untrimmed video V = (f1, . . . ,fL) and the
+corresponding procedural text T = (t1, . . . ,tK), our first
+problem is video-text alignment. Here, V consists of L
+frames, and T includes K steps of instructions. For k-th
+step tk, our goal is to localize the start and end frame num-
+bers (sk, ek).
+The alignment outputs are passed to the next problem of
+mistake label classification, which predicts a mistake label
+for each step segment. The k-th step segment is represented
+by extracted video frames based on the start and end frame
+numbers as V′k = (fsk , . . . ,fse ). Our objective is to assign
+the segment V′k one label of mistake classes (c1, . . . , cN ),
+where cn and N represent the name of then-th class and the
+number of the classes, respectively. In our experiments, we
+group the mistakes except for 3. correction (see Sec. 3.1)
+into the common mistake class and solve the classification
+of three classes: correct, mistake, and correction. 3
+4.2. Video-text alignment
+For video-text alignment, we enhance an existing model of
+StepFormer [7] by introducing an additional fully super-
+vised loss function, termed StepFormer++. We first provide
+an overview of the original StepFormer and then explain
+how we extend it.
+Preliminary: StepFormer. StepFormer was originally
+proposed for learning video-text alignment from untrimmed
+videos accompanied by narrations in a self-supervised man-
+ner [7]. StepFormer is a Transformer decoder [36] equipped
+with U learnable queries. Given video features extracted
+using UniVL [19], the queries attends to the video features,
+producing U contextualized vectors called step slots, which
+capture key steps in the video. The step slots temporally
+align with narration vectors extracted using UniVL, where
+they use a sequence-to-sequence alignment algorithm Drop-
+DTW [6]. Considering this alignment as positive pairs, the
+loss to supervise the step slots is calculated as contrastive
+3Our preliminary experiments showed that distinguishing the seven
+classes (six classes in Sec. 3.1 plus the correct class) is difficult currently.
+one InfoNCE [35] at both local (same video-narration pairs)
+and global (different video-narration pairs) levels. During
+inference, StepFormer can temporally localize the video
+segment of each step instruction (i.e., video-text alignment).
+Specifically, the extracted step slots align with the step in-
+structions in procedural texts, allowing unmatched slots to
+be dropped. Next, the remaining slots are aligned with the
+video to identify the start and end times of each step. In
+these alignment processes, Drop-DTW is used again.
+Pre-training. We select StepFormer because its self-
+supervised learning can be used for pre-training to miti-
+gate the negative impact of the small size of EgoOops. In
+the original paper [7], StepFormer is trained on untrimmed
+web videos and narrations in HowTo100M [20] using
+UniVL [19] features. Instead, we train it on Ego4D [10] us-
+ing EgoVLPv2 [25] features to fill the domain gap between
+web and egocentric videos. Ego4D is a massive-scale ego-
+centric video dataset accompanied by transcriptions [10],
+hence we can pre-train StepFormer following the same pro-
+cedure as the original one.
+StepFormer++. The pre-trained model is fine-tuned on
+EgoOops with an additional loss to train StepFormer in a
+fully supervised setting by leveraging the video-text align-
+ment annotations. Figure 3 shows an overview of the result-
+ing model StepFormer++. The overall process is the same
+as the original StepFormer. Given (V, T), the model first
+extracts video Hv = (h1v, . . . ,hlv, . . . ,hLv ) and text Ht =
+(h1t , . . . ,hkt , . . . ,hKt ) features using EgoVLPv2 instead of
+UniVL. Then, the Transformer decoder makes slot queries
+attend Hv, producing step slots S = (s1, . . . ,su, . . . ,sU ).
+Finally, the model acquires the step-text alignment via
+Drop-DTW by computing a similarity matrix of S and Ht.
+The step-text alignment is used to compute the original loss
+at only the global (different video-narration pairs) level. In-
+stead of the local (same video-narration pairs) loss, we add
+a new loss to the StepFormer for learning from video-text
+alignment annotations. After Drop-DTW between the slots
+and step instructions4, we supervise the remaining step slots
+ˆS = (ˆs1, . . . ,ˆsk, . . . ,ˆsK) to match with the start and end
+frame numbers (sk, ek). Specifically, this is calculated us-
+ing the InfoNCE framework:
+Lsupervised(ˆsk, Hv) =− log
+P
+j∈[sk,ek] f (ˆsk, hjv)P
+l f (ˆsk, hlv) , (1)
+where f (ˆsk, h∗v) = exp(cos(ˆsk, h∗v))/γ, and γ is a scaling
+temperature. We add this loss to the original ones, and the
+pre-trained model is fine-tuned on EgoOops.
+4.3. Mistake label classification
+Multi-modal classifier. Given a pair of predicted video
+segment V′ and k-th step instruction tk, the model pre-
+4We leave the same number of slots as the steps in the procedural text.
+--- PAGE 6 ---
+Step queries
+Transformer
+Decoder
+StepFormer
+EgoVLPv2 visual encoder
+Sequence-to-sequence alignment
+Via Drop-DTW
+Step 
+slots
+Procedural text
+1. Draw auxiliary line…
+2. Cut along the auxiliary…
+3. Leave the ends of the …
+4. Leave the ends of the …
+EgoVLPv2 text encoder
+Step 
+vectors
+Self-supervised
+Loss (global)
+(original StepFormer)
+StepFormer++ (addi/onal loss)
++Prediction
+Ground
+truth
+Supervised frame-wise InfoNCE (Eq. (1))
+Figure 3. An overview of StepFormer++.
+dicts the mistake label. Specifically, the model first con-
+vert V′ and tk into video H′v = (hstv , . . . ,hetv ) and text
+hkt features using EgoVLPv2. Then, it computes the mean
+of H′v, concatenates the averaged vector with hkt , and for-
+wards it into a two-layer perceptron g with ReLU func-
+tion as following: zk = g(concat(mean(H′v), hkt )), where
+zk = (z1k, . . . , znk , . . . , zNk ) represents the logits for classes,
+and N is the number of the classes. The model applies the
+argmax operation on zk and outputs the prediction label.
+Training. To train the model, we use the class-balanced
+focal loss [4] because the frequency of the mistake and cor-
+rection labels is lower than the correct label. Specifically,
+using zt, the loss is calculated as following:
+Lclassification(zt) =− 1 − β1 − βrcn log exp(zcnt )Pj exp(zcjt ) , (2)
+where rcn is the number of training samples belonging to
+the class cn, and β ∈ [0, 1) is a hyperparameter. We adopt
+teacher forcing [11, 36] as the training strategy. Specifi-
+cally, we input the ground-truth segment of the t-th step to
+the model to stabilize training whereas the predicted ones
+are used for testing.
+4.4. Implementation details.
+We follow the official implementation of StepFormer and
+use the same hyperparameters as stated in [7] unless we
+mention modifications. We set the number of step queries
+to be U = 32 and the batch size to be 6 for fine-tuning
+StepFormer++ on EgoOops. The video and text feature di-
+mension of EgoVLPv2 is d = 4, 096. We use Drop-DTW
+with an 80 percentile drop cost [6] to align the step slots
+and video features. We set γ = 0.03 in the InfoNCE loss
+and β = 0.9999 in the class-balanced loss. For the mistake
+label classification, we train the classifier in 1,200 epochs.
+5. Experiments
+We first report an end-to-end performance on mistake action
+detection in Section 5.1. We then conduct in-depth experi-
+ments on video-text alignment and mistake label classifica-
+tion individually in Section 5.2 and 5.3.
+5.1. Mistake action detection
+Baseline. We do not adopt existing mistake detection meth-
+ods as baselines because they do not fit our settings. For
+instance, Assembly101 [31] and CaptainCook4D [24] as-
+sume trimmed video clips as inputs, while our task assumes
+untrimmed videos. The method in [29] focuses on order-
+ing mistakes in the videos and does not address execution
+mistakes. EgoPED [16] and AMNAR [13] are the closest
+to our setting as they predict both segments and mistake la-
+bels. However, their methods are based on anomaly detec-
+tion, predicting binary labels of “correct” and “mistakes,”;
+thus they cannot predict the three classes of “correct,” “mis-
+takes,” and “correction.”
+Therefore, instead of existing mistake action detection
+models, we compare our method with the recent temporal
+action localization (TAL) model, ActionFormer [39]. This
+is because TAL operates under similar conditions, where
+the models detect both temporal segments and their action
+labels. In our experiments, we train ActionFormer to predict
+mistake labels for the detected segments, instead of action
+labels as in the original settings. For a fair comparison, we
+apply NMS to retain as many segments as the ground truths.
+In addition, since our metrics require step labels, we assign
+them to the segments in order from the start to the end of
+the videos. Note that the inputs for TAL are videos only.
+Evaluation metrics. We follow TAL [39] and report mean
+average precision (mAP) at tIoU thresholds of 0.1, 0.2, and
+0.3. It computes the mean of average precision across only
+mistake and correction classes because we focus on mis-
+take detection performance. Since our problem formaliza-
+tion involves video-text alignment (see Sec. 4.1, our metrics
+require correctly predicting both step and mistake labels.
+Note that ActionFormer processes only videos and does not
+conduct video-text alignment [39]; yet we assign step labels
+to the segments sequentially from the video’s start to end for
+fair comparison.
+Splits. Our EgoOops dataset is relatively small compared to
+other action mistake datasets. To ensure reliable results, we
+perform 5-fold cross-validation. We divide the 50 videos
+into a 30/10/10 split for training, validation, and testing, re-
+spectively. All 30 training videos from the five tasks are
+used to train one unique model for scalability and general-
+ization across diverse tasks. We report the average test-set
+scores using the model weights that achieve the highest per-
+formance on the validation set. To construct folds, we pay
+attention to the two points. First, each validation and testing
+fold contains one correct and one mistake video for every
+task, totaling 10 videos. Second, each fold consist of the
+same workers’ videos as following the group k-fold [28].
+This allows us to test the models on unseen worker’s activ-
+ities, minimizing the bypass possibility to learn the worker-
+specific features to detect mistakes.
+Results. Table 4 shows the performance on mistake ac-
+--- PAGE 7 ---
+Table 4. Results of mistake action detection. Oracle denotes
+upper-bound performance using ground-truth step segments.
+Methods mAP@tIoU0.1 0.2 0.3 Avg.
+ActionFormer [39] 1.8 0.1 0.1 0.7
+StepFormer++ w/ MLP (ours) 2.6 2.5 2.5 2.5
+GT steps (oracle) 34.7
+Pred: mistake, GT: correct
+Pour about 15mL of water into a 
+cup, dip the tip of a yellow 
+highlighter in the water and 
+squeeze out a drop.
+Put three copper plates on the 
+left column of the using the pair 
+of tweezers.
+Pred: mistake, GT: mistake
+Figure 4. Success (left) and failure (right) cases of mistake detec-
+tion. Text boxes at the bottom show the predicted steps.
+Table 5. Ablation study of textual inputs to the mistake label clas-
+sifier of our approach.
+Inputs to classifier Avg. mAP Avg. mAP (oracle)Video Text
+✓ 0.3 4.7
+✓ ✓ 2.5 34.7
+tion detection. Our proposed method achieves an average
+mAP of 2.5, surpassing ActionFormer’s 0.7. In contrast, our
+score is still far from the oracle’s 34.7, which uses ground-
+truth step segments and only performs mistake label clas-
+sification. This suggests that accurate video-text alignment
+largely improves mistake action detection. In addition, we
+explore the success and failure examples as shown in Fig. 4.
+In the success case, the correct alignment leads to the find-
+ing of a mistake; in the failure case, the localized step is
+incorrect, hurting the performance of mistake classification.
+Moreover, we conduct an ablation study on input modali-
+ties, as shown in Tab. 5. When comparing models with and
+without text input, we observe that the average mAP drops
+significantly from 2.5 to 0.3. This highlights the importance
+of textual information for accurate mistake classification.
+5.2. Video-text alignment
+We conduct detailed experiments on the video-text align-
+ment component. In this experiment, we evaluate the per-
+formance of our proposed StepFormer++ against two ver-
+sions of the original StepFormer [7]. One is trained on
+Ego4D and evaluated in a zero-shot manner (ZS), while
+the other is further fine-tuned on EgoOops using a self-
+supervised approach (SS).
+As shown in Tab. 6, we report frame-wise F1, Preci-
+sion, Recall, and Mean over Frames (MoF), following prior
+Table 6. Results of video-text alignment. ZS: zero-shot, SS: self-
+supervised, FS: fully supervised.
+Methods F1 Prec. Rec. MoF
+StepFormer (ZS) [7] 24.1 24.6 23.7 24.9
+StepFormer (SS) [7] 26.1 26.6 25.7 27.0
+StepFormer++ (ours, FS) 28.1 28.4 27.9 28.1
+Figure 5. Qualitative results of video-text alignment.
+work [7, 32]. Our StepFormer++ achieves an F1 score of
+28.1, surpassing both the ZS (24.1) and SS (26.1) variants.
+These results demonstrate that our fully supervised loss ef-
+fectively trains StepFormer++ when alignment annotations
+are available.
+Figure 5 shows example results of the self-supervised
+StepFormer and StepFormer++. While the self-supervised
+one fails to localize the steps of putting copper, zinc, and
+magnesium plates, our StepFormer++ correctly finds their
+alignments. This implies that it is difficult to distinguish
+steps involving similar-looking objects in a self-supervised
+learning, but our fully-supervised loss helps to learn them.
+Also, this demonstrates that our fully supervised loss im-
+proves StepFormer’s video-text alignment capability, thus
+StepFormer++ achieves more precise step prediction.
+5.3. Mistake label classification
+We address the task of mistake label classification, which
+predicts one of three labels (correct, mistake, and correc-
+tion) based on ground-truth segments. As baselines, we
+evaluate mistake classifiers trained on existing mistake ac-
+tion datasets and report their performance on the EgoOops
+dataset. Furthermore, we explore the capabilities of re-
+cent multi-modal large language models (MLLMs) to assess
+how accurately they can predict mistake labels.
+Classifiers trained on existing datasets. The EgoOops
+dataset introduces tasks from a diverse range of previously
+unexplored domains (see Sec. 3.2), beyond those covered
+--- PAGE 8 ---
+in existing assembly [9, 27, 31, 38] and cooking [16, 24]
+datasets. To evaluate whether models trained on existing
+datasets can generalize to unseen domains, we apply these
+models to predict mistake labels on the EgoOops dataset in
+a zero-shot manner.
+Specifically, we compare the performance of our clas-
+sifier trained on EgoOops with models trained on Assem-
+bly101 [31] and CaptainCook4D [24], which are repre-
+sentative benchmarks for assembly and cooking errors, re-
+spectively. For Assembly101, we adopt the TempAgg
+model [30], a long-range video recognition architecture
+leveraging TSM features [18]. For CaptainCook4D, we uti-
+lize their best-performing model: a multi-layer perceptron
+(MLP) head on top of a frozen 3D-ResNet backbone [12].
+In contrast, we train a MLP-based model (see Sec. 4.3) on
+EgoOops to evaluate the effect of tuning to its domains.
+MLLMs. Finding mistake actions is a visual reasoning
+task, where models must understand both the video and the
+associated procedural text to determine whether a worker
+correctly follows the instructions. MLLMs perform well in
+visual reasoning benchmarks [2, 37], thus we instruct them
+to solve mistake label classification given a trimmed video
+clip, the task’s procedure, and the performed step.
+Specifically, we evaluate two leading open-source
+MLLMs on EgoOops in a zero-shot manner: InternVL2.5-
+8B [2] and Qwen2-VL-7B-Instruct [37]. For each instance,
+we construct the input prompt using a fixed template (Fig. 6)
+designed to (1) provide the full procedure as context, (2) en-
+courage active identification of mistakes and corrections,
+(3) and follow a multiple-choice question format, which
+MLLMs are well-trained to handle. The completed prompt
+and the video frames are passed to the model, which outputs
+its answer in free-form text. Video frame sampling follows
+each model’s official pre-processing: InternVL2.5 takes 24
+frames as input, while Qwen2-VL takes 48 frames.
+Results. Table 7 presents the results of mistake label
+classification. Among the classifiers, the model trained
+on CaptainCook4D performs better than the uniform sam-
+pling baseline, demonstrating a certain level of domain-
+generalization ability. In contrast, the model trained on As-
+sembly101 does not surpass the baseline, indicating its lim-
+ited transferability to unseen domains. The model trained
+on EgoOops significantly outperforms uniform sampling,
+highlighting the benefits of domain-specific adaptation.
+In terms of MLLMs, Qwen2-VL-7B-Instruct exceeds the
+fully-supervised MLP classifier when comparing their per-
+formance to recognize the “mistake” class, suggesting its
+strong capabilities to find mistakes. However, its perfor-
+mance on recognizing corrections of mistakes is consider-
+ably lower compared to the fully-supervised model. This
+gap suggests that current MLLMs have limited ability to
+reason about whether an action constitutes a correction.
+Procedure:
+{PROCEDURE}
+This step: {STEP_INSTRUCTION}
+It is an egocentric video clip where the worker per-
+forms an activity referring to the procedure. Note that if
+the step is ”UNDEFINED”, it is an extra step not written
+in the procedure.
+Carefully look at the clip. Try to find worker’s failures of
+precisely carrying out the step instruction (i.e. mistake)
+or correction of mistakes. We penalize more for over-
+looking mistake and correction classes. Select the best
+option to the following multiple-choice question based
+on the video clip.
+Question: Which label best matches the activity
+performed by the camera wearer?
+0. correct
+1. correction
+2. mistake
+The best option:
+Figure 6. The prompt template for MLLMs. We replace the place-
+holders with the task’s procedure and the performed step for each
+trimmed video clip.
+Table 7. Results of mistake action classification. ZS: zero-shot,
+FS: fully-supervised. Note that [24] addresses binary classifica-
+tion of correct or mistake, thus the scores for correction are not
+available.
+Methods Mistake CorrectionPrec. Rec. F1 Prec. Rec. F1
+Classifier
+Uniform sampling 16.4 33.3 21.9 1.3 33.3 2.5
+Assembly101 [31] (ZS) 14.8 14.8 14.8 2.4 42.9 4.5
+CaptainCook4D [24] (ZS) 16.5 76.1 27.1 N/A
+MLP (ours, FS) 35.0 48.9 40.8 57.1 57.1 57.1
+MLLM
+InternVL2.5-8B [2] 47.6 34.1 39.7 0.0 0.0 0.0
+Qwen2-VL-7B-Instruct [37] 75.0 30.7 43.5 2.6 14.3 4.4
+6. Conclusion
+This paper introduced EgoOops dataset that consists of ego-
+centric videos, procedural texts, and three types of annota-
+tions: video-text alignment, mistake labels, and mistake de-
+scriptions. Based on this, we proposed a text-oriented ap-
+proach to the task of mistake action detection. Our experi-
+ments demonstrated that textual information plays a crucial
+role in accurately identifying mistakes. Furthermore, we
+conducted an in-depth analysis of video-text alignment and
+mistake label classification. The results revealed that while
+MLLMs exhibit promising performance in mistake recog-
+nition but still struggle to reason about mistake corrections
+in videos, highlighting a key area for future improvement.
+Acknowledgments. This work was supported in part by
+JSPS KAKENHI Grant Numbers 25K21274.
+--- PAGE 9 ---
+References
+[1] Siddhant Bansal, Chetan Arora, and C. V . Jawahar. My
+View is the Best View: Procedure Learning from Egocen-
+tric Videos. In Proceedings of the European Conference on
+Computer Vision, pages 657–675, 2022. 1, 3
+[2] Zhe Chen, Weiyun Wang, Yue Cao, Yangzhou Liu, Zhang-
+wei Gao, Erfei Cui, Jinguo Zhu, Shenglong Ye, Hao Tian,
+Zhaoyang Liu, Lixin Gu, Xuehui Wang, Qingyun Li, Yimin
+Ren, Zixuan Chen, Jiapeng Luo, Jiahao Wang, Tan Jiang, Bo
+Wang, Conghui He, Botian Shi, Xingcheng Zhang, Han Lv,
+Yi Wang, Wenqi Shao, Pei Chu, Zhongying Tu, Tong He,
+Zhiyong Wu, Huipeng Deng, Jiaye Ge, Kai Chen, Min Dou,
+Lewei Lu, Xizhou Zhu, Tong Lu, Dahua Lin, Yu Qiao, Jifeng
+Dai, and Wenhai Wang. Expanding Performance Boundaries
+of Open-Source Multimodal Models with Model, Data, and
+Test-Time Scaling. arXiv preprint arXiv:2412.05271, 2024.
+8, 6
+[3] Jacob Cohen. A Coefficient of Agreement for Nominal
+Scales. Educational and Psychological Measurement, 20(1):
+37–46, 1960. 4, 3
+[4] Yin Cui, Menglin Jia, Tsung-Yi Lin, Yang Song, and Serge
+Belongie. Class-Balanced Loss Based on Effective Number
+of Samples. In Proceedings of the IEEE/CVF Conference
+on Computer Vision and Pattern Recognition , pages 9268–
+9277, 2019. 6
+[5] Dima Damen, Hazel Doughty, Giovanni Maria Farinella,
+Sanja Fidler, Antonino Furnari, Evangelos Kazakos, Da-
+vide Moltisanti, Jonathan Munro, Toby Perrett, Will Price,
+and Michael Wray. The EPIC-KITCHENS Dataset: Collec-
+tion, Challenges and Baselines. IEEE Transactions on Pat-
+tern Analysis and Machine Intelligence , 43(11):4125–4141,
+2021. 1, 3
+[6] Mikita Dvornik, Isma Hadji, Konstantinos G. Derpanis, Ani-
+mesh Garg, and Allan Jepson. Drop-DTW: Aligning Com-
+mon Signal Between Sequences While Dropping Outliers.
+In Proceedings of the Annual Conference on Neural Infor-
+mation Processing Systems , pages 13782–13793, 2021. 5,
+6
+[7] Nikita Dvornik, Isma Hadji, Ran Zhang, Konstantinos G.
+Derpanis, Richard P. Wildes, and Allan D. Jepson. Step-
+Former: Self-Supervised Step Discovery and Localization in
+Instructional Videos. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+18952–18961, 2023. 5, 6, 7
+[8] Alessandro Flaborea, Guido Maria D’Amely di Melen-
+dugno, Leonardo Plini, Luca Scofano, Edoardo De Mat-
+teis, Antonino Furnari, Giovanni Maria Farinella, and Fabio
+Galasso. PREGO: Online mistake detection in PRocedural
+EGOcentric videos. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+18483–18492, 2024. 2, 3, 6
+[9] Reza Ghoddoosian, Isht Dwivedi, Nakul Agarwal, and Be-
+hzad Dariush. Weakly-supervised action segmentation and
+unseen error detection in anomalous instructional videos. In
+Proceedings of the IEEE/CVF International Conference on
+Computer Vision, pages 10128–10138, 2023. 2, 3, 8
+[10] Kristen Grauman, Andrew Westbury, Eugene Byrne,
+Zachary Chavis, Antonino Furnari, Rohit Girdhar, Jackson
+Hamburger, Hao Jiang, Miao Liu, Xingyu Liu, Miguel Mar-
+tin, Tushar Nagarajan, Ilija Radosavovic, Santhosh Kumar
+Ramakrishnan, Fiona Ryan, Jayant Sharma, Michael Wray,
+Mengmeng Xu, Eric Zhongcong Xu, Chen Zhao, Siddhant
+Bansal, Dhruv Batra, Vincent Cartillier, Sean Crane, Tien
+Do, Morrie Doulaty, Akshay Erapalli, Christoph Feichten-
+hofer, Adriano Fragomeni, Qichen Fu, Abrham Gebrese-
+lasie, Cristina Gonzalez, James Hillis, Xuhua Huang, Yifei
+Huang, Wenqi Jia, Weslie Khoo, Jachym Kolar, Satwik Kot-
+tur, Anurag Kumar, Federico Landini, Chao Li, Yanghao
+Li, Zhenqiang Li, Karttikeya Mangalam, Raghava Modhugu,
+Jonathan Munro, Tullie Murrell, Takumi Nishiyasu, Will
+Price, Paola Ruiz Puentes, Merey Ramazanova, Leda Sari,
+Kiran Somasundaram, Audrey Southerland, Yusuke Sugano,
+Ruijie Tao, Minh V o, Yuchen Wang, Xindi Wu, Takuma
+Yagi, Ziwei Zhao, Yunyi Zhu, Pablo Arbelaez, David Cran-
+dall, Dima Damen, Giovanni Maria Farinella, Christian Fue-
+gen, Bernard Ghanem, Vamsi Krishna Ithapu, C. V . Jawahar,
+Hanbyul Joo, Kris Kitani, Haizhou Li, Richard Newcombe,
+Aude Oliva, Hyun Soo Park, James M. Rehg, Yoichi Sato,
+Jianbo Shi, Mike Zheng Shou, Antonio Torralba, Lorenzo
+Torresani, Mingfei Yan, and Jitendra Malik. Ego4D: Around
+the World in 3,000 Hours of Egocentric Video. In Proceed-
+ings of IEEE/CVF Conference on Computer Vision and Pat-
+tern Recognition, pages 18973–18990, 2022. 1, 3, 5
+[11] Alex Graves. Generating Sequences With Recurrent Neural
+Networks. arXiv preprint arXiv:1308.0850, 2014. 6
+[12] Kensho Hara, Hirokatsu Kataoka, and Yutaka Satoh. Learn-
+ing Spatio-Temporal Features with 3D Residual Networks
+for Action Recognition. In Proceedings of the IEEE Inter-
+national Conference on Computer Vision, pages 3154–3160,
+2017. 8, 6
+[13] Wei-Jin Huang, Yuan-Ming Li, Zhi-Wei Xia, Yu-Ming Tang,
+Kun-Yu Lin, Jian-Fang Hu, and Wei-Shi Zheng. Modeling
+Multiple Normal Action Representations for Error Detection
+in Procedural Tasks. In Proceedings of the IEEE/CVF Con-
+ference on Computer Vision and Pattern Recognition, pages
+27794–27804, 2025. 2, 6
+[14] ISO/IEC 18004:2024. Information technology – Automatic
+identification and data capture techniques – QR code bar
+code symbology specification. Standard, International Or-
+ganization for Standardization, 2024. 2
+[15] Kyoto University Research Information Management Com-
+mittee. Policy on Research Data Management and
+Sharing. https://www.kyoto-u.ac.jp/en/research/research-
+policy/rdm/, 2020. 4
+[16] Shih-Po Lee, Zijia Lu, Zekun Zhang, Minh Hoai, and Ehsan
+Elhamifar. Error Detection in Egocentric Procedural Task
+Videos. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition , pages 18655–
+18666, 2024. 1, 2, 3, 6, 8
+[17] Yin Li, Miao Liu, and James M. Rehg. In the Eye of Be-
+holder: Joint Learning of Gaze and Actions in First Person
+Video. In Proceedings of the European Conference on Com-
+puter Vision, pages 619–635, 2018. 3
+[18] Ji Lin, Chuang Gan, and Song Han. TSM: Temporal Shift
+Module for Efficient Video Understanding. In Proceedings
+--- PAGE 10 ---
+of the IEEE/CVF International Conference on Computer Vi-
+sion, pages 7082–7092, 2019. 8, 5
+[19] Huaishao Luo, Lei Ji, Botian Shi, Haoyang Huang, Nan
+Duan, Tianrui Li, Jason Li, Taroon Bharti, and Ming
+Zhou. UniVL: A Unified Video and Language Pre-Training
+Model for Multimodal Understanding and Generation. arXiv
+preprint arXiv:2002.06353, 2020. 5
+[20] Antoine Miech, Dimitri Zhukov, Jean-Baptiste Alayrac,
+Makarand Tapaswi, Ivan Laptev, and Josef Sivic.
+HowTo100M: Learning a Text-Video Embedding by
+Watching Hundred Million Narrated Video Clips. In
+Proceedings of the IEEE/CVF International Conference on
+Computer Vision, pages 2630–2640, 2019. 2, 5
+[21] Iftekhar Naim, Young C. Song, Qiguang Liu, Liang Huang,
+Henry Kautz, Jiebo Luo, and Daniel Gildea. Discriminative
+Unsupervised Alignment of Natural Language Instructions
+with Corresponding Video Segments. In Proceedings of the
+Conference of the North American Chapter of the Associa-
+tion for Computational Linguistics: Human Language Tech-
+nologies, pages 164–174, 2015. 2
+[22] Taichi Nishimura, Kojiro Sakoda, Atsushi Hashimoto,
+Yoshitaka Ushiku, Natsuko Tanaka, Fumihito Ono, Hiro-
+taka Kameko, and Shinsuke Mori. Egocentric Biochem-
+ical Video-and-Language Dataset. In Proceedings of the
+IEEE/CVF International Conference on Computer Vision ,
+pages 3129–3133, 2021. 1, 3
+[23] Taichi Nishimura, Kojiro Sakoda, Atsushi Ushiku, At-
+sushi Hashimoto, Natsuko Okuda, Fumihito Ono, Hirotaka
+Kameko, and Shinsuke Mori. BioVL2: An Egocentric Bio-
+chemical Video-and-Language Dataset. Journal of Natural
+Language Processing, 29(4):1106–1137, 2022. 2
+[24] Rohith Peddi, Shivvrat Arya, Bharath Challa, Likhitha Pal-
+lapothula, Akshay Vyas, Bhavya Gouripeddi, Qifan Zhang,
+Jikai Wang, Vasundhara Komaragiri, Eric Ragan, Nicholas
+Ruozzi, Yu Xiang, and Vibhav Gogate. CaptainCook4D: A
+Dataset for Understanding Errors in Procedural Activities.
+In Proceedings of the Annual Conference on Neural Infor-
+mation Processing Systems, 2024. 1, 2, 3, 6, 8, 5
+[25] Shraman Pramanick, Yale Song, Sayan Nag,
+Kevin Qinghong Lin, Hardik Shah, Mike Zheng Shou,
+Rama Chellappa, and Pengchuan Zhang. EgoVLPv2:
+Egocentric Video-Language Pre-training with Fusion in the
+Backbone. In Proceedings of the IEEE/CVF International
+Conference on Computer Vision, 2023. 5
+[26] Francesco Ragusa, Antonino Furnari, and Giovanni Maria
+Farinella. MECCANO: A multimodal egocentric dataset
+for humans behavior understanding in the industrial-like do-
+main. Computer Vision and Image Understanding , 235:
+103764, 2023. 1, 3
+[27] Tim J. Schoonbeek, Tim Houben, Hans Onvlee, Peter H. N.
+de With, and Fons van der Sommen. IndustReal: A Dataset
+for Procedure Step Recognition Handling Execution Errors
+in Egocentric Videos in an Industrial-Like Setting. In Pro-
+ceedings of the IEEE/CVF Winter Conference on Applica-
+tions of Computer Vision, pages 4365–4374, 2024. 1, 2, 3,
+8
+[28] Scikit learn. 3.1. Cross-validation: Evalu-
+ating estimator performance. https://scikit-
+learn/stable/modules/cross validation.html. 6
+[29] Luigi Seminara, Giovanni Maria Farinella, and Antonino
+Furnari. Differentiable task graph learning: Procedural ac-
+tivity representation and online mistake detection from ego-
+centric videos. In Proceedings of the Annual Conference on
+Neural Information Processing Systems, 2024. 2, 3, 6
+[30] Fadime Sener, Dipika Singhania, and Angela Yao. Tempo-
+ral Aggregate Representations for Long-Range Video Under-
+standing. In Proceedings of the European Conference on
+Computer Vision, pages 154–171, 2020. 8, 5
+[31] Fadime Sener, Dibyadip Chatterjee, Daniel Shelepov, Kun
+He, Dipika Singhania, Robert Wang, and Angela Yao. As-
+sembly101: A Large-Scale Multi-View Video Dataset for
+Understanding Procedural Activities. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 21064–21074, 2022. 1, 2, 3, 6, 8, 5
+[32] Yuhan Shen, Lu Wang, and Ehsan Elhamifar. Learning to
+Segment Actions from Visual and Language Instructions via
+Differentiable Weak Sequence Alignment. InProceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern
+Recognition, pages 10151–10160, 2021. 7
+[33] Gunnar A. Sigurdsson, Abhinav Gupta, Cordelia Schmid,
+Ali Farhadi, and Karteek Alahari. Actor and Observer: Joint
+Modeling of First and Third-Person Videos. In Proceed-
+ings of the IEEE Conference on Computer Vision and Pattern
+Recognition, pages 7396–7404, 2018. 3
+[34] Yansong Tang, Dajun Ding, Yongming Rao, Yu Zheng,
+Danyang Zhang, Lili Zhao, Jiwen Lu, and Jie Zhou. COIN:
+A Large-Scale Dataset for Comprehensive Instructional
+Video Analysis. In Proceedings of the IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition , pages
+1207–1216, 2019. 2
+[35] Aaron van den Oord, Yazhe Li, and Oriol Vinyals. Represen-
+tation Learning with Contrastive Predictive Coding. arXiv
+preprint arXiv:1807.03748, 2018. 5
+[36] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-
+reit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Il-
+lia Polosukhin. Attention is All you Need. In Proceedings
+of the Annual Conference on Neural Information Processing
+Systems, 2017. 5, 6
+[37] Peng Wang, Shuai Bai, Sinan Tan, Shijie Wang, Zhihao Fan,
+Jinze Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin
+Ge, Yang Fan, Kai Dang, Mengfei Du, Xuancheng Ren, Rui
+Men, Dayiheng Liu, Chang Zhou, Jingren Zhou, and Jun-
+yang Lin. Qwen2-VL: Enhancing Vision-Language Model’s
+Perception of the World at Any Resolution. arXiv preprint
+arXiv:2409.12191, 2024. 8, 6
+[38] Xin Wang, Taein Kwon, Mahdi Rad, Bowen Pan, Ishani
+Chakraborty, Sean Andrist, Dan Bohus, Ashley Feniello, Bu-
+gra Tekin, Felipe Vieira Frujeri, Joshi Neel, and Marc Polle-
+feys. HoloAssist: An egocentric human interaction dataset
+for interactive AI assistants in the real world. InProceedings
+of the IEEE/CVF International Conference on Computer Vi-
+sion, pages 20270–20281, 2023. 1, 2, 3, 8, 6
+[39] Chen-Lin Zhang, Jianxin Wu, and Yin Li. ActionFormer:
+Localizing Moments of Actions with Transformers. In Pro-
+--- PAGE 11 ---
+ceedings of the European Conference on Computer Vision ,
+pages 492–510, 2022. 6, 7
+[40] Tianyi Zhang, Varsha Kishore, Felix Wu, Kilian Q. Wein-
+berger, and Yoav Artzi. BERTScore: Evaluating Text Gener-
+ation with BERT. In Proceedings of the International Con-
+ference on Learning Representations, 2020. 4, 3
+[41] Dimitri Zhukov, Jean-Baptiste Alayrac, Ramazan Gok-
+berk Cinbis, David Fouhey, Ivan Laptev, and Josef Sivic.
+Cross-Task Weakly Supervised Learning From Instructional
+Videos. In Proceedings of the IEEE/CVF Conference on
+Computer Vision and Pattern Recognition , pages 3532–
+3540, 2019. 2
+--- PAGE 12 ---
+EgoOops: A Dataset for Mistake Action Detection
+from Egocentric Videos referring to Procedural Texts
+Supplementary Material
+7. Details of dataset construction
+7.1. Mistake definition
+We define mistakes as “deviations from instructional steps.”
+This definition leads to two types of mistakes: order mis-
+takes and execution mistakes.
+Order mistakes occur when there are discrepancies be-
+tween the steps executed by a worker and the ones out-
+lined in the procedural text. These include skipping nec-
+essary steps ( Missing), swapping the step order ( Out-of-
+order), pausing a step and resuming after others ( Pause-
+and-resume), and inserting extra steps (Undefined-step).
+Execution mistakes occur when a worker fails to follow
+the instructions while carrying out a step. We categorize
+them into the following six classes:
+1. Incorrect-object-use (Object) executes a step with a dif-
+ferent object specified in the text. This includes cases
+when the incorrect number of objects is used.
+2. Incorrect-object-picking (Mispick) picks up an incor-
+rect object, but the worker recognizes the mistake and
+releases the object. This mistake does not execute a step,
+unlike incorrect-object-use.
+3. Self-correction ( Correction) recognizes and corrects
+mistakes in a step that has been executed in a wrong way.
+4. Accidental-mistakes (Accident) causes accidental hap-
+penings mainly due to carelessness.
+5. Wrong-way (Way) picks a correct object but executes a
+step in a way that misaligns with the instruction in the
+text.
+6. Other-mistakes ( Others) induces other types of mis-
+takes. This also includes cases where multiple types of
+the above mistakes occur simultaneously.
+In this study, we aim to detect execution mistakes by re-
+ferring to the procedure manual. However, the EgoOops
+dataset also includes order mistakes. These annotations are
+also added in the hope that they will be used in future stud-
+ies.
+7.2. Task selection
+We aim to record procedural activities with mistake actions
+while following procedural texts in diverse domains. In
+addition, we expect to collect various categories of mis-
+takes (e.g., unintentional action, working in the wrong way).
+Based on these criteria, we selected the following five tasks
+(example frames in Fig. 7).
+• Electrical circuits (EC): Connecting electrical elements
+to complete an electrical circuit that turns a propeller.
+• Color mixture experiments (CM): Examining the color
+of various solutions of detergent and fluorescent paint
+when illuminating them with a blacklight.
+• Ionic reaction experiments (IR): Examining ionic reac-
+tion by dropping chemical solutions to metal plates.
+• Toy building blocks (BB): Piling up building blocks to
+construct the specified structure.
+• Cardboard crafts (CB): Crafting Omikuji boxes,
+Japanese random fortunes, from cardboard.
+These tasks satisfy the above criteria; the domains are di-
+verse (electronics, chemistry, assembly, and crafts) and con-
+tain various mistakes ( e.g., accidentally cutting off card-
+board, using wrong chemicals). In addition, the workers
+should follow procedural texts to accomplish the task, and
+the video duration ranges from a few to 30 minutes.
+7.3. Preparation of procedural texts
+One of the authors wrote a procedural text for each task
+before recordings. First, they prepare the draft versions re-
+ferring to the following existing texts. For color mixture
+experiments and cardboard crafts, they searched the web to
+collect procedural texts. For ion reaction experiments and
+electrical circuits, they borrowed the texts from out-of-the-
+box kits. For toy building blocks, they wrote procedures
+from scratch because we found no resources on the web or
+in kits. We further revised these drafts to improve clarity
+(e.g. specify the tools to be used). These original procedural
+texts were written in Japanese, then we manually translated
+them to prepare the English versions. The English version
+of procedural texts is bundled into the released dataset, and
+participants of our recording referred to the Japanese ver-
+sion as explained in the next section.
+7.4. Video recording
+Participants, camera, and environments. Four Japanese
+graduate students (4 males) performed the tasks follow-
+ing procedural texts. The participants were equipped with
+a head-mounted camera Panasonic HX-A500 as shown in
+Fig. 2. It is a 30 fps video camera with 4K RGB resolution.
+When recording the tasks, the participants referred to the
+Japanese versions of procedural texts. We also gave them
+images of the finished products in electrical circuits and toy
+building blocks. This is because our preliminary experi-
+ments showed that the two tasks were difficult to complete
+only with the texts. To avoid the influence of background
+changes, a desk with objects, tools, and printed procedural
+texts is placed in the same indoor position across the record-
+--- PAGE 13 ---
+(a) Electrical circuits.
+ (b) Color mixture experiments.
+ (c) Ionic reaction experiments.
+(d) Toy building blocks.
+ (e) Cardboard crafts.
+Figure 7. Example frames of the five tasks.
+Figure 8. Raw visual cues of copper (left), zinc (center), and mag-
+nesium (right) plates. Especially, zinc and magnesium are indis-
+tinguishable.
+ing sessions. The participants are recorded sitting to capture
+manipulated objects in detail.
+Micro QR codes. Detecting objects mentioned in proce-
+dural texts from videos is crucial for identifying incorrect
+actions. For example, object detection can determine if a
+worker follows the instruction to paste papers using glue not
+tape. However, some objects are visually indistinguishable
+as shown in Fig. 8. Previous studies [16, 21, 23, 27] as-
+sumed manual annotations of the objects, yet it’s costly and
+time-consuming. To address these issues, we attach Micro
+QR Codes [14] that encode the objects’ names as shown
+in Fig. 9. This is an effortless solution because QR Code
+detection does not require further tuning for our dataset to
+apply existing detectors. Nevertheless, we cannot integrate
+QR Codes with our proposed approach now, thus our future
+work is to leverage QR Codes for object-oriented mistake
+detection.
+Recording process. A participant worked on every task 2
+or 4 times, totaling 10 recordings for each task. To record
+various mistake actions, they intentionally perform mistake
+actions that we assume in advance ( e.g., skipping several
+procedures). Out of ten times to record videos, they con-
+tained the intentional mistakes five times and tried to follow
+procedures correctly for the other five times. Note that ac-
+Figure 9. Micro QR codes on objects. It’s difficult to specifi-
+cally identify the short thin cuboids (left) and the long thin cuboids
+(right) only from vision. Micro QR codes are useful for distin-
+guishing them.
+cidental mistakes due to carelessness also happened even in
+the latter, which is desirable to contain natural mistakes in
+EgoOops.
+7.5. Annotation guidelines
+Video-text alignment. We first annotate video-text align-
+ment by extracting start and end timestamps (i.e., segments)
+and mapping them to the corresponding steps. To reduce
+the ambiguity of segment annotations, we define the seg-
+ment period as a time range from grasping the step-related
+objects to releasing them. We also localize extra step seg-
+ments not written in a procedural text, and they are labeled
+as undefined (e.g., grasping a wrong object, correcting a
+previous mistake). Moreover, workers pause some steps
+and resume them after others ( split), skip necessary steps
+(missing), and swap the order from the prescribed one (out-
+of-order). These are kinds of order mistakes, yet we do not
+attach their labels explicitly because the video-text align-
+ment reveals them. For example, if step 2 occurs before
+--- PAGE 14 ---
+step 1, these swapped steps are considered out-of-order.
+Mistake labels. If a segment indicates an execution mis-
+take, we assign one label of the six execution mistake
+classes listed in Sec. 7.1. This categorization can be used to
+analyze mistake patterns across diverse tasks ( e.g., a com-
+monly frequent category of mistakes). We observe multiple
+mistakes in just a few segments, so we label them as Oth-
+ers to avoid multi-label classification because the problem
+is difficult for current action understanding models.
+Descriptions. We also provide the mistake segments with
+descriptions of why the performed actions are considered
+mistakes. They can be used to analyze model performance
+in detail or interact with workers through smart assistants.
+To maintain the quality of the descriptions, a template for
+each mistake class minimizes the use of modifiers, subjects,
+and articles. Table 8 shows description templates. The de-
+scriptions are written in English based on the templates,
+which are created based on mistake label classes. Figure 10
+shows description examples annotated using the description
+templates.
+7.6. Annotation Tool
+Figure 11 shows an annotation web tool, which consists of
+four panes: video player, procedural text, annotation form,
+and annotation list. In the video player and procedural text
+panes, annotators can watch the video and read the proce-
+dural text. For video-text alignment annotations, we im-
+plemented a feature that allows them to move one second
+backward or forward in the video. In the annotation form
+pane, the annotators attach video-text alignment, mistake
+labels, and descriptions. For video-text alignments, anno-
+tators select the steps corresponding to the video segments.
+For mistake labels, annotators choose from predefined la-
+bels. For descriptions, annotators write explanations detail-
+ing why the segments are mistakes. In the annotation list
+pane, the annotators can view the annotation results. They
+can also edit or delete them by clicking on the buttons.
+8. Dataset analysis
+8.1. Inter-annotator agreement
+We ensure the quality of the original annotations by test-
+ing for agreement with another annotator. Since annotating
+all of the samples is time-consuming, we randomly choose
+one out of 10 videos per task. The process involves the fol-
+lowing two types of annotations by the new annotator. For
+video-text alignment, the annotator newly extracts segments
+and maps them to the corresponding steps. In addition,
+they watch the original segments and give new mistake la-
+bels and descriptions. To evaluate the annotation quality of
+video-text alignment, we calculate the temporal Intersection
+over the Union (tIoU) of segments. Note that we ignore the
+undefined steps for the calculation. We first calculate tIoU
+for each step, average by videos, and finally average them
+as an aggregated score. As for mistake labels and descrip-
+tions, we calculate Cohen’s kappa [3] and BERTScore [40],
+respectively.
+Results. We confirm that both annotations are high qual-
+ity. For the video-text alignment, we achieve 88.8 tIoU, and
+for mistake labels and descriptions, we record 86.8 Cohen’s
+kappa and 96.3 BERTScore. These high scores ensures the
+high agreement between the original and new annotations.
+8.2. Statistics
+8.2.1. Distribution of order mistakes
+In Tab. 9, we provide the number of the four types of order
+mistakes listed in Sec. 7.1. The total count of order mistakes
+is 138. Looking at each type of error, Pause-and-resume is
+the most common type, occurring 51 times in total. The
+next most common one is Out-of-order, occurring 40 times
+in total. Looking at each task, the task where the mistakes
+happen most frequently is the cardboard crafts, with 61 er-
+rors. The top two types of mistakes in the task are Pause-
+and-resume and Out-of-order, which suggests that workers
+perform the steps in the instructions in a free order. In con-
+trast, Undefined-step is the most common mistake in the
+color mixture experiments and the ionic reaction experi-
+ments, which suggests that extra steps are inserted. As such,
+each task shows different trends in terms of order mistakes.
+8.2.2. Verb and noun distributions of mistake descrip-
+tions
+Figure 12 shows the verb/nouns distributions of descrip-
+tions. We extract verbs and nouns using spaCy 5 based on
+en core web trf. Note that for descriptions with the
+mistake labeled as 1. object or 5. way, we ignore the phrase
+after “but” because this phrase is not a mistake but rather a
+description of the correct step.
+Regarding verbs, the top two verbs, “grasp” and “use,”
+are the words in the templates. The third most frequent verb
+is “put,” indicating mistakes related to the location and di-
+rection of objects ( e.g., “put batteries in the wrong direc-
+tion” in the electrical circuits). This description can be con-
+firmed in Fig. 10a. Regarding nouns, “liquid” and “plate”
+are the most frequent. These mistakes are common in color
+mixtures and ionic reactions ( e.g., “use yellow liquid but
+should use green liquid” in the color mixture in Fig. 10b.
+“Block” and “switch” are two nouns of the third most fre-
+quent, representing mistakes in building blocks and electri-
+cal circuits, respectively.
+9. Dataset publication
+We have published EgoOops to accelerate future studies
+for mistake action detection and reduce heavy burdens on
+5https://spacy.io/
+--- PAGE 15 ---
+Table 8. Description templates.
+Mistake label Description
+1. Object Use {wrong object} but should use {correct object}
+2. Mispick Grasp {wrong object}
+3. Correction Correct error in step {step number}
+4. Accident {verb} (+{object})
+5. Way {verb} {object} {adverb} but should {verb} it/them {adverb}
+6. Others Free writing. Multiple sentences are allowed to describe multple mistakes.
+(a) Described as “put batteries in the wrong direc-
+tion” (mistake label: Way).
+(b) Described as “use yellow liquid but should use
+green liquid” (mistake label: Object).
+(c) Described as “drop copper plates on the table
+then pick them up with fingers” (mistake label: Ac-
+cident).
+Figure 10. Examples of mistake descriptions with video segments.
+Table 9. The number of order mistakes.
+Task order mistakesMissing Out-of-order Pause-and-resume Undefined-step Total
+EC 2 10 12 6 30
+CM 1 2 3 9 15
+IR 2 4 1 6 13
+BB 0 3 6 10 19
+CB 7 21 29 4 61
+All 12 40 51 35 138
+workers due to mistakes. It can be obtained without a per-
+sonal request in the expectation of effortless access.
+9.1. Completeness of the relevant documentation
+Section 7 describes how the data was collected and orga-
+nized and what information it contains. We recommend
+users refer to the README document bundled with the
+published annotations, which explains how the dataset can
+be read.
+9.2. Licensing and access
+We regard accessibility and long-term preservation as im-
+portant. We provide access to the dataset through the project
+page6 hosted on the GitHub Pages 7. We host the annota-
+tions on a GitHub repository 8* because it presents an easy
+6https : / / y - haneji . github . io / EgoOops - project -
+page/
+7https://pages.github.com
+8https : / / github . com / Y - Haneji / EgoOops -
+annotations/
+*Refer to the project page for the latest URLs.
+interface to update the data and show the history. We de-
+cided to host the videos on our laboratory’s website 9* due
+to a file size limitation of Github. We will provide these
+data with the necessary maintenance following our organi-
+zation’s policy [15].
+EgoOops is licensed under CC BY-SA 4.010. The license
+is a relatively permissive choice to accept wide uses because
+our intended use cases include commercial and industrial
+situations.
+9.3. Consent and privacy
+We asked the participants and obtained explicit consent to
+release the dataset that they had captured. Moreover, we
+managed to minimize the exposure of any personally iden-
+tifiable information. Sounds are recorded but muted upon
+publication because workers sometimes spoke or talked to
+others. We trimmed unrelated segments to the task execu-
+tion in the beginning and end of the videos (e.g., other work-
+ers’ help with task preparation and camera operation).
+9.4. Ethics and responsible use
+Our dataset is expected to be used for research on mis-
+take detection. However, we do not prohibit the use of our
+dataset for other purposes as long as they are ethically ac-
+ceptable. The entire part of our dataset was created for this
+study. Hence, it does not confront any ethical issues raised
+by other publicly released datasets.
+9https://www.lsta.media.kyoto-u.ac.jp/resource/
+data/EgoOops/
+10https://creativecommons.org/licenses/by- sa/4.
+0/
+--- PAGE 16 ---
+Video player Procedural text
+Annotation form
+Annotation list
+Figure 11. Overview of annotation tool. An annotator can watch a video (upper left) and read a procedural text (upper right). In the
+annotation form (middle), the annotator attaches video-text alignment, mistake labels, and descriptions. The annotations are stored in the
+annotation list (bottom).
+9.5. Legal compliance
+We ensure our awareness and compliance with regional le-
+gal requirements.
+9.6. Author statement on responsibility
+We state that we bear all responsibility in case of violation
+of rights, etc., and confirmation of the data license.
+10. Details of experiments.
+10.1. Mistake label classification
+Existing mistake classifiers. We test existing mistake clas-
+sifiers proposed by and trained on Assembly101 [31] and
+CaptainCook4D [24]. Sener et al. [31] proposed to apply
+a long-range video model TempAgg [30] using TSM [18]
+features. TSM is a video recognition model and they trained
+it for action recognition on Assembly101. The features are
+extracted using the completed TSM and passed to TempAgg
+for mistake classification into three classes: correct, mis-
+take, and correction. We had not found their official imple-
+--- PAGE 17 ---
+(a) Distribution of verbs.
+ (b) Distribution of nouns.
+Figure 12. Distribution of verbs and nouns in mistake descriptions.
+mentation for feature extraction and mistake classification
+and thus, decided to reproduce them by ourselves. 11 As
+for a CaptainCook4D model, we chose the most performant
+variant of their error recognition models: a multi-layer per-
+ceptron head with a frozen 3D-ResNet [12] backbone for
+feature extraction. We followed their official implementa-
+tions for feature extraction12 and error recognition13.
+Multi-modal large language models (MLLMs). We eval-
+uate two leading open-source MLLMs on EgoOops in a
+zero-shot manner aiming to inspect their visual reasoning
+capabilities; the two models are InternVL2.5-8B [2] and
+Qwen2-VL-7B-Instruct [37]. In our experiments, they solve
+mistake label classification given a trimmed video clip, the
+task’s procedure, and the performed step. We construct the
+prompt by replacing placeholders in the template shown in
+Fig. 6. We designed this template with the following aim.
+1. It contains the whole steps of the task to provide the con-
+text of the ongoing work. 2. It encourages them to dis-
+cover mistake actions and their corrections actively. 3. It
+adopts multiple-choice questions as the direction format be-
+cause MLLMs are trained to answer them well. The com-
+pleted prompt and the frames sampled from the video clip
+are passed to the models as inputs, and the models output
+their answers in free-style texts. We used LMDeploy 14 for
+the inference processes to keep the experimental settings as
+fair as possible. For the pre-processing of the videos, we
+used their official implementations.1516 Specifically, for In-
+11We used the TSM model weights provided by Seneret al. at https:
+/ / drive . google . com / file / d / 11uFkqg1tWfWeATukjFL _
+HXHB6Gs1iGfU/view?usp=sharing.
+12https : / / github . com / CaptainCook4D / feature _
+extractors/
+13https : / / github . com / CaptainCook4D / error _
+recognition/
+14https : / / lmdeploy . readthedocs . io / en / latest /
+index.html
+15InternVL2.5: https : / / github . com / OpenGVLab /
+InternVL/
+16Qwen2-VL: https://github.com/QwenLM/Qwen2-VL/
+ternVL2.5, 24 frames are uniformly sampled from a video
+clip, and each of them is represented by 256 visual tokens;
+for Qwen2-VL, we sample each video at 2fps limiting the
+maximum number of frames to 48, and every frame is en-
+coded to 128 visual tokens.
+Evaluation metrics. We report standard metrics for mis-
+take classification problems [8, 24, 29, 31, 38]: recall, pre-
+cision, and F1 score. Since we aim to find mistake actions
+and their corrections, each metric is calculated only for the
+mistake and correction classes. Note that CaptainCook4D’s
+model classifies each step into two classes: normal (i.e.,
+correct) and error (i.e., mistake) [24], thus its evaluation
+results for the correct class are not available in our exper-
+iments. Also, we evaluate the predictions of MLLMs by
+checking whether the id and name of classes ( e.g., 0. cor-
+rect) exactly match the ground truths.

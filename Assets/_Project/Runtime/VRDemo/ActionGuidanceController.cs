@@ -19,9 +19,11 @@ namespace AHC.VR
         Transform _head;
         RectTransform _hud;
         TextMeshProUGUI _status;
-        Button _next, _completeManually, _checkNow;
+        TextMeshProUGUI _supplies;
+        Button _next, _completeManually, _checkNow, _findItems;
         string _layoutKey;
         bool _dirty = true;
+        bool _shownAutoAdvance;
         GameObject _preview;
         Transform _pad, _block, _strap;
         float _previewSince;
@@ -62,11 +64,13 @@ namespace AHC.VR
         void Update()
         {
             if (_care == null) return;
+            if (_shownAutoAdvance != _care.autoAdvance) _dirty = true;
             var kb = Keyboard.current;
             if (OVRInput.GetDown(OVRInput.Button.One) || (kb != null && kb.spaceKey.wasPressedThisFrame))
             { if (!_care.Started) _care.Begin(); else if (_care.Session?.CanAdvance == true) _care.Next(); else _care.VerifyNow(); }
             if (kb != null && kb.pKey.wasPressedThisFrame && _care.Started) _care.TogglePause();
             if (kb != null && kb.rKey.wasPressedThisFrame && _care.Started && _care.Session?.Completed == false) _care.Retry();
+            if (kb != null && kb.fKey.wasPressedThisFrame) _care.FindItems();
             if (Application.isEditor && _care.CameraSource.captureViewCameraInEditor && _care.Session?.Procedure.procedure_title == "Tabletop requirement flow")
             {
                 if (_preview == null && HeadPose.Ready(_head, _previewSince)) BuildPreview();
@@ -77,18 +81,28 @@ namespace AHC.VR
         void Refresh()
         {
             _dirty = false;
+            _shownAutoAdvance = _care.autoAdvance;
             var session = _care.Session;
-            string key = session == null ? _care.LoadError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable;
+            string key = session == null ? _care.LoadError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable + ":" + _care.autoAdvance;
             if (key != _layoutKey || _status == null) { _layoutKey = key; Build(); }
             if (_status == null) return;
+            if (_supplies != null) _supplies.text = (session.RequiredSupplies.Count > 0
+                ? "Required items: " + string.Join(", ", session.RequiredSupplies.Select(q => q.object_query)) + "\n" : "") +
+                (_care.SupplyGuidanceStatus ?? (session.Phase == ActionCheckPhase.Preconditions
+                    ? "Keep all required items in view for the preparation check."
+                    : session.Phase == ActionCheckPhase.Applicability ? "Confirm whether this action applies."
+                    : session.Applicability == ActionRequirementSession.NotApplicable ? "This action does not need an item check."
+                    : "Find items shows object outlines and guidance at their captured positions."));
             _status.text = (_care.Paused ? "PAUSED · " : "") + _care.Status + "\n" + (_care.LastProvider ?? "Qwen / selected project backend") +
                 (Application.isEditor && _care.CameraSource.editorTestImage != null ? " · EDITOR TEST IMAGE" :
-                 _care.CameraSource.captureViewCameraInEditor && Application.isEditor ? " · EDITOR VIRTUAL CAMERA" : " · HEADSET RGB");
+                 _care.CameraSource.captureViewCameraInEditor && Application.isEditor ? " · EDITOR VIRTUAL CAMERA" : " · HEADSET RGB") +
+                (_care.RuleWindowStatus == null ? "" : "\n" + _care.RuleWindowStatus);
             if (_next != null) _next.interactable = !_care.Paused && session?.CanAdvance == true;
             if (_completeManually != null) _completeManually.interactable = !_care.Paused && !session.ActionCompletionConfirmed && session.DependenciesMet();
             if (_checkNow != null) _checkNow.interactable = !_care.Paused && !_care.InFlight &&
                 session.Applicability != ActionRequirementSession.NotApplicable &&
                 (session.Phase == ActionCheckPhase.Applicability || session.CurrentChecks.Length > 0);
+            if (_findItems != null) _findItems.interactable = _care.CanFindItems;
             foreach (var button in _conditionalButtons) button.interactable = !session.HasLatchedViolation;
             foreach (var pair in _labels)
             {
@@ -100,13 +114,14 @@ namespace AHC.VR
         }
         void Build()
         {
-            Ui.Clear(_hud); _labels.Clear(); _confirmationButtons.Clear(); _conditionalButtons.Clear(); _next = _completeManually = _checkNow = null;
+            Ui.Clear(_hud); _labels.Clear(); _confirmationButtons.Clear(); _conditionalButtons.Clear(); _next = _completeManually = _checkNow = _findItems = null; _supplies = null;
             var panel = Ui.Card(_hud, "Phase-aware guidance", 1020, Theme.Panel, new RectOffset(28, 28, 24, 24), 10);
             Ui.Place(panel.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, 1020);
             Ui.PillRow(panel.transform, "ACTION REQUIREMENTS · 1 s polling slots", Theme.PrimaryDark, Theme.PrimaryBg);
             if (_care.Session == null) { _status = Ui.Text(panel.transform, _care.LoadError, 20, Theme.Red); return; }
             var s = _care.Session;
             Ui.Text(panel.transform, s.Procedure.procedure_title, 26, Theme.Text, true);
+            if (!s.Completed) Ui.Button(panel.transform, _care.autoAdvance ? "Auto advance: On" : "Auto advance: Off", false, _care.ToggleAutoAdvance);
             if (!string.IsNullOrEmpty(_care.SkippedActionNotice))
                 Ui.Note(panel.transform, _care.SkippedActionNotice, Theme.PrimaryDark, Theme.PrimaryBg);
             if (!_care.Started)
@@ -135,11 +150,12 @@ namespace AHC.VR
             {
                 Ui.Text(panel.transform, $"Step {s.StepIndex + 1}/{s.Procedure.steps.Length}: {s.CurrentStep.step_name} · Action {s.ActionIndex + 1}/{s.ActionCount}", 17, Theme.Muted);
                 Ui.Text(panel.transform, s.CurrentAction.instruction, 23, Theme.Text, true);
+                _supplies = Ui.Text(panel.transform, "", 15, Theme.Muted);
                 bool notApplicable = s.Applicability == ActionRequirementSession.NotApplicable;
                 Ui.PillRow(panel.transform, notApplicable ? "NOT APPLICABLE" : s.Phase == ActionCheckPhase.Preconditions ? "BEFORE THE ACTION" : s.Phase == ActionCheckPhase.Applicability ? "DOES THE CONDITION APPLY?" : s.CurrentAction.manual_completion_required ? "MANUAL COMPLETION" : "VISIBLE RESULTS + SPATIAL RULES", Theme.Lav, Theme.LavBg);
                 if (notApplicable)
                     Ui.Note(panel.transform, "This conditional Action does not apply: " + s.CurrentAction.applicability_condition +
-                        (_care.autoSkipNotApplicable ? "\nIt will be skipped automatically when progression is allowed." : "\nYou can skip this Action. Select Skip Action to continue."), Theme.PrimaryDark, Theme.PrimaryBg);
+                        (_care.autoAdvance || _care.autoSkipNotApplicable ? "\nIt will be skipped automatically when progression is allowed." : "\nYou can skip this Action. Select Skip Action to continue."), Theme.PrimaryDark, Theme.PrimaryBg);
                 if (s.ConditionalActions.Any(a => a.action_id != s.CurrentAction.action_id))
                 {
                     var conditional = Ui.Row(panel.transform, "Conditional Actions", 8);
@@ -158,8 +174,12 @@ namespace AHC.VR
                     Ui.Button(row.transform, "Does not apply", false, () => _care.ConfirmApplicability(false));
                 }
                 Transform checksParent = RequirementsArea(panel.transform, s.CurrentChecks.Length);
+                string previousCategory = null;
                 foreach (var q in s.CurrentChecks)
                 {
+                    if (s.Phase == ActionCheckPhase.Completion && q.category != previousCategory)
+                        Ui.Text(checksParent, q.category == "error_compliance" ? "Execution rules · recent views (up to 5 s)" : "Completion · latest view", 16, Theme.Text, true);
+                    previousCategory = q.category;
                     var row = Ui.Card(checksParent, q.requirement_id, 0, Theme.Surface, new RectOffset(12, 12, 8, 8), 4, 12);
                     Ui.Text(row.transform, q.category + " · " + q.requirement_id + (q.requires_expert_review ? " · author review required" : ""), 13, Theme.Muted);
                     Ui.Text(row.transform, q.condition, 18, Theme.Text);
@@ -177,6 +197,7 @@ namespace AHC.VR
                     Ui.Note(panel.transform, "No reliable completion claim can be judged from one image. Perform the instruction, then explicitly confirm completion. This is recorded as human confirmation.", Theme.Amber, Theme.AmberBg);
                     _completeManually = Ui.Button(panel.transform, "Confirm Action completed", false, _care.ConfirmActionCompletion);
                 }
+                if (!notApplicable) _findItems = Ui.Button(panel.transform, "Find items / Update locations", false, _care.FindItems, "F");
                 var controls = Ui.Row(panel.transform, "Controls", 10);
                 if (!notApplicable) _checkNow = Ui.Button(controls.transform, "Check now", false, _care.VerifyNow);
                 Ui.Button(controls.transform, notApplicable ? "Recheck condition" : "Retry Action", false, _care.Retry, "R");

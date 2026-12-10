@@ -115,8 +115,8 @@ namespace HomeCare.Procedures
                     "observation_hint", Text()))))).ToString(Formatting.None);
 
         public static string VerificationSchema => ObjectOf("step_id", Text(), "results", ArrayOf(ObjectOf(
-            "requirement_id", Text(), "status", Choice("satisfied", "not_satisfied", "unknown"),
-            "evidence", Text(), "reason", Text()))).ToString(Formatting.None);
+            "requirement_id", Text(), "evidence", Text(), "reason", Text(),
+            "status", Choice("satisfied", "not_satisfied", "unknown")))).ToString(Formatting.None);
 
         public static VerificationResponse ParseResponse(string json)
         {

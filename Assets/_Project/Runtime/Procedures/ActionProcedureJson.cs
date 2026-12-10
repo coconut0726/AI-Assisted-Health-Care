@@ -257,7 +257,7 @@ namespace HomeCare.Procedures.Actions
         public static string ReplySchema(ActionVerificationTicket ticket) => Obj("request_id", Choice(ticket.RequestId), "step_id", Choice(ticket.StepId),
             "action_id", Choice(ticket.ActionId), "phase", Choice(ticket.Phase), "action_applicability", Choice("applies", "not_applicable", "unknown"),
             "results", List(Obj("requirement_id", ticket.Checks.Length == 0 ? Text() : Choice(ticket.Checks.Select(c => c.requirement_id).ToArray()),
-                "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable"), "reason", Text(), "frame_ids", FrameIdsSchema(ticket))),
+                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable"))),
             "supply_boxes", SupplyBoxesSchema(ticket)).ToString(Formatting.None);
 
         static JObject FrameIdsSchema(ActionVerificationTicket ticket)

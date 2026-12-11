@@ -1,6 +1,6 @@
 param(
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'local-vlm.json'),
-    [ValidateSet('ollama', 'gemini')][string]$Provider,
+    [ValidateSet('ollama', 'gemini', 'molmo2')][string]$Provider,
     [string]$Model,
     [string]$OllamaPath,
     [switch]$CheckOnly,
@@ -22,6 +22,9 @@ if ($Provider -eq 'gemini' -and $CheckOnly -and [string]::IsNullOrWhiteSpace($en
     throw 'GEMINI_API_KEY is missing in this process. Enter it in the VLM Backend window.'
 }
 if (-not $Model) { $Model = [string]$config.model }
+if ($Provider -eq 'molmo2') {
+    $Model = if ($PSBoundParameters.ContainsKey('Model')) { $Model } elseif ($config.molmo2_model) { [string]$config.molmo2_model } else { 'allenai/Molmo2-4B' }
+}
 if ([string]::IsNullOrWhiteSpace($Model) -or $Model.EndsWith('-cloud')) { throw 'Choose a downloaded local model, not a cloud model.' }
 $ollamaUrl = $config.ollama_url.TrimEnd('/')
 $ollamaUri = [Uri]$ollamaUrl
@@ -109,7 +112,10 @@ function Find-Python {
         $arguments = @()
         if ([IO.Path]::GetFileName($candidate) -eq 'py.exe') { $arguments = @('-3') }
         try {
-            & $candidate @arguments -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>$null
+            $versionCheck = if ($Provider -eq 'molmo2') {
+                'import sys,sysconfig; sys.exit(0 if (3,10) <= sys.version_info[:2] <= (3,13) and sysconfig.get_platform() == "win-amd64" else 1)'
+            } else { 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' }
+            & $candidate @arguments -c $versionCheck 2>$null
             if ($LASTEXITCODE -eq 0) { return @{ path = $candidate; arguments = $arguments } }
         } catch { }
     }
@@ -128,6 +134,13 @@ if ($null -eq $python) {
     if ($null -eq $python) { throw 'Portable Python could not be started.' }
 }
 Write-Host 'Python is ready.'
+
+if ($Provider -eq 'molmo2') {
+    $pythonPath = $python.path; $pythonArgs = $python.arguments
+    $prepareArgs = if ($CheckOnly) { @('--check-only') } else { @('--prepare') }
+    & $pythonPath @pythonArgs (Join-Path $PSScriptRoot 'molmo2_backend.py') @prepareArgs --model $Model
+    if ($LASTEXITCODE -ne 0) { throw 'Molmo2 preparation failed. Check internet access to PyPI, download.pytorch.org and huggingface.co, then rerun Apply & Start.' }
+}
 
 function Get-OllamaTags {
     try { return Invoke-RestMethod -Uri "$ollamaUrl/api/tags" -TimeoutSec 2 } catch { return $null }

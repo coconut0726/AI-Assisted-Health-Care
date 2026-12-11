@@ -2,6 +2,7 @@ import http.client
 import json
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 
 from verification_bridge import MAX_REQUEST_BYTES, BackendRouter, create_server, ollama_request
@@ -253,6 +254,18 @@ class BackendSwitchTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini", "X-HomeCare-Model": "wrong-model"})[0], 409)
         self.assertEqual(self.calls, [])
         self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini", "X-HomeCare-Model": "gemini-test"})[0], 200)
+
+    def test_local_only_guard_accepts_both_local_providers_and_rejects_cloud(self):
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 200)
+        self.router.molmo_factory = lambda config: mock.Mock(return_value=json.dumps({
+            "provider": "Molmo2", "model": "allenai/Molmo2-4B", "status": "completed", "steps": []}).encode())
+        self.assertEqual(self.configure("molmo2")[0], 200)
+        status, answer = self.request(headers={"X-HomeCare-Provider": "local"})
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["provider"], "Molmo2")
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "ollama"})[0], 409)
+        self.assertEqual(self.configure("gemini", "fake-session-key")[0], 200)
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 409)
 
     def test_health_does_not_disclose_api_or_control_keys(self):
         self.configure("gemini", "fake-session-key")

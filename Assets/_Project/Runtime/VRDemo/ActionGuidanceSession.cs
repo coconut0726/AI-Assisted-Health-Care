@@ -269,7 +269,7 @@ namespace AHC.VR
                 if (hasRules) _ruleFrames.Add(current);
                 var window = hasRules ? _ruleFrames.Snapshot(current.CapturedAtRealtime, Mathf.Clamp(maxRuleFrames, 2, 10)) : Array.Empty<ActionObservationFrame>();
                 string request = ActionVerificationProtocol.CreateRequest(session, ticket, current, window);
-                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, cancellation, localOnly ? "ollama" : null);
+                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, cancellation, localOnly ? "local" : null);
                 cancellation.ThrowIfCancellationRequested();
                 if (generation != _generation || session != Session || !isActiveAndEnabled) return;
                 var reply = ActionVerificationProtocol.Parse(envelope);
@@ -313,7 +313,7 @@ namespace AHC.VR
                 {
                     session.Fail(ticket, e.Message);
                     if (ActionSupplyChecks.Supplies(ticket).Length > 0) ClearSupplyGuidance();
-                    Status = "Check unavailable: " + e.Message + (localOnly ? " Select Qwen in AHC > VLM Backend." : "");
+                    Status = "Check unavailable: " + e.Message + (localOnly ? " Select a local model in AHC > VLM Backend." : "");
                     Debug.LogWarning("[ActionFlow] " + Status, this);
                 }
             }
@@ -343,7 +343,7 @@ namespace AHC.VR
                 var step = new ProcedureStep { id = action.ActionId, title = session.CurrentStep.step_name, instruction = action.Instruction };
                 string request = DetectionProtocol.CreateRequest(new ProcedureRequirements { procedure_title = session.Procedure.procedure_title },
                     step, action.Request, action.Names, frame.Jpeg, "project-backend", actionGuidance: true);
-                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, locating, localOnly ? "ollama" : null);
+                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, locating, localOnly ? "local" : null);
                 locating.ThrowIfCancellationRequested();
                 if (generation != _generation || session != Session || !isActiveAndEnabled) return;
                 var result = _supplyGuidance.ShowActionGuidance(DetectionProtocol.Parse(envelope, strictBoxes: true), geometry, action);

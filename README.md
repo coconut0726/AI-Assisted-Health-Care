@@ -9,8 +9,14 @@ The main workflow is **VRGuidanceDemo + Quest Link + local Qwen/API**. Follow st
 ### 1. Connect the local VLM or API
 
 1. Open **AHC → VLM Backend** in Unity.
-2. Select **Qwen** (`qwen3-vl:4b-instruct`) / select **Gemini** (enter your model ID and API key) and click **Apply & Start**.
+2. Select **Qwen3-VL-4B-Instruct**, **Qwen3.5-4B**, **Molmo2-4B**, or **Gemini** (enter your model ID and API key), then click **Apply & Start**.
 3. Wait for **Applied** and confirm **Running** shows `ollama / qwen3-vl:4b-instruct`. Unity is now connected to the local model.
+
+**Additional local models.** Qwen3.5 uses Ollama's `qwen3.5:4b`, the vision-capable post-trained [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) model (the official name has no `VL` or `Instruct` suffix). Molmo2 uses [allenai/Molmo2-4B](https://huggingface.co/allenai/Molmo2-4B) through Transformers. **Running** shows the selected provider and exact model ID. All scene bridge requests and Editor tools using **ProjectBackend** follow this choice. V3's **Local Only** accepts both Ollama and Molmo2 and continues to reject Gemini.
+
+**Automatic preparation.** **Apply & Start** or `Start-LocalVlm.cmd` downloads missing dependencies and weights on the computer running the backend; no manual model download is needed. Existing caches are reused. Qwen models use the active Ollama model store (the bundled service uses `LocalVlm/models`). Molmo2 uses project-local Python packages under `LocalVlm/runtime/molmo2/` and the Hugging Face cache under `LocalVlm/huggingface/`, all git-ignored. Molmo2 first-use preparation requires access to PyPI, `download.pytorch.org`, and `huggingface.co`; it uses the official model's custom Transformers code. The image/text adapter preserves sampled-frame labels and order, requests JSON, and rejects invalid or schema-incompatible output. Raw video uploads remain unsupported by this bridge. The model weights are larger than the quantized Ollama Qwen models; GPU mode uses automatic device placement/offloading, and **Use CPU** remains available.
+
+For command-line overrides, use `Start-LocalVlm.cmd -Provider ollama -Model qwen3.5:4b` or `Start-LocalVlm.cmd -Provider molmo2 -Model allenai/Molmo2-4B`. The override applies to that launch; save the selection in the Editor to make it the project default. `-CheckOnly` checks existing dependencies/cache without downloading or running inference. The normal startup performs a real image/JSON inference readiness check. To run offline adapter/router tests without downloading weights, use `LocalVlm/runtime/python/python.exe -m unittest discover -s Tools -p "test_*backend.py"` and `LocalVlm/runtime/python/python.exe -m unittest discover -s Tools -p "test_*bridge.py"`.
 
 ### 2. Connect the headset through Quest Link
 

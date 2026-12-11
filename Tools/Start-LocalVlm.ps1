@@ -1,7 +1,8 @@
 param(
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'local-vlm.json'),
     [string]$OllamaPath,
-    [ValidateSet('ollama', 'gemini')][string]$Provider,
+    [ValidateSet('ollama', 'gemini', 'molmo2')][string]$Provider,
+    [string]$Model,
     [switch]$CheckOnly,
     [switch]$Cpu,
     [switch]$AutoGpu,
@@ -15,7 +16,9 @@ if (-not $Provider) {
     $Provider = if ($startupConfig.provider) { [string]$startupConfig.provider } else { 'ollama' }
 }
 # Shared with the Editor: first launch downloads missing portable runtimes and model.
-. (Join-Path $PSScriptRoot 'Setup-LocalVlm.ps1') -ConfigPath $ConfigPath -Provider $Provider -OllamaPath $OllamaPath -CheckOnly:$CheckOnly -Cpu:$Cpu -AutoGpu:$AutoGpu
+$setupArguments = @{ ConfigPath=$ConfigPath; Provider=$Provider; OllamaPath=$OllamaPath; CheckOnly=$CheckOnly; Cpu=$Cpu; AutoGpu=$AutoGpu }
+if ($Model) { $setupArguments.Model = $Model }
+. (Join-Path $PSScriptRoot 'Setup-LocalVlm.ps1') @setupArguments
 if ($CheckOnly) { Write-Host 'Configuration check passed (model inference not run).'; exit 0 }
 $pythonPath = $python.path
 $pythonArguments = $python.arguments
@@ -26,6 +29,8 @@ if (Test-Path -LiteralPath $machinePath) {
     if ($machine.cpu_only) { $config | Add-Member -NotePropertyName num_gpu -NotePropertyValue 0 -Force }
 }
 $config.provider = $Provider
+if ($Provider -eq 'molmo2') { $config | Add-Member -NotePropertyName molmo2_model -NotePropertyValue $Model -Force }
+elseif ($Provider -eq 'ollama') { $config.model = $Model }
 [IO.File]::WriteAllText($runtimeConfigPath, ($config | ConvertTo-Json -Depth 8))
 if ($Provider -eq 'gemini' -and [string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY)) {
     $secret = Read-Host 'Gemini API key (this session only)' -AsSecureString
@@ -40,17 +45,17 @@ if ($Usb) {
 }
 $health = $null
 try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2 } catch {}
-$modelName = if ($Provider -eq 'gemini') { [string]$config.gemini_model } else { [string]$config.model }
+$modelName = if ($Provider -eq 'gemini') { [string]$config.gemini_model } elseif ($Provider -eq 'molmo2') { [string]$config.molmo2_model } else { [string]$config.model }
 if ($health) {
     $cpuOnly = $config.PSObject.Properties.Name -contains 'num_gpu' -and $config.num_gpu -eq 0
     if ($health.provider -ne $Provider -or $health.model -ne $modelName -or
-        ($Provider -eq 'ollama' -and [bool]$health.cpu_only -ne $cpuOnly)) {
+        ($Provider -ne 'gemini' -and [bool]$health.cpu_only -ne $cpuOnly)) {
         throw 'A bridge with different settings is already running. Stop it in AHC > VLM Backend, then start again.'
     }
     Write-Host "Bridge is already running at http://127.0.0.1:$port/verify."
     exit 0
 }
-if ($Provider -eq 'ollama' -and -not $SkipInferenceCheck) {
+if ($Provider -ne 'gemini' -and -not $SkipInferenceCheck) {
     Write-Host 'Checking actual local image inference. First loading can take a minute or more ...'
     & $pythonPath @pythonArguments (Join-Path $PSScriptRoot 'verification_bridge.py') --config $runtimeConfigPath --check-local
     if ($LASTEXITCODE -ne 0) { throw 'Local inference is not ready. See the message above; the bridge was not started.' }

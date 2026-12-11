@@ -19,6 +19,7 @@ namespace HomeCare.Authoring
             Action<System.Action, string> rejects = (body, name) => { bool failed = false; try { body(); } catch (ArgumentException) { failed = true; } check(failed, name); };
             Action<System.Action, string> blocks = (body, name) => { bool failed = false; try { body(); } catch (InvalidOperationException) { failed = true; } check(failed, name); };
             Func<ActionProcedure> example = () => ActionProcedureJson.Parse(File.ReadAllText(Path.Combine(directory, "tabletop_action_requirements.json")));
+            CheckSupplies(example, check, rejects, blocks);
             foreach (var name in new[] { "tabletop", "burn", "wound" })
             {
                 var p = ActionProcedureJson.Parse(File.ReadAllText(Path.Combine(directory, name + "_action_requirements.json")));
@@ -359,9 +360,96 @@ namespace HomeCare.Authoring
             return count;
         }
 
+        static void CheckSupplies(Func<ActionProcedure> example, Action<bool, string> check,
+            Action<System.Action, string> rejects, Action<System.Action, string> blocks)
+        {
+            Func<ActionProcedure> withSupplies = () =>
+            {
+                var p = example(); var a = p.steps[0].actions[0];
+                a.preconditions = Array.Empty<ActionRequirement>();
+                a.tools = new[] { "scissors", " SCISSORS ", "" }; a.materials = new[] { "gauze", "scissors" };
+                return p;
+            };
+            var plan = withSupplies(); var s = new ActionRequirementSession(plan);
+            check(s.Phase == ActionCheckPhase.Preconditions && s.CurrentChecks.Length == 2,
+                "tools/materials create a preparation phase even without authored preconditions");
+            check(s.RequiredSupplies.Select(q => q.object_query).SequenceEqual(new[] { "scissors", "gauze" }),
+                "supply names are trimmed and deduplicated across tools/materials");
+            check(plan.steps[0].actions[0].preconditions.Length == 0 && s.Procedure.steps[0].actions[0].preconditions.Length == 0,
+                "runtime presence checks do not rewrite the reviewed plan");
+            blocks(s.Advance, "supplies must be confirmed before action completion");
+            var t = s.BeginVerification(); var unknown = Reply(t, ActionRequirementSession.Unknown);
+            s.Accept(t, unknown);
+            check(s.Phase == ActionCheckPhase.Preconditions && !s.CanAdvance, "out-of-view supplies remain unresolved");
+            t = s.BeginVerification(); var partial = Reply(t, ActionRequirementSession.Yes);
+            partial.results[1].status = ActionRequirementSession.Unknown;
+            rejects(() => s.Accept(t, partial), "partial visibility cannot publish spatial boxes");
+            partial.supply_boxes = Array.Empty<ActionSupplyBox>(); s.Accept(t, partial);
+            check(s.Phase == ActionCheckPhase.Preconditions, "one visible item cannot pass all required supplies");
+            t = s.BeginVerification(); var valid = Reply(t, ActionRequirementSession.Yes);
+            valid.supply_boxes = Array.Empty<ActionSupplyBox>();
+            rejects(() => s.Accept(t, valid), "all-visible reply must localize every required supply");
+            s.Fail(t, "Malformed locations");
+            check(s.CurrentChecks.All(q => s.Result(q.requirement_id).status == ActionRequirementSession.Unknown),
+                "malformed localization revokes previous automated presence results");
+            t = s.BeginVerification(); valid = Reply(t, ActionRequirementSession.Yes);
+            var boxes = valid.supply_boxes;
+            valid.supply_boxes = new[] { boxes[0], boxes[0] };
+            rejects(() => s.Accept(t, valid), "duplicate box IDs rejected");
+            valid.supply_boxes = boxes;
+            boxes[0].box_2d = new[] { 100, 200, 100, 400 };
+            rejects(() => s.Accept(t, valid), "zero-height box rejected");
+            boxes[0].box_2d = new[] { -1, 200, 300, 400 };
+            rejects(() => s.Accept(t, valid), "out-of-range box rejected instead of clamped");
+            boxes[0].box_2d = new[] { 300, 400, 100, 200 };
+            rejects(() => s.Accept(t, valid), "reversed box rejected");
+            boxes[0].box_2d = new[] { 100, 200, 300, 400 };
+            var schema = JObject.Parse(ActionProcedureJson.ReplySchema(t));
+            check((int)schema["properties"]["supply_boxes"]["maxItems"] == 2 &&
+                (int)schema["properties"]["supply_boxes"]["items"]["properties"]["box_2d"]["minItems"] == 4,
+                "reply schema bounds box count and coordinate length");
+            var request = JObject.Parse(ActionVerificationProtocol.CreateRequest(s, t, new byte[] { 1 }, "test-time"));
+            var context = JObject.Parse((string)request["input"][0]["text"]);
+            check(((JArray)context["required_supplies"]).Count == 2 && (string)context["required_supplies"][0]["name"] == "scissors",
+                "same verification request carries the supply names and check IDs");
+            check(((string)context["supply_box_format"]).StartsWith("[y_min,x_min,y_max,x_max]"),
+                "both backends receive the V2 y-first coordinate convention");
+            s.Accept(t, valid);
+            check(s.Phase == ActionCheckPhase.Completion && !s.CanAdvance,
+                "all supplies and boxes permit execution without claiming action completion");
+            check(s.History.Count(h => h.event_type == "precondition_confirmed") == 2,
+                "supply confirmations are recorded in precondition history");
+            Pass(s); check(s.CanAdvance, "action result still requires its own fresh verification");
+            t = s.BeginVerification(); var extra = Reply(t, ActionRequirementSession.Yes);
+            extra.supply_boxes = boxes;
+            rejects(() => s.Accept(t, extra), "completion cannot introduce unrequested spatial boxes");
+            s.Fail(t, "Unexpected boxes");
+            check((int)JObject.Parse(ActionProcedureJson.ReplySchema(t))["properties"]["supply_boxes"]["maxItems"] == 0,
+                "non-supply phases require an empty box array");
+
+            s = new ActionRequirementSession(withSupplies()); t = s.BeginVerification(); valid = Reply(t, ActionRequirementSession.Yes);
+            s.RetryCurrentAction();
+            check(!s.Accept(t, valid) && s.Phase == ActionCheckPhase.Preconditions, "old supply reply cannot resolve a retried action");
+            foreach (var q in s.CurrentChecks.ToArray()) s.Confirm(q.requirement_id);
+            check(s.Phase == ActionCheckPhase.Completion && s.RequiredSupplies.All(q => s.IsHumanConfirmed(q.requirement_id)),
+                "explicit supply confirmations retain human provenance without manufactured boxes");
+            var conditional = withSupplies(); conditional.steps[0].actions[0].applicability_condition = "The source condition holds.";
+            s = new ActionRequirementSession(conditional); s.ConfirmApplicability(false);
+            check(s.CanAdvance && s.CurrentChecks.Length == 0, "inapplicable action skips its unused supplies");
+            s = new ActionRequirementSession(conditional); s.ConfirmApplicability(true);
+            check(s.Phase == ActionCheckPhase.Preconditions && s.CurrentChecks.Length == 2, "applicable action checks supplies before execution");
+            var collision = withSupplies(); var original = example().steps[0].actions[0].preconditions[0];
+            original.requirement_id = "A1__supply_1"; collision.steps[0].actions[0].preconditions = new[] { original };
+            s = new ActionRequirementSession(collision);
+            check(s.CurrentChecks.Select(q => q.requirement_id).Distinct().Count() == 3, "runtime supply IDs cannot collide with authored criteria");
+        }
+
         static ActionVerificationReply Reply(ActionVerificationTicket t, string status) => new()
         { request_id = t.RequestId, step_id = t.StepId, action_id = t.ActionId, phase = t.Phase, action_applicability = "applies",
-            results = t.Checks.Select(q => new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = "Test observation for " + q.requirement_id }).ToArray() };
+            results = t.Checks.Select(q => new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = "Test observation for " + q.requirement_id,
+                frame_ids = q.category == "error_compliance" && t.RecentFrameIds.Length > 0 ? t.RecentFrameIds : new[] { t.CurrentFrameId ?? "current" } }).ToArray(),
+            supply_boxes = status == ActionRequirementSession.Yes ? ActionSupplyChecks.Supplies(t).Select(q =>
+                new ActionSupplyBox { requirement_id = q.requirement_id, box_2d = new[] { 100, 200, 300, 400 } }).ToArray() : Array.Empty<ActionSupplyBox>() };
         static void PassStatus(ActionRequirementSession s, string status) { var t = s.BeginVerification(); s.Accept(t, Reply(t, status)); }
         static void Pass(ActionRequirementSession s) => PassStatus(s, ActionRequirementSession.Yes);
     }

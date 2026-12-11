@@ -64,6 +64,9 @@ namespace HomeCare.Procedures.Actions
     [Serializable] public sealed class ActiveActionCheck
     {
         public string requirement_id, category, condition, applicability_condition;
+        // Nonempty only for runtime presence checks derived from tools/materials.
+        public string object_query;
+        public string observation_scope;
         public bool requires_expert_review;
         public bool is_global;
     }
@@ -71,6 +74,7 @@ namespace HomeCare.Procedures.Actions
     [Serializable] public sealed class ActionCheckResult
     {
         public string requirement_id, status, reason;
+        public string[] frame_ids = Array.Empty<string>();
     }
 
     [Serializable] public sealed class ActionVerificationReply
@@ -78,12 +82,21 @@ namespace HomeCare.Procedures.Actions
         public string request_id, step_id, action_id, phase;
         public string action_applicability;
         public ActionCheckResult[] results;
+        public ActionSupplyBox[] supply_boxes = Array.Empty<ActionSupplyBox>();
         [Newtonsoft.Json.JsonIgnore] public string provider, model;
+    }
+
+    [Serializable] public sealed class ActionSupplyBox
+    {
+        public string requirement_id;
+        // Matches the V2 spatial lifter: [y_min,x_min,y_max,x_max], 0–1000, top-left origin.
+        public int[] box_2d;
     }
 
     [Serializable] public sealed class ActionHistoryEvent
     {
         public string run_id, at_utc, event_type, step_id, action_id, requirement_id, status, source, reason;
+        public string[] frame_ids = Array.Empty<string>();
     }
 
     // Frozen request context; a reply can never mutate a different action or phase.
@@ -92,5 +105,7 @@ namespace HomeCare.Procedures.Actions
         public string RequestId, StepId, ActionId, Phase;
         public int Revision;
         public ActiveActionCheck[] Checks;
+        public string CurrentFrameId;
+        public string[] RecentFrameIds = Array.Empty<string>();
     }
 }

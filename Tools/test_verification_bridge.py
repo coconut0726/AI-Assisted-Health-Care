@@ -2,9 +2,10 @@ import http.client
 import json
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 
-from verification_bridge import MAX_REQUEST_BYTES, BackendRouter, create_server
+from verification_bridge import MAX_REQUEST_BYTES, BackendRouter, create_server, ollama_request
 
 
 class BridgeTests(unittest.TestCase):
@@ -68,6 +69,19 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.calls[0][0]["store"])
         self.assertNotIn("x-goog-api-key", self.calls[0][0])
 
+    def test_temporal_samples_reach_provider_in_order(self):
+        payload = self.valid_payload()
+        payload["input"] = [
+            {"type": "text", "text": "Completion: f2. Execution-rule window: f1, f2."},
+            {"type": "text", "text": "Execution-rule sample f1, captured 2026-12-08T00:00:01Z."},
+            {"type": "image", "mime_type": "image/jpeg", "data": "AQ=="},
+            {"type": "text", "text": "CURRENT frame f2, captured 2026-12-08T00:00:02Z."},
+            {"type": "image", "mime_type": "image/jpeg", "data": "Ag=="},
+        ]
+        status, _ = self.request(payload=payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls[0][0]["input"], payload["input"])
+
     def test_malformed_json_does_not_call_provider(self):
         self.assertEqual(self.request(raw="{")[0], 400)
         self.assertEqual(self.calls, [])
@@ -101,6 +115,27 @@ class BridgeTests(unittest.TestCase):
         self.release.set()
         first.join(2)
         self.assertEqual(len(self.calls), 1)
+
+
+class OllamaTemporalPackingTests(unittest.TestCase):
+    def test_frame_labels_images_and_frame_id_schema_stay_aligned(self):
+        schema = {"type": "object", "properties": {"frame_ids": {"type": "array", "items": {"enum": ["f1", "f2"]}}}}
+        payload = {"system_instruction": "Check the assigned views only.", "response_format": {"schema": schema}, "input": [
+            {"type": "text", "text": "Action context"},
+            {"type": "text", "text": "Rule-only f1 at 00:00:01"},
+            {"type": "image", "data": "AQ=="},
+            {"type": "text", "text": "Current f2 at 00:00:02"},
+            {"type": "image", "data": "Ag=="},
+        ]}
+        packed = ollama_request(payload, {"model": "qwen-test:4b"})
+        self.assertEqual(packed["messages"][2], {"role": "user", "content": "Rule-only f1 at 00:00:01", "images": ["AQ=="]})
+        self.assertEqual(packed["messages"][3], {"role": "user", "content": "Current f2 at 00:00:02", "images": ["Ag=="]})
+        self.assertNotIn("images", packed["messages"][1])
+        self.assertEqual(packed["format"], schema)
+
+    def test_a_sampled_window_does_not_silently_enable_raw_video(self):
+        with self.assertRaisesRegex(ValueError, "video"):
+            ollama_request({"system_instruction": "Test", "input": [{"type": "video", "data": "not-supported"}]}, {"model": "qwen-test:4b"})
 
 
 class MissingKeyTests(unittest.TestCase):
@@ -219,6 +254,18 @@ class BackendSwitchTests(unittest.TestCase):
         self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini", "X-HomeCare-Model": "wrong-model"})[0], 409)
         self.assertEqual(self.calls, [])
         self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini", "X-HomeCare-Model": "gemini-test"})[0], 200)
+
+    def test_local_only_guard_accepts_both_local_providers_and_rejects_cloud(self):
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 200)
+        self.router.molmo_factory = lambda config: mock.Mock(return_value=json.dumps({
+            "provider": "Molmo2", "model": "allenai/Molmo2-4B", "status": "completed", "steps": []}).encode())
+        self.assertEqual(self.configure("molmo2")[0], 200)
+        status, answer = self.request(headers={"X-HomeCare-Provider": "local"})
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["provider"], "Molmo2")
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "ollama"})[0], 409)
+        self.assertEqual(self.configure("gemini", "fake-session-key")[0], 200)
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 409)
 
     def test_health_does_not_disclose_api_or_control_keys(self):
         self.configure("gemini", "fake-session-key")

@@ -1,0 +1,862 @@
+
+--- PAGE 1 ---
+PROVIA: Procedure State Tracking for Online Mistake Detection in
+Egocentric Videos
+Di Wen1,†, Kailun Yang 2, Jimmy Weissert 1, Luc Maria Scherrer 1, Cedric Z ¨ollner1, Ruiping Liu 1,
+Yufan Chen1, Jiale Wei 1, Junwei Zheng 1, and Kunyu Peng 1,∗
+Abstract— An assistant watching egocentric video should
+notice a mistake from past frames alone, before the next
+step begins, and keep working once the person recovers. A
+mistake changes the state of the work, so every later step has
+to be read against what was done rather than against the
+plan. The first-mistake protocol that current online methods
+report on cuts each recording at its first mistake, so a fixed-
+time rule that never looks at the video is right on every
+case. We evaluate on complete trials, where mistakes and
+recoveries arise naturally, under a validation false-alarm budget
+and against controls that use timing alone. PROVIAkeeps
+two records apart: a factual state, a learned summary of
+the steps each actor performed, mistakes included, and the
+accepted progress, an exact posterior over the state of an
+automaton induced from correct demonstrations by Bayesian
+state merging and over the execution status of each actor.
+Procedure-state transitions occur only in the correct-status
+branch; the mistake and correction branches retain the source
+state. A sequential test turns the per-frame mistake probability
+into alarms. With one filter and one optimization rule, PROVIA
+ranks mistakes best among the evaluated controlled baselines
+on CaptainCook4D, IndustReal, HoloAssist and IMPACT-ego.
+At a validation budget of 0.1 false alarms per minute it recalls
+.154 against .128 on CaptainCook4D and .034 against .015 on
+HoloAssist, where it leads at every budget. The pipeline runs
+at 58–70 frames per second. The source code is available at
+https://github.com/Kratos-Wen/PROVIA.
+I. INTRODUCTION
+A mistake in a procedure has no single form. What counts
+as one depends on the domain: a dish is spoiled by the
+wrong ingredient or the wrong order, an assembly by a part
+seated the wrong way or a tool used on the wrong fastener. It
+depends on scale, since some actions unfold slowly enough
+to be watched and others are over almost as soon as they
+begin. And it depends on who is acting, because a procedure
+carried out by two hands gives each of them a different role,
+and the progress of the work depends on the actions of both.
+Seen from a running egocentric camera, the problem is
+harder still. The observer holds a growing prefix. It does
+not know where the current step began, cannot look ahead,
+and cannot select a threshold on the recordings it will be
+judged on. Two properties of procedures shape the problem.
+Independent steps commute, so what is correct after a prefix
+is a set of continuations rather than one next step. And a
+mistake changes the state of the work, so every later step
+1The authors are with the Karlsruhe Institute of Technology, Karlsruhe
+76131, Germany.
+2The author is with Hunan University, Changsha 410012, China.
+†First author (email:di.wen@kit.edu). ∗Corresponding author
+(email:kunyu.peng@kit.edu).
+must be read against what was actually done rather than
+against the plan. The person does not stop at the mistake;
+they may repair it, and they may err again. An alarm triggers
+an intervention: a spoken correction, a highlighted part, or
+a robot that holds back the next part. Each false alarm
+interrupts the person, so an assistant runs at a false-alarm
+budget, and an alarm is most useful before the next step
+begins.
+Evaluation has not kept pace with either difficulty. The
+protocol that current online methods report on [1], [2]
+places the mistake at one designated moment, the first, cuts
+the recording there, and asks which of the method’s own
+segments was last. A procedure that emits two events at fixed
+times, without reading a frame, is scored as perfectly correct
+on both of its benchmarks, and most of the test participants
+are also seen in training. We evaluate instead on complete
+trials as they were performed, where mistakes and the repairs
+that follow them occur where the person made them, under
+a stated budget of false alarms, against controls that see only
+elapsed time, and with every threshold fixed on validation.
+PROVIAtreats the question as inference about the state of
+the procedure while the video streams in, and it keeps apart
+the two things a mistake separates: what the person did and
+how far the procedure has correctly advanced. A factual state,
+updated after every completed step, remembers what each
+actor was observed to do, mistakes and corrections included.
+An exact posterior over the state of a procedure automaton
+and over the execution status of each actor’s current step,
+correct, mistake, or correction, holds the progress that was
+accepted. The automaton is induced from correct demonstra-
+tions by Bayesian state merging. Procedure-state transitions
+occur only in the correct-status branch, while the mistake
+and correction branches retain the source state, so the next
+step is read against what was performed rather than against
+progress the mistake did not make. One execution status is
+carried per actor, so a task described for the performer as a
+whole and a bimanual task described per hand are read by the
+same model. A sequential test turns the per-frame mistake
+probability into alarms at a stated false-alarm budget. Our
+contributions are:
+•an account of why the protocol current online methods
+report on admits a perception-free solution with perfect
+F1, and an evaluation of mistake detection on complete
+trials, under a stated false-alarm budget and against
+controls that use no perception;
+•an online model that keeps the execution as performed
+apart from the progress it accepts: a factual state of
+arXiv:2609.20638v1  [cs.CV]  17 Sep 2026
+--- PAGE 2 ---
+the steps each actor performed, and an exact posterior
+over procedure state and per-actor execution status on
+an automaton induced from correct demonstrations by
+Bayesian state merging;
+•the highest step-level average precision (AP) and area
+under the ROC curve (AUROC) among controlled on-
+line baselines on four benchmarks that differ in domain,
+in granularity and in how many hands are described,
+with one filter and one optimization rule, and ablations
+showing that removing the record of what was per-
+formed at inference costs accuracy on all three single-
+actor benchmarks.
+II. RELATEDWORK
+a) Benchmarks for procedural mistakes.:Assembly101
+made multi-step procedures observable at scale and recorded
+corrections beside mistakes [3], and per-step correct, mis-
+take and correction labels followed [4]. Later benchmarks
+widened the definition: deliberate and natural cooking er-
+rors [5], execution errors in industrial-like assembly [6],
+incorrect actions in real-world tasks [7], typed errors in
+cooking [8], and a six-category anomaly taxonomy for
+bimanual industrial work in which each hand is annotated
+separately [9], [10].
+b) Offline and online mistake detection.:Offline meth-
+ods read a segment whose boundaries are given or a record-
+ing that has ended: learned prototypes per step [8], action-
+aware reconstruction [11], the visual effect an action should
+leave [12], task graphs the step is checked against [13],
+[14], and zero-shot vision–language models [15]. Online
+methods read a growing prefix: PREGO and TI-PREGO
+segment the stream and compare the recognized step with
+one a language model anticipates [1], [16], differentiable task
+graphs anticipate with a learned prior [2], MistSense scores
+a causal window with hand pose [17], STORM-PSR recog-
+nizes completed steps under occlusion [18], and MistExit,
+given a step, learns when it has seen enough of it [19]. In
+PREGO and DTGL the recognized steps, mistakes included,
+become the history that the next prediction conditions on, and
+in the prototype, effect and task-graph methods the reference
+is fixed, so a mistake leaves no trace in it. This work keeps
+what was performed apart from what was accepted and
+scores complete trials at a stated false-alarm rate.
+c) Procedural assistance.:An assistant needs the step
+in progress, whether it was done correctly, and what may
+follow [7], [6], resting on recognition that stays reliable
+outside the training vocabulary [20]. GuideMe [21] and Plan-
+Watch-Recover [22] pass a running recording to a language
+model that decides when to speak, but neither states a rate
+at which speaking is wrong. PROVIAkeeps the procedure
+itself as the latent variable, induced from demonstrations by
+Bayesian state merging [23], and reports detection at a stated
+false-alarm rate.
+III. EVALUATINGONLINEMISTAKEDETECTION
+The first-mistake protocol.PREGO and DTGL evaluate on
+Assembly101-O and EPIC-Tent-O [1], [2]: each test video
+is cut at its first mistake, the method segments it, thelast
+predicted segmentis labeled as the mistake, and the F1
+of the correct and mistake classes over predicted segments
+is averaged. Four measurements show what it rewards.(i)
+Nothing after the first mistake is tested, although 73% of the
+707 mistakes in the full Assembly101 annotations [4] follow
+an earlier one.(ii)The method chooses the unit and the label
+goes to the last one: two fixed-time events per execution, the
+second labeled a mistake, give average F1 1.000 on both
+benchmarks with no perception, where DTGL reports .54
+and .47 [2].(iii)The label is a position prior: length and
+step-count priors trained on correct executions only reach
+average F1 .50 on Assembly101-O and .52 on EPIC-Tent-O,
+above the .33 and .29 reported for PREGO and at the level
+of DTGL’s .54 and .47 [2], and the normalized position of an
+event alone separates the terminal event with AUROC .971
+on EPIC-Tent-O.(iv)The split is not participant-disjoint: 35
+of 47 Assembly101-O test participants also appear in train-
+ing. The metric reimplementation was checked against the
+released DTGL evaluator [2]; the evaluation below removes
+the first three on every benchmark and the fourth where
+participants are identified.
+Alarm-level protocol.A recording is scored whole, correct
+executions included. A method reads frames as they arrive
+and may raise an alarm at each of its decisions, here the
+completions of the shared step segmentation (Sec. IV-B); it
+is told the task and nothing else about the recording. Every
+annotated step owns its completion cell, the times closer to
+its annotated completion than to any other. An alarm credits
+a mistake when it is raised at a decision of the method
+inside that mistake’s cell or at the next decision after the
+last of them; each mistake is credited once, and one alarm
+may credit two consecutive mistakes. An alarm inside the
+cell of a correct step is false even when it also credits the
+mistake before it, and a mistake whose cell holds no decision
+counts against recall. False alarms are counted per minute of
+correct operation, the recording time outside mistake steps.
+Every method’s per-segment score passes through the same
+sequential rule (Sec. IV-E), with the training-fold mistake
+prevalence in place ofγ i where a method has no prior
+of its own. For budgets of 0.1, 0.5 and 1 false alarm per
+minute, each method, seed and budget receives the threshold
+of highest validation recall among those whose validation
+rate meets the budget, at which the test recordings are scored.
+We report the recall of all mistakes and the recall of the
+decoded mistakes that follow another decoded mistake of
+the same execution. Three controls pass through the same
+rule without looking at the video: they score a decision by its
+index, by the time elapsed, or by how often a training step at
+that index was a mistake. A method is credited with detection
+only where it exceeds every control on the benchmark.
+Step-level metrics.AP and AUROC are computed over the
+annotated step segments. Each segment takes the highest
+mistake score reached, over the causal prefixes, by any
+predicted segment whose completion falls in its cell; a
+segment the model never decoded scores zero. Segments
+shorter than 0.5 s are not scored.
+--- PAGE 3 ---
+IV. METHOD
+One filtering formulation handles one or more actors
+(Fig. 1).
+A. Problem Formulation
+Letx 1:T be a query video and letD ref be the set of
+correct executions of the same task in the training partition;
+a task without a complete correct recording falls back on the
+deterministic medoid of its decoded step sequences, without
+labels. At query time the model receives onlyx ≤t and the
+task of the recording, which selectsD ref: no query step
+boundary, step label, correctness label, or future frame.
+A procedure is carried out byKactors:K= 1when
+its steps describe the person as a whole,K= 2when each
+hand carries a distinct part of the work. Each actorkcarries
+a descriptorv (k)t per frame. Fromv (k)≤t the segmentation
+model produces, at every frame, soft step factorsπ t =
+{πverbt ,π nount ,π toolt }and a completion hazardh t, and it
+partitions the actor’s observations exhaustively into predicted
+step segments: a segment closes at the model’s decision and
+the next opens at once, so every actor always carries an open
+step. Segments are indexedi= 1, . . . , Iin the order of their
+completions across all actors, an open segment receiving its
+index at completion;k i denotes the actor of segmenti, and
+bi ande i its predicted start and completion. For a segment
+observed up to timet, the filter returnsp Mi,t =p(m i = M|
+x≤t,D ref ), wherem i ∈ M={C,M,Cr}is the execution
+status of the segment: correct, mistake, or correction. Where
+the segmentation model can propose a segment that belongs
+to no step of the procedure,Mcarries a fourth status,
+insertion (Ins). The reported output isa i,t =c i,t pMi,t, where
+the completion gatec i,t ∈[0,1]is the mass of the segment’s
+status that has been decided by framet(Sec. IV-E).
+B. Online Step Segmentation
+For every actor the segmentation model is the same causal
+marked point process with shared parameters: its event types
+follow the annotation and its marks are the step labels. A
+causal network reads the descriptor stream and outputs, at
+every frame, an intensityλ t per event type (softplus, offset by
+the fold base rate) and the step factorsπ t through one head
+per factor, giving the hazardh t = 1−e −λtδ for the frame
+intervalδ. Training minimizes the point-process negative log-
+likelihood of the annotated event times, piecewise constant
+over frames, plus the step-label negative log-likelihood cor-
+rected by the Jeffreys class prior of the fold; mistake labels
+are not used, and the event and mark branches are selected
+separately by their validation likelihood. Decoding is the
+causal posterior median of the next event time: an event is
+decoded at the first frame at which the survival Qν(1−h ν)
+accumulated since the preceding decoded event falls to one
+half, with no score, duration, gap, or suppression threshold,
+and the same rule forms segments from events under either
+annotation. When steps are annotated as intervals of the
+performer there is one event type, step completion, and every
+decoded event closes the open segment and opens the next.
+When they are annotated per hand, the events are the phase
+changes of that hand among idle, approach and interaction,
+with one intensity per change as competing risks; a hand’s
+segment opens when it leaves idle or renews directly out of
+an interaction, its mark is fixed at the interaction onset, and
+it closes when the hand leaves the interaction.
+C. Procedure Automaton Induction
+Because correct executions differ in local order and one
+path per execution memorizes the training set, we induce a
+probabilistic finite automaton from the decoded demonstra-
+tionsD ref. Each demonstration is decoded on allKof its
+actors, and the decoded steps are interleaved by completion
+time into one sequence of actor-tagged steps(k, u); the
+automaton is the prefix tree of these sequences, keeping every
+observed branch and revisit. WithK= 2the order of the
+two hands’ steps is part of the language.
+The tree is then reduced by Bayesian state merging [23]:
+two histories share a state when they predict the same
+continuation law. For a states, letn s count termination
+and the next step label, withN s = Pu ns,u. Its integrated
+evidenceE(n s)is the product of a Jeffreys Beta–Bernoulli
+evidence for termination and a Jeffreys–Dirichlet evidence
+for the next step label. Two incomparable statess 1 ands 2
+are pooled iff
+∆s1,s2 = logE(n s1 +n s2 )−logE(n s1 )−logE(n s2 )>0.
+(1)
+Equal prior odds decide whether one shared next-step law
+is better supported than two, without a similarity threshold,
+state count, or edit cost. Merging is greedy over pairs that
+share an observed next step, largest∆first with rescoring,
+until no pair has∆>0; ties break by state index, and
+ancestor and descendant states are never merged, so repeats
+and order-flexible behavior stay representable.
+The resulting automatonG= (S,U, ρ G)consists of
+procedure statess∈ S, admissible next stepsu∈ U(s),
+and a posterior-predictive joint lawρ G(u, s′ |s). A con-
+tinuation absent from then ref correct executions keeps the
+Jeffreys posterior-predictive probabilityε= 12 /(nref + 1).
+The demonstrations also say what each step changes. Let
+oi =v (ki)ei −v (ki)bi be the change of the actor’s descriptor oversegmenti, standardized on the demonstrations. A diagonal
+Gaussian random-effects model, with within- and between-
+step variances estimated by moments, gives stepua posterior
+meanµ u shrunk toward the task mean and a predictive
+varianceΣ u, and the step effect of segmentiis
+βi(u) = logN(o i;µ u,Σ u)−log
+X
+u′
+ωu′ N(o i;µ u′,Σ u′),
+(2)
+with log densities averaged over coordinates,ω u the Jeffreys
+frequency ofuamong the demonstrated steps, andβ i(u) = 0
+before completion. The automaton and the step effects use no
+annotated boundary or label and no validation or test video.
+--- PAGE 4 ---
+Fig. 1. PROVIAtracks a procedure carried out byKactors. Left: correct executions are decoded into actor-tagged step sequences and merged into one
+automaton by Bayesian state merging; on the query stream, the factual state records the steps each actor performed and an exact filter over procedure state
+and per-actor execution status,B i(s,m), records the progress accepted. Right: the segmentation module, shared across actors.
+D. Bayesian Filtering over Procedure State
+Segmentiowns a bounded recurrent state, and the factual
+state is updated when the segment completes:
+zi,t = LN
+
+ϕc(v≤t) + Pf E⊤f πfi,t +ψ(h i,t) ,
+gi,t = GRUθ(gi,t−1, zi,t), q i,t = LN(gi,t +H i−1),
+Hi = GRU′θ Hi−1, W(gi,ei + Pf E⊤f πfi,ei ), (3)
+where LN is layer normalization, GRU a gated recurrent unit,
+ϕc a causal window encoder trained with the classifier,ψa
+map of the hazard,E f the embedding of step factorf,Wa
+linear map, andg i,t runs over the frames of segmentionly.
+Hi is updated after every segment, whatever its execution
+status, so it records what was observed. Each actor owns a
+factual state; the query of a segment on actorkadds the
+factual state ofk, a linear map of those of the other actors,
+and an actor embedding, which withK= 1reduces toH i−1.
+Given a procedure states, the classifier produces a status
+energy for eachm∈ Mfrom a keyk s that embeds
+three automaton statistics ofs(successor support, termina-
+tion probability, continuation entropy), and the observation
+potential of the segment under statesand statusmis the
+log-softmax
+ℓmθ,i,t(s) = log softmaxm
+h
+bm(qi,t) + 1√d k⊤s Wmqi,t
+i
+,(4)
+with a biasb m and a projectionW m per status anddthe
+state dimension.
+Letm= (m (1), . . . , m(K) )∈ M K collect the exe-
+cution status of the current segment of every actor, and
+letB i−1(s,m)be the posterior over procedure state and
+status vector at the boundary of segmenti.H i records what
+was observed;B i records which progress was accepted.
+Under the mistake and correction branchesBkeeps its state
+whileHcarries the segment, so the next segment, and a
+correction in particular, is read against what was performed
+and not against a state the mistake would have created. The
+automaton defines the reference transition
+Ri,t(s, s′) = X
+u∈U(s)
+ρG(u, s′ |s)p G(πi,t |u) expβ i(u),
+(5)
+wherep G(πi,t |u) = Qf |Yf | ⟨πfi,t,α fu⟩is the likelihood
+ratio of the observed step factors under the label lawα fu
+of stepuagainst a uniform law over the labelsY f ; it
+equals one when the segmentation model is uninformative.
+A step the segmentation model misses, independently with
+the training-fold miss rateκ <1, is absorbed by the closure
+Γ = (I−κ¯ρG)−1 diag(1−κ¯ρG1), whose rows sum to one,
+where¯ρG(s′ |s) = Pu ρG(u, s′ |s); a continuation absent
+from the demonstrations enters with probabilityεand leaves
+the state unchanged. The correct-status operator is
+ΛCi,t(s, s′) =e ℓCθ,i,t(s)ε1[s ′ =s] + (1−ε)(ΓR i,t)(s, s′).
+(6)
+The classifier does not enter the bracket. Its factore ℓCθ,i,t(s) is
+constant across the destinations of a source state and cancels
+when a row is normalized, so the classifier reweights which
+source states and statuses are believed but cannot choose
+where accepted progress moves.
+Mistake, correction and insertion explain the observation
+without advancing the procedure state:Λ mi,t(s, s′) =1[s ′ =
+s] expℓmθ,i,t(s)form̸= C. At the predicted completion of
+--- PAGE 5 ---
+segmention actork=k i, the exact filtering update acts on
+the procedure state and on the status coordinate of that actor
+alone,
+eBi(s′,m ′) = X
+s, m(k)
+Bi−1
+ 
+s,m ′[k←m(k)]Ptr m′(k) |m (k)
+×Λ m′(k)i,ei (s, s′), (7)
+andB i ∝ eBi, wherem ′[k←m] replaces thek-th coordinate
+ofm ′ bym, the admissible steps inΛare those tagged with
+actork, andP tr and the initial status law are the Jeffreys
+posterior-predictive estimates (counts plus one half) from
+the status sequences of the training fold. WithK= 2the
+recursion runs for whichever hand completes; when both
+complete on the same frame the two orders of application are
+averaged. WithK= 1, Eq. (7) is applied once, ate i; before
+ei the segment likelihood changes the reported posterior but
+not the procedure state. WithK= 2the belief also carries,
+for each open segment, the status mass that the clock of
+Sec. IV-E has not yet decided: the fraction decided at a frame
+passes through Eq. (7) with the evidence of that frame, so
+a fraction decided as correct advances the procedure state at
+its decision frame, every decided branch keeps receiving the
+later evidence of the segment, and ate i the remaining mass
+is decided and the branches are merged intoB i. In both cases
+each unit of status mass passes through the update once, and
+the procedure state advances only along the correct-status
+branch.
+E. Sequential Detection Rule
+The status of an open segment starts unresolved, and
+a clock moves its mass to decided frame by frame; the
+completion gatec i,t is the decided mass, and at the predicted
+completion the remaining unresolved mass is decided, so
+ci,ei = 1under either annotation. When steps describe the
+performer, the clock is the completion posterior induced
+by the hazard,c i,t = 1− Qtν=bi (1−h i,ν). When theydescribe a hand, the segmentation model supplies the causal
+posterior that the hand’s interaction has begun, which fixes
+the segment’s identity, and the clock is a two-state head
+onq i,t, learned with the observation model, whose input
+includes that posterior. The mistake probability reported at
+frametisa i,t =c i,t p(mi = M|x ≤t, Bi−1): it rises with
+the evidence that the step is complete and with the evidence
+that it was wrong. No latency loss or time threshold enters
+it.
+Letγ i = Ps,m Bi−1(s,m)P tr(M|m (ki))be the proba-
+bility that the filter assigns to a mistake in segmentibefore
+the segment is observed, anda i =p(m i = M|x ≤ei , Bi−1)
+the posterior at its completion. The ratio of the posterior odds
+to the prior odds
+ξi = ai/(1−a i)γi/(1−γ i) (8)
+is the evidence score of segmenti; the division normalizes
+the score by the status prior thatP tr has already propagated.
+The Shiryaev–Roberts statistic [24], [25]S i = (1 +Si−1)ξ i,
+S0 = 0, accumulates these scores and equals Pr≤i Qij=r ξj,
+the sum over onsetsrof the products of the scores fromr
+toi. An alarm is raised whenS i ≥τand resetsSonly; the
+filter and the factual state are unchanged. The thresholdτis
+set for a stated false-alarm budget (Sec. III).
+F . Learning Objective
+The segmentation model is trained first and frozen, the
+automaton and the step effects are extracted from its decodes
+by Eqs. (1)–(2), and the observation model is optimized
+on the frozen segments, so mistake supervision can neither
+move segment boundaries nor rewrite the automaton. Each
+predicted segment inherits the status of the annotated step it
+is matched to. WithK= 1, the predicted segment nearest to
+an annotated completion inside its completion cell inherits
+that step’s status, one-to-one, and the other segments are
+correct context. WithK= 2, the segments of each hand
+are matched to that hand’s annotated steps by a maximum-
+cardinality monotone matching of overlapping intervals, and
+an unmatched segment is an insertion.
+Letp i,m be the end-of-segment posterior for execution
+statusm,bωm = (nm+ 12 )/(Pm′ nm′ + |M|2 )the fold-training
+Jeffreys status law, andw m ∝bω−1m its inverse-prior weight.
+We use the prior-preserving case-control log score
+¯pi,m = wmpi,mP
+m′ wm′pi,m′
+,L=−
+P
+i wyi log ¯pi,yiP
+i wyi
+.(9)
+WithK= 2the same score trains the clock: the end-of-
+segment posterior is a mixture over the frames at which the
+clock decided the status mass (Sec. IV-D), andLreaches the
+clock through this mixture; no separate loss or latency term
+is used. When a benchmark does not annotate corrections,
+the likelihood marginalizesCandCr, so a correction is never
+relabeled as a mistake.
+V. EXPERIMENTS
+A. Setup
+a) Datasets.:We use four public egocentric bench-
+marks with complementary kinds of mistakes: Captain-
+Cook4D [5], IndustReal [6], HoloAssist [7], and the ego-
+centric view of IMPACT v1.1 [9]. CaptainCook4D and
+IndustReal use their official participant-disjoint splits; for
+HoloAssist, whose test labels are not released, a video-group-
+disjoint validation subset is carved from the official training
+partition and the official validation partition is the outer test
+(1,204/262/207 recordings); IMPACT’s official splits are not
+participant-disjoint, so we use a deterministic participant-
+disjoint fold (57/15/21 executions from 8/2/3 participants).
+The outer test sets contain 442/1,391, 17/194, 931/17,705,
+and 177/1,760 mistakes/step segments (prevalence .318, .088,
+.053, .101). Every method is trained with three seeds, and
+results are means over them.
+b) Shared feature streams.:Each benchmark has one
+feature setting shared by every method. On the three single-
+actor benchmarks it is the frozen DINOv2 ViT-S/14 en-
+coder [26] on224×224RGB frames, sampled at 8 Hz.
+On IMPACT-ego it is an in-domain hand-object stream per
+--- PAGE 6 ---
+TABLE I
+CLASSES ARE COUNTED OVER THE WHOLE CORPUS, GRANULARITY IS
+THE MEDIAN INTERVAL BETWEEN THE STEP COMPLETIONS OF ONE
+ACTOR, STEPS/EXEC IS THE MEDIAN NUMBER OF STEPS PER
+EXECUTION,ANDDEMOS/TASK IS THE MEAN NUMBER OF ERROR-FREE
+TRAINING EXECUTIONS PER TASK.
+Benchmark Domain h Steps Classes Steps/exec Demos/task GranularityK
+CaptainCook4D [5] cooking 94 5,394 360 14 3.9 43.3 s 1
+IndustReal [6] assembly 6 501 39 6 12.0 38.3 s 1
+HoloAssist [7] mixed tasks 122 141,212 2,197 63 10.8 1.9 s 1
+IMPACT-ego [9] disassembly 6 8,015 134 79 15.0 2.7 s 2
+hand, since frozen features leave every controlled system
+at chance there (AUROC .45–.49): a YOLOv9-c detector
+(640 px, confidence .25) finds each hand at 15 Hz, a crop
+enlarged 1.6 times around it is encoded by a DINOv2-S fine-
+tuned on training-fold step labels only, and the stream is that
+descriptor and its rate of change. The segmentation model of
+Sec. IV-B runs on these streams, so every method receives
+the same segments, hazard, and step factors.
+B. Implementation Details
+a) Segmentation model.:On the three single-actor
+benchmarks (K= 1) the event is step completion; frame
+tenters at 8 Hz as[v t, vt−1,˙vt], and each branch is a stack
+of dilated causal depthwise convolutions (width 192, kernel
+3, dilations1, . . . ,2L−1), withLthe smallest value whose
+causal support covers the longest gap between consecutive
+training completions (4.3–17 min); 9.4–11.2M parameters.
+On IMPACT-ego (K= 2) the phase changes are fitted with
+an exact interval-censored likelihood, and the mark is read
+from the start of the approach to the onset of the interaction.
+IMPACT annotates no contact onset, so the interaction onset
+of a training step is taken at the midpoint of its annotated
+interval; the network is a frame-wise two-layer map (1.5M
+parameters), unmarked intervals become segments with the
+prior step distribution, and the insertion status of Sec. IV-
+A is used. The segmentation model is trained with AdamW
+(weight decay10 −2, gradient clipping 1.0) and early stop-
+ping on the validation likelihood, with the learning rate of
+each branch selected from{10 −4,3×10 −4,10 −3}by the
+same criterion.
+b) Filter.:The causal window encoderϕ c of Eq. (3)
+is a linear map followed by six dilated causal convolutions
+with a 16 s support, andψis a single linear layer. PROVIA
+uses a 192-dimensional segment and factual state and one
+optimization rule on all datasets (AdamW,3×10 −4, weight
+decay10 −2, at most 80 epochs, early stopping on the
+validation log score); AP, AUROC, thresholds, and latency
+never enter checkpoint selection. It has 0.71–0.78M trainable
+parameters and no per-dataset head, task embedding, or
+language model. One NVIDIA A100 at batch one takes 13.4–
+16.1 ms per RGB frame for encoder and segmentation model,
+and the exact update adds at most 0.9 ms, so the pipeline runs
+at 58–70 frames per second. On the same stream the scoring
+heads of the baselines below add 1.0 ms (Causal-TCN), 1.1–
+1.3 ms (MistSense-RGB-style) and 0.6–12.5 ms (Controlled
+PREGO, whose window is re-read at every frame) per frame.
+c) Baselines.:As released, PREGO queries a language
+model at every step and MistSense reads hand pose, both
+were scored on recordings cut at the first mistake, and
+neither returns a score with a stated false-alarm rate. We
+therefore compare with three online alternatives that receive
+the same stream and differ in how they carry the proce-
+dure:Causal-TCN, a supervised visual control of six left-
+padded temporal blocks;Controlled PREGO, the official
+MiniROAD [27] recognizer of PREGO [1] with its language-
+model call replaced by a deterministic anticipator learned
+from correct training prefixes; andMistSense-RGB-style, the
+RGB Video-Q-Former path of MistSense [17] without pose
+or its explanation-only language model. All use the seeds
+of PROVIA, are trained with their published objective and
+selected on validation loss, derive temporal windows once
+from correct training durations, and read the same predicted
+segments and past frames only. Controlled PREGO is scored
+by one minus the posterior mass of the anticipated successor,
+a continuous score in place of its binary mismatch decision.
+C. Comparison with Controlled Baselines
+Step-level results.PROVIAhas the highest AP and AU-
+ROC among the evaluated controlled baselines on every
+benchmark (Table II). The margin over the best baseline is
+largest on HoloAssist, the single-actor benchmark with the
+most steps per execution, where resetting the record of what
+was performed costs the largest share of the AP, a seventh
+(Sec. V-D).
+IMPACT-ego.Step identity limits every method there: its
+steps last one to two seconds and the two hands interleave.
+With segments only where the model decodes an event, 57%
+of the annotated steps hold a decision; keeping an open step
+on every hand raises this to 86% and lifts PROVIAfrom .129
+to .147 AP.
+D. Ablation Studies
+Table III removes one component at a time from the frozen
+model at inference.w/o factual stateresetsH i to its initial
+value before every segment,w/o status transitionreplaces
+Ptr by the training-fold initial law,w/o procedure-state belief
+replaces the posterior by a uniform law over the states with
+an admissible successor, andw/o completion gatereports the
+marginal prefix mistake probability.
+Factual state and status transition.Resetting the factual
+state before every segment costs AP on all three benchmarks,
+a seventh of it on HoloAssist and a tenth on IndustReal and
+CaptainCook4D, and AUROC moves with it (.670 to .653 on
+HoloAssist, .554 to .516 on CaptainCook4D). Retrained from
+scratch withoutH i at the same parameter count, the model
+stays below the full one on HoloAssist and CaptainCook4D
+and above it on IndustReal, so on the two larger benchmarks
+the parameter count does not account for the gain. The
+status transition is the second dependence on the past, a
+prior on how the next execution status follows the last;
+removing it costs AP everywhere and most on IndustReal
+and CaptainCook4D.
+--- PAGE 7 ---
+TABLE II
+STEP-LEVEL RESULTS OF ALL METHODS,AS MEAN±SDOVER THREE TRAINING SEEDS;BOLD MARKS THE BEST VALUE. ONIMPACT-EGO( †)ALL
+METHODS SHARE AN IN-DOMAIN HAND-OBJECT STREAM.
+CaptainCook4D IndustReal HoloAssist IMPACT-ego †
+Method AP↑AUROC↑AP↑AUROC↑AP↑AUROC↑AP↑AUROC↑
+Causal-TCN .336±.007 .527±.014 .148±.040 .616±.055 .111±.012 .633±.002 .127±.009 .546±.008
+Controlled PREGO [1] .330±.003 .496±.007 .133±.010 .612±.008 .057±.002 .540±.007 .086±.002 .442±.006
+MistSense-RGB-style [17] .346±.006 .522±.018 .101±.007 .567±.028 .105±.009 .625±.008 .134±.009 .548±.010
+PROVIA.364±.024 .554±.018 .153±.029 .625±.022 .131±.011 .670±.009 .147±.008 .567±.007
+TABLE III
+ABLATION OF THE FROZEN MODEL AT INFERENCE:TESTAPAS MEANS
+OVER THREE TRAINING SEEDS. THE RETRAINED VARIANT IS A
+MATCHED ARCHITECTURE TRAINED FROM SCRATCH WITHOUT THE
+FACTUAL STATE.
+AP↑
+Variant HoloAssist IndustReal CaptainCook4D
+PROVIA(full) .131 .153 .364
+w/o factual stateH i .113 .138 .328
+w/o factual stateH i (retrained) .121 .159 .333
+w/o status transitionP tr .127 .135 .337
+w/o procedure-state belief .127 .147 .371
+w/o completion gate .123 .119 .370
+Belief over procedure states.The belief contributes little at
+the step level. The induced automata are nearly linear: after
+merging, a state admits 1.01 to 1.18 next steps on average and
+the merge compresses the prefix tree of the demonstrations
+by 1% to 14%, and a belief over a nearly linear automaton
+carries little beyond position.
+Completion gate and CaptainCook4D.The gate ties the
+reported probability to the evidence that the step has ended
+and is worth most on IndustReal. On CaptainCook4D the
+gate and the belief do not help and the status transition carries
+the benchmark. With .318 of its steps mistaken, the highest
+prevalence of the four, only 3.9 executions of a recipe are
+error-free from end to end, so the automaton is a prefix tree
+of about four traces over a 27.6-step sequence, whereas the
+status transition is estimated from every training execution.
+E. Qualitative Results
+Fig. 2 follows one execution through the detector. The six
+alarms all fall inside mistake cells, two in the same cell; five
+credit the mistake of their own cell and three of these also the
+preceding mistake, whose cell held decisions but no alarm,
+so eight of the nine mistakes are credited; the first, at 23 s,
+has no decision in its cell, since the first segment completes
+at 48 s.
+F . Detection under a False-Alarm Budget
+An assistant is operated at a false-alarm budget, and
+Table IV scores every method’s alarms on the three single-
+actor benchmarks under the protocol of Sec. III.
+Alarm-level results across benchmarks.At 1 alarm per
+minute the position controls already recover most of what
+steps
+1 2 3 4 5 6 7 8 9 10
+0.0
+0.1
+0.2
+ai, t
+0 100 200 300 400 500 600
+time (s)
+0
+1
+Si
+τ
+step 3
+order error
+step 5
+order error
+technique error
+step 6
+timing error
+step 8
+measurement error
+technique error
+step 9
+correct
+step 10
+measurement error
+technique error
+Fig. 2. One CaptainCook4D test execution (Zoodles, 656 s) with the seed-
+0 model. Top: frames from six of the steps, three seconds before their
+completion, with the step index and the annotated error types above each
+frame and a line to the frame time. Second row: the twelve annotated steps
+as their completion cells, red for mistakes and green for correct steps, with
+the eighteen predicted completions as ticks. Third row: the reported mistake
+probabilitya i,t at every frame. Bottom: the Shiryaev–Roberts statisticS i
+at each completion against the thresholdτfrozen on validation at 0.5 false
+alarms per minute; the shaded regions aboveτare the alarms.
+any method recovers on CaptainCook4D; the methods sep-
+arate at the strict budgets. On HoloAssist PROVIAleads at
+every budget and does so at the lowest measured false-alarm
+rate of the four methods; on CaptainCook4D it leads at 0.1
+per minute at the lowest measured rate of any row, and at 0.5
+per minute it reaches the recall of Causal-TCN with fewer
+false alarms. The lead at 0.1 rests on the factual state: withHi
+reset before every segment, the CaptainCook4D recall falls
+from .154 to .112. The order does not depend on the grace
+of one decision: with one-to-one crediting, where an alarm
+credits only the mistake of its own cell, every recall falls, and
+PROVIAstill leads on HoloAssist at every budget (.023, .090
+and .151 against at most .010, .040 and .087 for any other
+row) and on CaptainCook4D at 0.1 per minute (.094 against
+.081). On IndustReal no method exceeds all three perception-
+free controls at any budget. The order follows what the
+sequential test has to accumulate: an execution offers about
+63 segments on HoloAssist, 14 on CaptainCook4D and 6 on
+IndustReal (Table I), and the IndustReal thresholds are set
+on four validation mistakes.
+First and later mistakes.On HoloAssist at 0.5 per minute
+--- PAGE 8 ---
+TABLE IV
+ALARM-LEVEL RESULTS WITH THRESHOLDS FROZEN ON VALIDATION,AS MEANS OVER THREE TRAINING SEEDS. COLUMNS0.1, 0.5AND1.0GIVE
+THE RECALL OF ALL MISTAKES AT VALIDATION BUDGETS OF THAT MANY FALSE ALARMS PER MINUTE OF CORRECT OPERATION, FATHE
+FALSE-ALARM RATE PER MINUTE REACHED AT THE0.1THRESHOLD,ANDLATER THE RECALL AT0.5OF THE DECODED MISTAKES THAT FOLLOW
+ANOTHER DECODED MISTAKE.
+CaptainCook4D IndustReal HoloAssist
+Method 0.1↑FA↓0.5↑1.0↑Later↑ 0.1↑FA↓0.5↑1.0↑Later↑ 0.1↑FA↓0.5↑1.0↑Later↑
+Causal-TCN .100 .094 .600.845 .709 .255.126.529 .882 1.00 .015 .094 .044 .099 .058
+Controlled PREGO [1] .101 .105.605.825 .694 .137 .103 .392 .863 .667 .009 .095 .044 .087 .058
+MistSense-RGB-style [17] .128 .103 .604 .805 .698 .118 .112.529.7451.00 .008 .102 .048 .095 .063
+PROVIA.154.075 .600 .839 .701 .098 .126 .392 .667 .444 .034.093.124 .210 .126
+Position control (index) .090 .099 .473 .826 .599 .176 .129 .529 .882 1.00 .000 .000 .041 .078 .054
+Position control (time) .102 .117 .532 .765 .676 .294 .129 .588 .765 1.00 .014 .061 .055 .071 .071
+Position control (training) .100 .108 .430 .656 .507 .176 .138 .529 .765 1.00 .018 .103 .058 .139 .068
+PROVIArecalls twice the share of later mistakes of any
+baseline and 1.8 times that of any position control (Later
+in Table IV), and .180 of the first mistakes of an execution
+against at most .048 for any other row, so its lead there is
+not confined to the mistakes that follow a corrupted state.
+Timing of alarms.At 0.5 per minute .82 of PROVIA’s
+detections on CaptainCook4D and .89 on HoloAssist precede
+the next step, with a median delay after the end of the
+mistake of 9.3 s on CaptainCook4D and 0.5 s on HoloAssist,
+where the baselines take 1.0 to 1.6 s and at most .85 of their
+detections precede the next step.
+VI. CONCLUSION
+PROVIAreads each step of a procedure against the execu-
+tion as it actually happened. It keeps the steps each actor
+performed apart from the progress it accepts, and raises
+alarms at a stated false-alarm budget faster than the video
+arrives. Scored on complete trials and against controls that
+use no perception, it ranks mistakes best among the evaluated
+controlled baselines on four benchmarks spanning cooking,
+industrial assembly and disassembly, and everyday tasks,
+over a 23-fold range of step granularity, and removing the
+record of what was performed at inference costs accuracy on
+each single-actor benchmark. As an alarm it recalls the most
+mistakes at 0.1 false alarms per minute on CaptainCook4D
+and at every budget on HoloAssist, where its alarms follow
+the end of the mistake within half a second, earlier than those
+of any baseline.
+ACKNOWLEDGMENT
+The project is funded by the Deutsche Forschungsge-
+meinschaft (DFG, German Research Foundation) – SFB-
+1574 – 471687386. This work was supported in part
+by the SmartAge project sponsored by the Carl Zeiss
+Stiftung (P2019-01-003; 2021-2026). The authors grate-
+fully acknowledge the computing time provided on the
+high-performance computer HoreKa by the National High-
+Performance Computing Center at KIT (NHR@KIT).
+This center is jointly supported by the Federal Min-
+istry of Education and Research and the Ministry of Sci-
+ence, Research and the Arts of Baden-W ¨urttemberg, as
+part of the National High-Performance Computing (NHR)
+joint funding program (https://www.nhr-verein.
+de/en/our-partners). HoreKa is partly funded by the
+German Research Foundation (DFG).
+REFERENCES
+[1] A. Flaboreaet al., “PREGO: Online mistake detection in procedural
+egocentric videos,” inProc. CVPR, 2024, pp. 18 483–18 492.
+[2] L. Seminara, G. M. Farinella, and A. Furnari, “Differentiable task
+graph learning: Procedural activity representation and online mistake
+detection from egocentric videos,” inProc. NeurIPS, vol. 37, 2024,
+pp. 59 373–59 407.
+[3] F. Seneret al., “Assembly101: A large-scale multi-view video dataset
+for understanding procedural activities,” inProc. CVPR, 2022, pp.
+21 096–21 106.
+[4] G. Ding, F. Sener, S. Ma, and A. Yao, “Every mistake counts in
+assembly,”arXiv preprint arXiv:2307.16453, 2023.
+[5] R. Peddiet al., “CaptainCook4D: A dataset for understanding errors
+in procedural activities,” inProc. NeurIPS, vol. 37, 2024, pp. 135 626–
+135 679.
+[6] T. J. Schoonbeek, T. Houben, H. Onvlee, P. H. N. de With, and
+F. van der Sommen, “IndustReal: A dataset for procedure step recogni-
+tion handling execution errors in egocentric videos in an industrial-like
+setting,” inProc. WACV, 2024, pp. 4353–4362.
+[7] X. Wanget al., “HoloAssist: an egocentric human interaction dataset
+for interactive AI assistants in the real world,” inProc. ICCV, 2023,
+pp. 20 270–20 281.
+[8] S.-P. Lee, Z. Lu, Z. Zhang, M. Hoai, and E. Elhamifar, “Error detection
+in egocentric procedural task videos,” inProc. CVPR, 2024, pp.
+18 655–18 666.
+[9] D. Wenet al., “IMPACT: A dataset for multi-granularity human
+procedural action understanding in industrial assembly,” inProc. MM,
+2026.
+[10] H. Zhanget al., “IMPACT-HOI: Supervisory control for
+onset-anchored partial HOI event construction,”arXiv preprint
+arXiv:2605.01666, 2026.
+[11] W.-J. Huanget al., “Modeling multiple normal action representations
+for error detection in procedural tasks,” inProc. CVPR, 2025, pp.
+27 794–27 804.
+[12] W. Guo, Y . Pu, and Y . Kong, “Procedural mistake detection via action
+effect modeling,” inProc. ICLR, 2026.
+[13] S.-P. Lee and E. Elhamifar, “Error recognition in procedural videos
+using generalized task graph,” inProc. ICCV, 2025, pp. 10 009–10 021.
+[14] ——, “AXG-Reasoner: Error detection and explanation in long task
+videos with vision–language models,” inProc. CVPR, 2026, pp. 3421–
+3431.
+[15] S. Ozsoy, L. Doorenbos, F. Spurio, G. Francesca, and J. Gall, “The
+unreasonable effectiveness of VLMs for zero-shot procedural mistake
+detection,”arXiv preprint arXiv:2606.21579, 2026.
+[16] L. Pliniet al., “TI-PREGO: Chain of thought and in-context learning
+for online mistake detection in procedural egocentric videos,”Com-
+puter Vision and Image Understanding, vol. 264, p. 104613, 2026.
+[17] C. Patsch, Y . Wu, M. Zakour, D. Salihu, and E. Steinbach, “MistSense:
+Versatile online detection of procedural and execution mistakes,” in
+Proc. ICCV, 2025, pp. 14 528–14 537.
+--- PAGE 9 ---
+[18] T. J. Schoonbeeket al., “Learning to recognize correctly completed
+procedure steps in egocentric assembly videos through spatio-temporal
+modeling,”Computer Vision and Image Understanding, vol. 262, p.
+104528, 2025.
+[19] S. Majumder, A. Nethi, Z. Al-Halah, and K. Grauman, “MistExit:
+Learning to exit for early mistake detection in procedural videos,”
+arXiv preprint arXiv:2603.14252, 2026.
+[20] K. Penget al., “Navigating open set scenarios for skeleton-based
+action recognition,” inProc. AAAI, 2024, pp. 4487–4496.
+[21] F. Liuet al., “GuideMe: Multi-domain task guidance and intervention
+in streaming video,” inProc. ECCV, 2026.
+[22] K. Kunduet al., “Plan, watch, recover: A benchmark and architectures
+for proactive procedural assistance,”arXiv preprint arXiv:2606.04970,
+2026.
+[23] A. Stolcke and S. Omohundro, “Hidden Markov model induction by
+Bayesian model merging,” inProc. NeurIPS, vol. 5, 1992, pp. 11–18.
+[24] A. N. Shiryaev, “On optimum methods in quickest detection prob-
+lems,”Theory of Probability & Its Applications, vol. 8, no. 1, pp.
+22–46, 1963.
+[25] S. W. Roberts, “A comparison of some control chart procedures,”
+Technometrics, vol. 8, no. 3, pp. 411–430, 1966.
+[26] M. Oquabet al., “DINOv2: Learning robust visual features without
+supervision,”Transactions on Machine Learning Research, 2024.
+[27] J. An, H. Kang, S. H. Han, M.-H. Yang, and S. J. Kim, “MiniROAD:
+Minimal RNN framework for online action detection,” inProc. ICCV,
+2023, pp. 10 341–10 350.

@@ -257,6 +257,25 @@ namespace HomeCare.Procedures.Actions
         public static string ReplySchema(ActionVerificationTicket ticket) => Obj("request_id", Choice(ticket.RequestId), "step_id", Choice(ticket.StepId),
             "action_id", Choice(ticket.ActionId), "phase", Choice(ticket.Phase), "action_applicability", Choice("applies", "not_applicable", "unknown"),
             "results", List(Obj("requirement_id", ticket.Checks.Length == 0 ? Text() : Choice(ticket.Checks.Select(c => c.requirement_id).ToArray()),
-                "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable"), "reason", Text()))).ToString(Formatting.None);
+                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable"))),
+            "supply_boxes", SupplyBoxesSchema(ticket)).ToString(Formatting.None);
+
+        static JObject FrameIdsSchema(ActionVerificationTicket ticket)
+        {
+            var ids = ticket.RecentFrameIds.Concat(ticket.CurrentFrameId == null ? Array.Empty<string>() : new[] { ticket.CurrentFrameId }).Distinct().ToArray();
+            var schema = List(ids.Length == 0 ? Text() : Choice(ids));
+            if (ids.Length > 0) schema["maxItems"] = ids.Length;
+            return schema;
+        }
+
+        static JObject SupplyBoxesSchema(ActionVerificationTicket ticket)
+        {
+            var ids = ActionSupplyChecks.Supplies(ticket).Select(q => q.requirement_id).ToArray();
+            var boxes = List(Obj("requirement_id", ids.Length == 0 ? Text() : Choice(ids), "box_2d",
+                new JObject { ["type"] = "array", ["minItems"] = 4, ["maxItems"] = 4,
+                    ["items"] = new JObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 1000 } }));
+            boxes["maxItems"] = ids.Length;
+            return boxes;
+        }
     }
 }

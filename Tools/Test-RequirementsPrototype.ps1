@@ -12,8 +12,12 @@ $sourcePaths = @(
     'Assets/_Project/Runtime/Procedures/ActionProcedure.cs',
     'Assets/_Project/Runtime/Procedures/ActionProcedureJson.cs',
     'Assets/_Project/Runtime/Procedures/ActionRequirementSession.cs',
+    'Assets/_Project/Runtime/Procedures/ActionSupplyChecks.cs',
+    'Assets/_Project/Runtime/Procedures/ActionObjectGuidance.cs',
+    'Assets/_Project/Runtime/Procedures/ActionFrameWindow.cs',
     'Assets/_Project/Runtime/Procedures/ActionVerificationProtocol.cs',
     'Assets/_Project/Editor/Authoring/ActionFlowChecks.cs',
+    'Assets/_Project/Editor/Authoring/ActionTemporalChecks.cs',
     'Assets/_Project/Editor/Authoring/CarePlanPublisher.cs',
     'Assets/_Project/Editor/Authoring/CarePlanPublishChecks.cs',
     'Assets/_Project/Editor/Authoring/ActionRequirementAuthoring.cs',
@@ -36,6 +40,8 @@ $pollingPassed = [HomeCare.Authoring.VerificationPollingChecks]::Run($arExampleP
 Write-Output "$pollingPassed polling cadence, busy-request and evidence policy checks passed."
 $actionPassed = [HomeCare.Authoring.ActionFlowChecks]::Run((Join-Path $projectRoot 'Assets/_Project/Content/Procedures'))
 Write-Output "$actionPassed Action-flow parsing, phase, history, stale-response and execution-rule checks passed."
+$temporalPassed = [HomeCare.Authoring.ActionTemporalChecks]::Run((Join-Path $projectRoot 'Assets/_Project/Content/Procedures'))
+Write-Output "$temporalPassed rolling-window, scoped-judgment and automatic-progression checks passed."
 $publishPassed = [HomeCare.Authoring.CarePlanPublishChecks]::Run((Join-Path $projectRoot 'Assets/_Project/Content/Procedures'))
 Write-Output "$publishPassed care-plan publication, provenance, conflict and validation checks passed."
 

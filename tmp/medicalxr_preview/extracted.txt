@@ -1,0 +1,536 @@
+
+PAGE 1
+Online Submission ID: Draft
+AI-Assisted Home Care: Turning Discharge Instructions into Reviewable AR
+Guidance
+Category: Demo / system prototype
+Abstract
+Patients and family caregivers may need to repeat unfamiliar
+care procedures after leaving hospital. Written instructions
+can describe what to do, but provide little feedback about
+the task in front of them. We present AI-Assisted Home
+Care, an augmented reality prototype that turns instruction
+text into an editable care plan and a set of visual checks. A
+two-stage language-model workflow separates the instructed
+actions from the conditions that a current camera image can
+support. A nurse-facing mobile interface exposes these con-
+ditions for review, and the headset loads the resulting version
+for guidance. During execution, a vision-language model as-
+sesses the active conditions, while the application maintains
+action dependencies, uncertainty, and explicit user confir-
+mations. Actions without a suitable visual completion check
+require manual confirmation. We describe a demonstration
+using dressing-change props and a tabletop example that
+exposes the monitoring logic. The contribution is an im-
+plemented workflow linking instruction authoring, clinical
+review, and bounded visual verification; its clinical effec-
+tiveness remains to be evaluated.
+Index Terms: Human-centered computing—Mixed / aug-
+mented reality; procedural guidance; home care; vision-
+language models.
+1 Introduction
+A dressing change that appears straightforward beside a hos-
+pital bed can be diﬀicult to repeat at home. A nurse may
+demonstrate the procedure, explain precautions, and ask the
+patient or a family caregiver to practise. Later, the caregiver
+must recall the explanation, identify the supplies, and judge
+whether the result is acceptable. Research on post-surgery
+care describes gaps in discharge preparation and coordina-
+tion that can leave patients poorly supported during this
+transition [ 6]. Our project began with a related need raised
+by healthcare collaborators: preserve the practical content
+of a discharge explanation and make it available while the
+patient or caregiver performs the procedure.
+Augmented reality (AR) offers a way to keep instructions
+in view during a physical task. Recent systems use language
+and vision models to generate instructions and place rele-
+vant visual guidance in the environment [ 5, 8]. Supporting
+home care adds a further requirement. The system must
+make clear which parts of an individual care instruction it
+is checking, how those checks were derived, and which parts
+still depend on human judgment. A plausible instruction
+and a plausible assessment are insuﬀicient if neither can be
+inspected or corrected by the person responsible for the care
+plan.
+Consider an instruction to put on clean gloves and cover
+an entire wound with a non-stick pad. An image may show
+gloves being worn or a pad covering a practice wound. It
+does not establish glove cleanliness or the pad’s material
+properties. Likewise, a picture of hands cannot establish
+that the user washed them. Treating all of these claims
+as equivalent visual questions risks reporting more than the
+observation supports. Removing the diﬀicult claims from the
+instruction would also be inappropriate: they remain part
+of what the user was told to do.
+We address this distinction with AI-Assisted Home Care.
+The prototype preserves the care instruction, decomposes
+it into actions, and separately constructs a limited set of
+image-based checks. A nurse can inspect and edit the plan
+on a phone. During execution, the headset presents the cur-
+rent action and its checks; a vision-language model (VLM)
+supplies observations, and application logic controls progres-
+sion. The user explicitly advances between actions. This
+choice avoids requiring automatic recognition of the user’s
+procedural stage before the rest of the workflow can be ex-
+plored.
+This demonstration makes three contributions: (1) a two-
+stage authoring workflow that retains source text while sep-
+arating actions from visual checks; (2) a shared plan repre-
+sentation connecting mobile review, versioned storage, and
+headset guidance; and (3) an execution model that distin-
+guishes visual results, unresolved observations, and operator
+confirmations. These are system and interaction contribu-
+tions using existing models. We do not introduce a new
+recognition algorithm or report clinical outcome improve-
+ments.
+2 Related Work
+Care instructions across the hospital–home transition. Yao
+et al. [ 6] identify coordination and communication break-
+downs across provider teams and patients in post-surgery
+care. Their findings motivate support that connects a care
+plan to the resources and circumstances of home recovery.
+Our prototype focuses on one part of this problem: making
+the procedural content of an instruction inspectable during
+authoring and usable during execution. It does not address
+the wider organizational work of care coordination.
+AI-supported AR guidance. TAGGAR [ 5] uses natural-
+language instructions and object images to generate AR task
+guidance. Guided Reality [ 8] combines language and vision
+models to produce spatially embedded visual instructions.
+Satori [ 3] investigates proactive assistance through user and
+environment modeling. These systems establish useful ap-
+proaches to generating and presenting assistance. Our em-
+phasis is the translation of a supplied care instruction into a
+plan whose assessment criteria remain available for clinical
+review.
+Procedural monitoring and safety. PREGO [ 2] studies on-
+line mistake detection in egocentric procedural video. Regu-
+lAR [ 7] combines a task dependency graph with multimodal
+observations for progress tracking and error recognition. We
+also keep procedural state explicit, but the current action is
+maintained by the application and user input rather than
+inferred from video. PLaSMA [ 4] demonstrates LMM-based
+safety assistance in simulated medical tasks through periodic
+scene assessment and user queries. We focus on a comple-
+mentary question: how can the instruction itself become an
+editable set of task-specific checks? Our current verifier uses
+individual images and makes no claim to recognize an entire
+action or certify continuous compliance.
+1
+PAGE 2
+Online Submission ID: Draft
+3 System Design and Implementation
+3.1 Scope and Architecture
+The implemented workflow starts with instruction text en-
+tered in a Unity authoring tool. This text can represent
+a discharge explanation, but automatic capture and tran-
+scription of a nurse’s demonstration are outside the current
+implementation. Figure 1 shows the path from this input to
+headset execution.
+The headset application is built in Unity for Meta Quest
+3. The current development setup runs through Quest
+Link and uses headset RGB images for verification. A PC
+bridge routes model requests to either a local Qwen3-VL-4B-
+Instruct model [ 1] served by Ollama or a configured Gemini
+endpoint. Model selection is separate from the procedure
+representation. No task-specific model training is required.
+The mobile application uses Expo/React Native. A care-
+plan service stores plan versions in Firestore, with a SQLite
+backend available for local development.
+The main runtime interface is a world-space panel con-
+taining the current instruction, verification phase, individual
+check results, and progression controls. The contribution de-
+scribed here does not depend on an object-aligned overlay.
+This keeps the demonstration focused on the relationship
+between the source instruction, the reviewed plan, and the
+interpretation of camera evidence.
+3.2 Separating the Task Plan from Its Visual Checks
+Authoring uses two model stages with different responsibil-
+ities. The first extracts steps and atomic actions from the
+supplied text. Steps group actions for presentation. Action-
+level dependencies represent source-supported prerequisite
+relations, rather than assuming that every neighboring pair
+of sentences implies a dependency. Conditional actions re-
+tain their trigger. For example, an instruction to wet a dress-
+ing if it sticks should not become an unconditional instruc-
+tion to wet every dressing. Each action also retains an exact
+source quotation.
+The second stage constructs checks for each action with-
+out rewriting the task graph. It can specify visible precondi-
+tions, visible completion conditions, and distinct execution
+rules. A visible completion condition concerns a present
+state, such as a pad covering a target. An execution rule
+describes a separate condition to preserve during the active
+action. Rules shared by multiple actions can also be repre-
+sented. The prompts discourage duplicate rules: failure to
+reach an unfinished action’s end state is not, by itself, an
+execution-rule violation.
+The authoring prompts request a rubric narrower than
+the full instruction. A request to put on clean gloves may
+yield a check that gloves are worn, while retaining the orig-
+inal adjective in the instruction. Washing, rinsing, patting,
+and making a telephone call generally lack a reliable com-
+pletion test in one current image. Actions with no image-
+based postcondition require explicit operator confirmation.
+The prompts exclude unsupported claims about tempera-
+ture, sterility, pressure, material composition, or a complete
+movement; a reviewer must still check that the generated
+conditions respect this scope. Table 1 illustrates the distinc-
+tion.
+Each requirement stores its origin and source reference.
+The representation distinguishes source instructions, sup-
+plied expert knowledge, inferred content, and author edits.
+Inferred content carries an expert-review flag; a model re-
+sponse cannot resolve this flag during execution. The nor-
+mal generation prompts request source-grounded checks and
+reserve author-edit provenance for actual edits. Generated
+Table 1: Instruction content and the scope of a current-image
+check
+Instruction Visual check Outside that check
+Put on clean
+gloves
+Gloves are worn Cleanliness or prior
+use
+Cover the whole
+cut with a non-
+stick pad
+A pad covers the
+whole target
+Non-stick properties
+Wash hands No automatic comple-
+tion check
+Whether washing oc-
+curred
+Wrap loosely with
+gauze
+Gauze is wrapped
+around the target
+Tightness or pressure
+outputs are validated for structural errors, broken references,
+dependency cycles, source-quotation mismatches, and incon-
+sistent manual-completion flags. Invalid outputs can be re-
+turned to the model for correction, with at most three at-
+tempts per request. These checks constrain the format and
+provenance; they do not establish that the model preserved
+every clinical nuance. Human review remains necessary.
+3.3 Mobile Review and Plan Synchronization
+The nurse-facing interface presents each action through
+three editable lists: Before, Done when, and Watch out.
+These correspond to preconditions, postconditions, and pos-
+itive formulations of execution rules. The action’s source
+quotation remains visible for comparison. The interface also
+exposes conditional applicability and a Caregiver confirms
+setting. This presentation allows a reviewer to inspect the
+proposed assessments without editing a JSON document.
+The manual-completion setting and visual completion
+conditions are mutually exclusive in the current schema. An
+action without postconditions requires manual completion;
+an action with postconditions uses those checks. This pre-
+vents an empty checklist from silently counting as successful
+verification. It also leaves a limitation: when only part of an
+instruction is visually checkable, the present interface does
+not require a separate acknowledgment for every omitted
+qualifier. The full instruction remains visible, but a visual
+pass concerns only the listed checks.
+The authoring tool, mobile application, server, and head-
+set share the same plan representation. Publishing from
+Unity creates a server version; saving a mobile edit creates
+another. Updates include the version being edited, and the
+server rejects stale writes rather than overwriting a newer
+plan. Before a session, the headset can load the latest ver-
+sion and display its source and version number. An active
+run is not silently replaced by a later edit. A cached or bun-
+dled plan can be used when retrieval fails, with the source
+identified on the interface.
+This is an implemented editing and synchronization work-
+flow, not an authenticated clinical release process. In par-
+ticular, publishing an AI-generated plan is distinct from a
+nurse reviewing it. The demonstration explicitly includes
+review before execution; the prototype does not enforce in-
+stitutional approval or verify the professional identity of the
+reviewer.
+3.4 Action-Level Guidance and Verification
+The application maintains the current action and verifica-
+tion phase. A conditional action first enters an applicabil-
+ity phase. If its trigger is unresolved, the action cannot
+be treated as unnecessary merely because the model lacks
+evidence. The user can explicitly assess applicability. Au-
+tomatic skipping after a definite not applicable result is an
+2
+PAGE 3
+Online Submission ID: Draft
+Instruction text
+Entered in the
+authoring tool
+Two-stage authoring
+Extract actions;
+generate vi-
+sual checks
+Mobile review
+Inspect
+source quotes;
+edit care-plan checks
+Versioned plan
+Shared rep-
+resentation;
+load before a session
+Headset guidance
+Current ac-
+tion, checks,
+and explicit controls
+VLM observation
+One RGB image;
+active con-
+ditions only
+Application state
+Dependencies,
+results,
+confirmations,
+history
+image + conditionsresults
+eligibility
+Scope of the visual assessment
+A visible state can support a listed condition.
+It does not establish unobserved technique or clinical correctness.
+Figure 1: Implemented workflow. Instruction text is decomposed into actions and then enriched with visual checks. Mobile review and
+headset guidance use the same versioned plan. At runtime, the VLM reports on the supplied image and conditions; the application
+maintains procedural state. Direct extraction from a nurse’s recorded demonstration is a future input path.
+optional setting and is disabled by default.
+For an applicable action, the runtime checks any precon-
+ditions before entering the completion phase. In the com-
+pletion phase, it checks the action’s postconditions together
+with applicable execution rules. A successful precondition
+is recorded when that phase ends; it is not continuously re-
+evaluated during completion. The user selects Next Action
+when the current action is eligible to finish. Dependencies
+concern recorded action outcomes, not recognition that the
+physical actions actually occurred.
+Each verification request contains one fresh RGB image,
+its capture time, the task goal, current step and action, ac-
+tive phase, and the conditions for that phase. It does not
+provide earlier images as evidence. The VLM returns a re-
+sult and a short reason for each condition. Results distin-
+guish satisfied, not satisfied, and unknown; a conditional
+rule may additionally be not applicable. The prompting
+policy requires positive support for a satisfied result and a
+contradictory observation for a negative result. Missing or
+ambiguous evidence should produce unknown. This policy
+is a constraint on the requested behavior, not a guarantee
+of calibrated model uncertainty.
+The application aggregates these results. Unknown does
+not count as a visual pass. Progression requires the active
+checks to be accepted, relevant dependencies to be resolved,
+any required manual completion to be confirmed, and no
+recorded violation to remain blocking. The user can explic-
+itly confirm an individual check, but that event is recorded
+as operator confirmation rather than a VLM observation.
+Such input provides a practical way to continue when the
+camera cannot resolve a condition; it is not an independent
+assessment of correctness.
+An observed execution-rule violation remains in the at-
+tempt history and blocks progression even if a later image
+appears compliant. A local violation requires an explicit
+retry of the action; a procedure-level violation requires a
+new run. This distinction prevents a later frame from eras-
+ing a previously reported event. It also means false alarms
+can interrupt the task. Retrying resets software state and
+does not prescribe a medically appropriate recovery action.
+Recovery guidance would need to be specified and evaluated
+with clinicians.
+3.5 Sampling, Asynchronous Responses, and Records
+Verification uses polling opportunities at a configurable in-
+terval, set to one second by default. Only one request is
+active at a time; an occupied slot is skipped without cre-
+ating a backlog. The interval therefore does not imply one
+result per second. Capture, communication, and inference
+determine the actual feedback rate. The system continues
+checking while the user remains on the action, including af-
+ter a visual pass. A later unresolved, contradictory, or failed
+check removes the corresponding earlier VLM pass. Opera-
+tor confirmations are tracked separately.
+Requests carry identifiers for the run, action, phase, and
+request. The application validates responses against the ac-
+tive request and invalidates obsolete work when the user
+changes or restarts the session. A delayed answer cannot
+approve a different action. Failed requests leave affected au-
+tomated checks unresolved. These mechanisms address con-
+sistency in an asynchronous application; they do not remove
+the gaps between sampled observations.
+The runtime saves a local session record containing the
+plan snapshot and source, model provenance, timestamped
+action events, current results, and operator confirmations.
+These records make it possible to inspect which checks sup-
+ported progression. Automatic delivery of session summaries
+to clinicians, weekly reporting, and longitudinal outcome
+analysis are outside the implemented workflow described
+here.
+4 Interactive Demonstration
+The demonstration is organized around the hospital–home
+handoff, using synthetic instructions and dressing-change
+props rather than patient treatment. A Quest 3, a PC run-
+ning Unity and the model bridge, a phone or mobile browser,
+and a tabletop work area are suﬀicient for the main work-
+flow. The simple dressing case uses gloves, a practice skin
+pad, a dressing pad, a wrapper, and a sealable bag. The
+demonstrator controls the sequence and explains the scope
+of the prototype before an attendee begins.
+Review the instruction. The attendee inspects a short care
+instruction and its decomposed actions. The demonstra-
+tor opens the corresponding mobile plan, compares a source
+quotation with its proposed checks, and edits a completion
+condition. Saving produces a new version. The headset then
+loads that version before the care session starts, making the
+review-to-execution handoff visible.
+Perform a visible action. The attendee follows the
+dressing-placement instruction and presents the work area to
+the camera. Moving the pad changes what can be observed
+about coverage. The panel shows the model’s individual
+results and reasons. The attendee can also move the target
+out of view to explore whether the model reports insuﬀicient
+evidence. The demonstrator discusses the returned answer,
+including incorrect or overconfident answers, rather than as-
+suming that each manipulation will produce the intended
+classification.
+3
+PAGE 4
+Online Submission ID: Draft
+Table 2: Structure of the bundled demonstration plans
+Example Actions Manual Visual end Rules
+actions conditions
+Simple dressing 8 3 5 0
+Burn dressing 11 5 7 0
+Tabletop 3 0 3 1
+Complete a nonvisual action. A handwashing instruc-
+tion remains part of the plan but has no automatic image-
+based completion check. The attendee sees the manual-
+completion control and the corresponding distinction in the
+session record. This provides a direct contrast between ac-
+knowledging an action and receiving a supported visual re-
+sult.
+Inspect a recorded violation. A separate tabletop exam-
+ple uses a tray, colored pad, block, and strap. Its authored
+rule asks that the block remain on the pad during wrapping.
+Moving the block off the pad gives the verifier an observable
+violation to assess. If reported, the event remains blocking
+after the block is returned, until the action is explicitly re-
+tried. This example isolates the session logic without claim-
+ing that intermittent images verify the entire interval or that
+the model will detect every violation.
+The repository includes three example plans (Table 2).
+The dressing examples illustrate how much instruction con-
+tent remains outside image-based completion checks. The
+tabletop example exercises a precondition and a separate
+execution rule. These counts describe demonstration assets;
+they are not measures of model coverage, clinical complete-
+ness, or recognition accuracy.
+5 Limitations and Evaluation Priorities
+The current contribution is an integrated prototype and a
+demonstration design. We do not report a patient study,
+a formal clinician assessment, a benchmark of visual verifi-
+cation, or measured changes in care quality. The bundled
+instructions and checks are development examples, not val-
+idated clinical protocols. Source quotations help a reviewer
+trace a requirement, but neither a quotation nor a schema-
+valid output establishes clinical correctness.
+The most immediate technical limitation is observational.
+A correct-looking end state can result from an incorrect tech-
+nique. A single image cannot establish hand hygiene, ab-
+sence of brief contamination, appropriate force, or whether
+a prior instruction was followed. Even apparently simple
+spatial conditions can be ambiguous under occlusion or an
+unfavorable viewpoint. Polling and inference latency further
+limit intervention timing. The prototype should therefore be
+understood as assistance with specified visible conditions,
+rather than continuous supervision or a wound-assessment
+service.
+There are also interaction questions that implementation
+alone cannot answer. A caregiver may interpret a passed
+subset of conditions as approval of the whole action, or use
+manual confirmation to bypass a concern. A false execution-
+rule alarm may cause unnecessary retries. Mobile review
+may transfer substantial work to nurses, particularly if gen-
+erated plans contain omissions that are diﬀicult to notice.
+Repeated uncertain results may add workload rather than
+reassurance. These questions require observation of actual
+review and use, beyond a scripted demonstration.
+A first evaluation should examine authoring and execu-
+tion separately. For authoring, independent clinicians could
+compare the source instruction with generated plans, identi-
+fying omitted actions, changed conditions, unsupported ad-
+ditions, and time spent correcting the result. For execution,
+a consented prop-based dataset could vary correct states,
+visible errors, occlusion, and camera viewpoint. Indepen-
+dent annotations should support reporting false acceptance,
+missed visible violations, unnecessary blocking, unresolved
+cases, and end-to-end latency. A fixed-case review would
+also help determine which claims are inappropriate to ask of
+an image in the first place.
+A subsequent study could compare written instructions,
+AR guidance without verification, and AR guidance with
+verification. The same task content should be used across
+conditions. Relevant outcomes include independently as-
+sessed task errors, completion time, interruptions, review
+burden, and whether users understand the difference be-
+tween visual checks and manual acknowledgment. Any
+use involving patients would require a reviewed care pro-
+tocol and suitable study approval. The current service uses
+demonstration access control and synthetic cases; deploy-
+ment with identifiable care information would also require
+an appropriate identity, access, and data-management de-
+sign.
+6 Conclusion
+AI-Assisted Home Care connects instruction text, an ed-
+itable plan, and action-level AR guidance in one prototype.
+Its central design choice is to preserve the care instruction
+while limiting automated checks to what the current obser-
+vation can support. The demonstration makes this choice
+visible through nurse-facing review, explicit progression, un-
+resolved results, and manual confirmation. It provides a
+concrete system for investigating how much useful oversight
+can be obtained from existing models, and where additional
+sensing or human judgment is necessary.
+Acknowledgments
+AI assistance disclosure. OpenAI Codex assisted with the
+initial drafting of the abstract and Sections 1–6, the organi-
+zation of references, and the LaTeX schematic in Figure 1.
+References
+[1] S. Bai, Y. Cai, R. Chen, K. Chen, X. Chen, Z. Cheng, et al.
+Qwen3-VL technical report. arXiv:2511.21631, 2025. doi: 10.
+48550/arXiv.2511.21631 2
+[2] A. Flaborea, G. M. D’Amely di Melendugno, L. Plini, L. Sco-
+fano, E. De Matteis, A. Furnari, G. M. Farinella, and
+F. Galasso. PREGO: Online mistake detection in procedural
+egocentric videos. In Proc. CVPR, pp. 18483–18492. IEEE,
+2024. doi: 10.1109/CVPR52733.2024.01749 1
+[3] C. Li, G. Wu, G. Y.-Y. Chan, D. G. Turakhia, S. C. Quispe,
+D. Li, L. Welch, C. Silva, and J. Qian. Satori: Towards proac-
+tive AR assistant with belief-desire-intention user modeling.
+In Proc. CHI, pp. 1–24. ACM, New York, NY, USA, 2025.
+doi: 10.1145/3706598.3714188 1
+[4] E. Rotondo and M. Gorlatova. Demo: Leveraging large mul-
+timodal models in real-time as safety assistants in augmented
+reality. In Proc. Second Workshop on Enhancing Security,
+Privacy, and Trust in Extended Reality, pp. 1–3. ACM, New
+York, NY, USA, 2026. doi: 10.1145/3842203.3844593 1
+[5] D. Stover and D. A. Bowman. TAGGAR: General-purpose
+task guidance from natural language in augmented reality us-
+ing vision-language models. In Proc. SUI, pp. 1–12. ACM,
+New York, NY, USA, 2024. doi: 10.1145/3677386.3682095 1
+[6] B. Yao, M. Zhao, Z. Zhang, P. Wang, E. G. Chester, C. Yin,
+T. Li, V. Mishra, L. M. Padilla, O. P. Chatzipanagiotou,
+T. Pawlik, P. Zhang, W. Cao, and D. Wang. Exploring collab-
+oration breakdowns between provider teams and patients in
+4
+PAGE 5
+Online Submission ID: Draft
+post-surgery care. In Proc. CHI, pp. 1–17. ACM, New York,
+NY, USA, 2026. doi: 10.1145/3772318.3791960 1
+[7] Y.-L. Ye, J. Wang, H. T. Wong, S. Xu, H. Qu, and Wong
+Kam-Kwai. RegulAR: Graph-grounded error recognition and
+assistance for procedural tasks in AR. arXiv:2608.26715, 2026.
+Preprint. doi: 10.48550/arXiv.2608.26715 1
+[8] A. Y. Zhao, A. Gunturu, E. Y.-L. Do, and R. Suzuki. Guided
+reality: Generating visually-enriched AR task guidance with
+LLMs and vision models. In Proc. UIST, pp. 1–15. ACM, New
+York, NY, USA, 2025. doi: 10.1145/3746059.3747784 1
+5

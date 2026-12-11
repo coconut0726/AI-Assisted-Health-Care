@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using HomeCare.AR;
 using HomeCare.Procedures;
+using HomeCare.Procedures.Actions;
 using Meta.XR;
 using UnityEngine;
 
@@ -64,6 +65,47 @@ namespace HomeCare.Guidance
 
         public bool Busy { get; private set; }
         public bool HasDepth => _environment != null && _environment.isActiveAndEnabled;
+
+        /// <summary>Freeze depth and camera geometry for an externally captured verification frame.</summary>
+        public SpatialLifter CaptureGeometry(CapturedFrame frame) => SpatialLifter.Capture(frame, _environment,
+            Mathf.Max(2, depthGrid.x), Mathf.Max(2, depthGrid.y), defaultDistance);
+
+        /// <summary>Reuse the V2 world markers for boxes supplied by the Action-level verifier.</summary>
+        public void ShowBoxes(IEnumerable<DetectedObject> objects, SpatialLifter lifter)
+        {
+            if (_root == null || lifter == null) throw new InvalidOperationException("Object guidance and captured geometry are required.");
+            Clear();
+            PlaceBoxes(new DetectionOutcome { Result = new DetectionResult { objects = objects.ToList() } }, lifter);
+        }
+
+        /// <summary>Display the V2 outlines, card, hint chip and optional arrow for one reviewed Action.</summary>
+        public DetectionResult ShowActionGuidance(DetectionResult result, SpatialLifter lifter, ActionObjectGuidance action)
+        {
+            if (_root == null || lifter == null) throw new InvalidOperationException("Object guidance and captured geometry are required.");
+            result = PrepareActionGuidance(result, action);
+            Clear();
+            Place(new DetectionOutcome { Result = result }, lifter, "Action " + action.ActionId);
+            return result;
+        }
+
+        public static DetectionResult PrepareActionGuidance(DetectionResult result, ActionObjectGuidance action)
+        {
+            if (result == null || action == null) throw new ArgumentNullException("A detection and current action are required.");
+            result.objects = (result.objects ?? new List<DetectedObject>()).Where(o => o != null && o.found && action.AllowsObject(o.query, o.role))
+                .GroupBy(o => o.query.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.FirstOrDefault(o => o.role == "target") ?? g.First()).ToList();
+            foreach (var o in result.objects) { o.query = o.query.Trim(); o.label = o.query; }
+            if (!action.AllowsArrow(result.visual_type, result.Primary?.query, result.Target?.query))
+                result.visual_type = result.objects.Count > 0 ? "highlight" : "none";
+            // The care text always comes from the reviewed plan, never from generated detection prose.
+            result.guidance_text = action.Instruction; result.caution = action.Caution;
+            result.hint = action.ResolveHint(result.hint); result.timer_seconds = 0;
+            if (result.Primary == null && result.Target != null && result.hint == action.FallbackHint) result.hint = "Action target";
+            return result;
+        }
+
+        public void HideArrow() { if (_arrow != null) _arrow.Hide(); }
+        public bool ArrowVisible => _arrow != null && _arrow.Visible;
 
         public void Init(AfterStepCamera camera, Material lineMaterial, Transform head)
         {
@@ -125,7 +167,7 @@ namespace HomeCare.Guidance
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 timeout.CancelAfter(TimeSpan.FromSeconds(requestTimeoutSeconds));
                 var frame = await _camera.CaptureFrameAsync(timeout.Token);
-                var lifter = SpatialLifter.Capture(frame, _environment, Mathf.Max(2, depthGrid.x), Mathf.Max(2, depthGrid.y), defaultDistance);
+                var lifter = CaptureGeometry(frame);
                 outcome.Jpeg = frame.Jpeg;
                 outcome.FrameSource = frame.Source;
                 outcome.DepthSamples = lifter.DepthSamples;
@@ -160,7 +202,7 @@ namespace HomeCare.Guidance
             }
         }
 
-        void Place(DetectionOutcome outcome, SpatialLifter lifter)
+        void Place(DetectionOutcome outcome, SpatialLifter lifter, string cardHeader = null)
         {
             var result = outcome.Result;
             bool used = result.visual_type != "none";
@@ -180,7 +222,7 @@ namespace HomeCare.Guidance
             if (moves) _arrow.Show(primary.SideToward(target.AnchorPoint), target.AnchorPoint);
 
             if (primary != null)
-                primary.ShowCard(CardHeader(result, primary, target), result.guidance_text, result.caution,
+                primary.ShowCard(cardHeader ?? CardHeader(result, primary, target), result.guidance_text, result.caution,
                     result.visual_type == "wait" ? result.timer_seconds : 0);
 
             // Hint chip beside the object's top-right corner (VP3/VP4), clear of the card above it.

@@ -1,0 +1,258 @@
+--- PAGE 1 ---
+Online Submission ID: 0
+Demo: Bespoke procedural guidance in healthcare applications
+Category: Research
+ABSTRACT
+Augmented Reality (AR) and wearable Artificial Intelligence (AI)
+offer promising support for people performing complex, multi-step
+physical procedures, particularly standardized tasks that can be
+reused across executions. However, many real-world tasks require
+guidance tailored to individual needs and specific circumstances.
+For example, patients and family caregivers may struggle to repro-
+duce unfamiliar care procedures at home even after successfully
+performing them under clinical supervision. In this demonstration,
+we present [Name], a vision-language model (VLM)-based AR sys-
+tem that turns discharge instructions into an oversight agent that
+provides step-by-step guidance and feedback on procedural execu-
+tion. Participants perform a simulated home-care task using an AR
+headset and explore the system’s oversight capabilities and limi-
+tations. This demonstration highlights the potential of integrating
+VLMs with AR to support personalized procedural assistance in
+home care.
+Index Terms:Human-centered computing; augmented reality;
+context-aware perception; large multimodal models
+1 INTRODUCTION
+Augmented Reality (AR) connects digital content with physical en-
+vironments, allowing users to interact with virtual content while
+remaining engaged in real-world activities. As AI assistants increas-
+ingly extend beyond screen-based interactions to support everyday
+physical tasks, AR offers a situated interface through which users
+can access AI assistance in their physical environments. A key
+opportunity for AR and AI assistant is to support people as they
+perform complex, multi-step physical procedures.
+AR-based procedural guidance has been extensively explored in
+domains such as assembly[9, 10], repair[5] and cooking[3, 7]. Much
+of this work focuses on standardized procedures that can be reused
+across users and executions. However, many real-world tasks require
+guidance tailored to specific users, circumstances, or instructions
+provided by domain experts. Such customized procedural guidance
+remains less explored. Healthcare provides exciting opportunities
+for this capability. For example, patients and family caregivers may
+need to perform procedures such as wound dressing changes in-
+dependently at home after a hospital discharge. Although nurses
+demonstrate these procedures and provide detailed instructions be-
+fore discharge, patients and caregivers may struggle to reproduce
+them without immediate clinical supervision. These challenges mo-
+tivate systems that can preserve clinical instructions and make them
+accessible during actual care procedures at home.
+Recent advances in Vision-language models (VLMs) offer new
+opportunities to address such challenges. By processing visual
+observations and natural-language instructions, VLMs can interpret
+the current environment, assess procedural execution, and provide
+contextual feedback. These capabilities make VLMs promising
+candidates for supporting procedural guidance and oversight.
+In this demonstration, we present [Name], an AR system that
+transforms nurse-provided discharge instructions into structured care
+plans for interactive guidance and procedural oversight. Through a
+simulated home-care task, this demonstration allows participants to
+explore the capabilities and limitations of VLM-based procedural
+oversight agent in healthcare applications.
+2 RELATEDWORK
+2.1 Care Across the Hospital–home Transition.
+AR has been widely explored for guiding complex, multi-step phys-
+ical procedures[1, 9, 10, 5, 3, 7]. However, most works focus on
+standardized procedures that can be reused across users and execu-
+tions. In contrast, post-discharge care often involves patient-specific
+instructions that must be carried out in individual home environ-
+ments, where patients and family caregivers may lack immediate
+clinical supervision. Yao et al. [12] identify coordination and com-
+munication breakdowns among healthcare providers and patients
+during post-surgical care, highlighting the challenges of maintaining
+continuity across the hospital–home transition. These challenges mo-
+tivate systems that extend clinical instructions beyond discharge and
+support their execution in everyday settings. Our system addresses
+this need by transforming nurse-provided discharge instructions into
+step-by-step guidance and visual verification, helping patients and
+family caregivers perform care procedures independently at home.
+2.2 AI-supported AR Guidance.
+For multi-step procedures, determining when to present subsequent
+guidance requires tracking the user’s progress during the task. Re-
+cent AI-supported AR systems including Satori, YETI, ProAssist,
+and Pro2Assist have explicitly explored intervention policies by
+reasoning over task progress, user state, and streaming egocentric
+observations[6, 2, 14, 11]. RegulAR [13] further provides a struc-
+tured approach by adopting a two-stage prompting strategy to decom-
+pose natural-language instructions into hierarchical task graphs and
+generate action-specific criteria. By linking action progression to
+task dependencies and completion status, it provides a basis for deter-
+mining when subsequent guidance should be presented. Following
+this approach, our system transforms nurse-provided care instruc-
+tions into structured procedural steps and actions together with their
+associated verification criteria, enabling step-wise, execution-aware
+guidance. To incorporate nurses’ clinical expertise and improve the
+accuracy and completeness of the generated guidance, we provide
+a mobile interface through which nurses can review and refine the
+generated care plans before deployment.
+2.3 Runtime Procedure Verification.
+Runtime Procedural monitoring requires more than recognizing the
+actions being performed; it also involves assessing whether their
+execution is correct. PREGO [4] investigates online mistake detec-
+tion in egocentric procedural videos by comparing observed action
+with predicted action. RegulAR [ 13] combines task dependency
+graphs with multimodal observations to track procedural progress
+and recognize execution errors. PLaSMA [8] demonstrates the po-
+tential of large multimodal models (LMMs) for AR-based safety
+assistance through periodic scene assessment and interactive user
+queries. These systems demonstrate the potential of multimodal
+model for monitoring physical tasks and identifying potential errors
+in runtime. Our system uses nurse-reviewed care plans as the refer-
+ence for runtime verification, evaluating individual actions against
+verification criteria. Our system also incorporates an interactive
+way to allow user to correct their action or provide sufficient visual
+evidence.
+3 SYSTEMOVERVIEW
+Figure illustrates the Unity-built system architecture. The framework
+links an AR headset (e.g., Meta Quest 3) to cloud-based VLMs
+1
+
+--- PAGE 2 ---
+Online Submission ID: 0
+(e.g., Gemini) and local VLMs (e.g., Qwen3-VL-4B-Instruct model),
+allowing the system to convert detailed discharge instructions given
+by the nurse into an oversight agent to guide the patients or the
+caregiver on the procedure and provide feedback on their execution.
+3.1 Guidance Generation and Review
+Instruction Recording.The system supports instruction recording
+allowing nurses to record verbal instructions while demonstrating the
+care procedure. The audio is send to the LLM for transcription and
+cleanup to produce clear and coherent instructions while preserving
+the intended meaning. The resulting transcript is displayed on the
+mobile interface for nurses to review, edit and confirm.
+Guidance Generation.To provide step-by-step guidance and ex-
+plicit verification of procedural execution, the system adapts a two-
+stage prompting module that separates what patients should do from
+how the system checks[13]. The first stage converts nurse-provided
+detailed instructions into procedural steps and atomic actions. Each
+action retains its source quotation, relevant objects, and prerequisite
+relations. The second stage further generates preconditions, comple-
+tion conditions, and execution rules for each action. These criteria
+describe what to check before an action, which visible states indi-
+cate completion and which conditions to maintain during execution.
+Actions without a visual completion condition require caregiver
+confirmation.
+Nurse Review.To reduce the ambiguous wording and omitted de-
+tails in the given instructions, the nurses could review the generated
+plan through the mobile interface where criteria appear underBefore,
+Done whenandWatch out. They can compare each action with
+its source quotation and edit the criteria. The mobile application
+and headset access a shared cloud-based care-plan service where
+nurse edits are stored and the headset could retrieve before the care
+session.
+3.2 Procedure Verification and Notification
+Action-level Inference.Guided by pre-task guidance generation,
+the system periodically captures headset camera frames (e.g., every
+1 seconds) and sends the images and associated criteria to a cloud-
+based VLM (e.g. Gemini) or a locally hosted VLM (e.g., Qwen3.VL)
+via a REST API calls. For actions requiring temporal verification,
+the system maintains a rolling five-second buffer of timestamped
+frames, allowing it to evaluate recent execution patterns. This proac-
+tive inference provides timely feedback when potential errors are
+detected, reduces the need for user-initiated checks.
+Procedure Verification.For each action, the system evaluates its
+associated criteria according to the action’s execution stage. Before
+execution, it checks whether the required preconditions are satis-
+fied (e.g., whether the necessary tools are visible and available in
+the workspace). During execution, it monitors execution rules to
+identify potential violations and evaluates completion conditions to
+determine whether the action has been successfully performed. For
+each criterion, the VLM returns one of three statuses: satisfied, not
+satisfied, or unknown. Specifically, the VLM is required to identify
+the relevant visual evidence in the captured image that supports its
+judgment rather than providing a status without visual justification.
+When the available visual evidence is insufficient or ambiguous and
+the VLM returns unknown, the system provides actionable guidance
+to help users adjust their camera viewpoint for clearer evidence.
+For conditional actions, an additional check determines whether the
+action is required under the current circumstances(e.g., applying
+additional tape when the dressing edges are loose), allowing the
+system to distinguish between actions that must be performed and
+those that can be skipped.
+Notification and Progression.A world-space panel presents verifi-
+cation results and their explanations alongside the current instruction.
+Once all required verification criteria are satisfied, theNext Action
+button is enabled, allowing users to manually proceed when ready.
+Alternatively, users can enable automatic progression, which ad-
+vances to the next action as soon as the required criteria are met.
+Any detected execution-rule violations are flagged and prevent pro-
+gression until the user selectsRetry Actionto repeat the action and
+undergo verification again.
+4 INTERACTIVEDEMONSTRATION
+5 FUTUREWORK
+REFERENCES
+[1] R. T. Azuma. A survey of augmented reality.Presence: Teleoper .
+Virtual Environ., 6(4):355–385, Aug. 1997. doi: 10.1162/pres.1997.6.
+4.355 1
+[2] S. Bandyopadhyay, V . Bahirwani, L. Aggarwal, B. Guda, L. Li, and
+A. Colaco. Yeti (yet to intervene) proactive interventions by multimodal
+ai agents in augmented reality tasks.arXiv preprint arXiv:2501.09355,
+2025. 1
+[3] D. Damen, H. Doughty, G. M. Farinella, A. Furnari, E. Kazakos,
+J. Ma, D. Moltisanti, J. Munro, T. Perrett, W. Price, et al. Rescaling
+egocentric vision: Collection, pipeline and challenges for epic-kitchens-
+100.International Journal of Computer Vision, 130(1):33–55, 2022.
+1
+[4] A. Flaborea, G. M. D. Di Melendugno, L. Plini, L. Scofano, E. De Mat-
+teis, A. Furnari, G. M. Farinella, and F. Galasso. Prego: online mis-
+take detection in procedural egocentric videos. In2024 IEEE/CVF
+Conference on Computer Vision and Pattern Recognition (CVPR), pp.
+18483–18492. IEEE, 2024. 1
+[5] S. Henderson and S. Feiner. Exploring the benefits of augmented
+reality documentation for maintenance and repair.IEEE transactions
+on visualization and computer graphics, 17(10):1355–1368, 2010. 1
+[6] C. Li, G. Wu, G. Y .-Y . Chan, D. G. Turakhia, S. Castelo Quispe, D. Li,
+L. Welch, C. Silva, and J. Qian. Satori : Towards proactive ar assistant
+with belief-desire-intention user modeling. InProceedings of the 2025
+CHI Conference on Human Factors in Computing Systems, pp. 1–24,
+2025. 1
+[7] R. Peddi, S. Arya, B. Challa, L. Pallapothula, A. Vyas, B. Gouripeddi,
+Q. Zhang, J. Wang, V . Komaragiri, E. Ragan, et al. Captaincook4d: A
+dataset for understanding errors in procedural activities.Advances in
+Neural Information Processing Systems, 37:135626–135679, 2024. 1
+[8] E. Rotondo and M. Gorlatova. Leveraging large multimodal models
+in real-time as safety assistants in augmented reality. InProceedings
+of the Second Workshop on Enhancing Security, Privacy, and Trust in
+Extended Reality, pp. 87–89, 2026. 1
+[9] F. Sener, D. Chatterjee, D. Shelepov, K. He, D. Singhania, R. Wang,
+and A. Yao. Assembly101: A large-scale multi-view video dataset for
+understanding procedural activities. In2022 IEEE/CVF Conference on
+Computer Vision and Pattern Recognition (CVPR), pp. 21064–21074.
+IEEE, 2022. 1
+[10] X. Wang, T. Kwon, M. Rad, B. Pan, I. Chakraborty, S. Andrist, D. Bo-
+hus, A. Feniello, B. Tekin, F. V . Frujeri, et al. Holoassist: an egocentric
+human interaction dataset for interactive ai assistants in the real world.
+in 2023 ieee. InCVF International Conference on Computer Vision
+(ICCV), pp. 20213–20224, 2023. 1
+[11] L. Xu, B. Yang, S. Jiang, K. Liu, K. Hou, Y . Fan, H. Chen, Z. Yan,
+and X. Jiang. Pro2assist: Continuous step-aware proactive assistance
+with multi-modal egocentric perception for long-horizon procedural
+tasks.Proceedings of the ACM on Interactive, Mobile, Wearable and
+Ubiquitous Technologies, 10(3):1–31, 2026. 1
+[12] B. Yao, M. Zhao, Z. Zhang, P. Wang, E. G. Chester, C. Yin, T. Li,
+V . Mishra, L. Padilla, O. Chatzipanagiotou, T. Pawlik, P. Zhang, W. Cao,
+and D. Wang. Exploring collaboration breakdowns between provider
+teams and patients in post-surgery care, 2026. 1
+[13] Y .-L. Ye, J. Wang, H. T. Wong, S. Xu, H. Qu, and W. Kam-Kwai. Reg-
+ular: Graph-grounded error recognition and assistance for procedural
+tasks in ar. InProceedings of the 39th Annual ACM Symposium on
+User Interface Software and Technology, UIST ’26, p. 1–16. ACM,
+Nov. 2026. doi: 10.1145/3830398.3830593 1, 2
+[14] Y . Zhang, X. L. Dong, Z. Lin, A. Madotto, A. Kumar, B. Damavandi,
+J. Chai, and S. Moon. Proactive assistant dialogue generation from
+2
+
+--- PAGE 3 ---
+Online Submission ID: 0
+streaming egocentric videos. InProceedings of the 2025 Conference on
+Empirical Methods in Natural Language Processing, pp. 12055–12079,
+2025. 1
+3

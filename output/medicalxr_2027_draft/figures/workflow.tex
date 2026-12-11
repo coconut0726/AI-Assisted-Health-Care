@@ -1,0 +1,35 @@
+% Original vector schematic of the implemented workflow; not a screenshot.
+\begin{tikzpicture}[
+  box/.style={draw=black!65,rounded corners=2pt,line width=0.55pt,
+    minimum height=1.32cm,text width=2.64cm,align=center,inner sep=5pt,
+    font=\sffamily\small},
+  flow/.style={-{Stealth[length=2mm]},line width=0.7pt},
+  labeltext/.style={font=\sffamily\scriptsize,text=black!75,align=center}
+]
+\node[box,fill=blue!6] (text) at (0,0)
+  {\textbf{Instruction text}\\Entered in the\\authoring tool};
+\node[box,fill=blue!6] (plan) at (3.48,0)
+  {\textbf{Two-stage authoring}\\Extract actions;\\generate visual checks};
+\node[box,fill=green!7] (review) at (6.96,0)
+  {\textbf{Mobile review}\\Inspect source quotes;\\edit care-plan checks};
+\node[box,fill=green!7] (store) at (10.44,0)
+  {\textbf{Versioned plan}\\Shared representation;\\load before a session};
+\node[box,fill=orange!9] (ar) at (13.92,0)
+  {\textbf{Headset guidance}\\Current action, checks,\\and explicit controls};
+\draw[flow] (text)--(plan);
+\draw[flow] (plan)--(review);
+\draw[flow] (review)--(store);
+\draw[flow] (store)--(ar);
+\node[box,fill=orange!9] (model) at (10.44,-2.45)
+  {\textbf{VLM observation}\\One RGB image;\\active conditions only};
+\node[box,fill=orange!9] (state) at (13.92,-2.45)
+  {\textbf{Application state}\\Dependencies, results,\\confirmations, history};
+\draw[flow] (ar.south west) -- ++(0,-0.5) -| (model.north);
+\node[labeltext] at (11.35,-1.02) {image + checks};
+\draw[flow] (model)--(state);
+\draw[flow] (state.north)--node[labeltext,right]{eligibility}(ar.south);
+\node[labeltext,text width=8.8cm] at (3.1,-2.4)
+  {\textbf{Scope of the visual assessment}\\
+  A visible state can support a listed condition.\\
+  It does not establish unobserved technique or clinical correctness.};
+\end{tikzpicture}

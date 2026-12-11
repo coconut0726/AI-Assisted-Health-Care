@@ -1,0 +1,1384 @@
+
+--- PAGE 1 ---
+IISE Transactions on Healthcare Systems Engineering
+ISSN: 2472-5579 (Print) 2472-5587 (Online) Journal homepage: www.tandfonline.com/journals/uhse21
+Automated procedural analysis via video-
+language models for AI-assisted nursing skills
+assessment
+Shen Chang , Dou Liu , Renran Tian , Kristen Leigh Swartzell , Stacie Lynn
+Klingler , Amy M. Nagle & Nan Kong
+To cite this article: Shen Chang , Dou Liu , Renran Tian , Kristen Leigh Swartzell , Stacie Lynn
+Klingler , Amy M. Nagle & Nan Kong (2026) Automated procedural analysis via video-language
+models for AI-assisted nursing skills assessment, IISE Transactions on Healthcare Systems
+Engineering, 16:2, 210-223, DOI: 10.1080/24725579.2026.2651352
+To link to this article:  https://doi.org/10.1080/24725579.2026.2651352
+© 2026 The Author(s). Published with
+license by Taylor & Francis Group, LLC.
+Published online: 05 Jun 2026.
+Submit your article to this journal 
+Article views: 590
+View related articles 
+View Crossmark data
+Citing articles: 1 View citing articles 
+Full Terms & Conditions of access and use can be found at
+https://www.tandfonline.com/action/journalInformation?journalCode=uhse21
+--- PAGE 2 ---
+Automated procedural analysis via video-language models for AI-assisted 
+nursing skills assessment
+Shen Changa, Dou Liub, Renran Tianc, Kristen Leigh Swartzelld, Stacie Lynn Klinglerd, Amy M. Nagled, and  
+Nan Konge 
+aWeldon School of Biomedical Engineering, Purdue University, West Lafayette, IN, USA; bDepartment of Industrial and Operations 
+Engineering, University of Michigan, Ann Arbor, MI, USA; cEdward P. Fitts Department of Industrial and Systems Engineering, North Carolina 
+State University, Raleigh, NC, USA; dSchool of Nursing, Purdue University, West Lafayette, IN, USA; eWeldon School of Biomedical 
+Engineering, Edwardson School of Industrial Engineering, Purdue University, West Lafayette, IN, USA 
+ABSTRACT 
+Consistent high-quality nursing care is essential for patient safety, yet current nursing education 
+relies on subjective, time-intensive instructor feedback, which limits the scalability and efficiency, 
+and thus hampers nursing competency development in practice. In this article, we introduce a 
+video-language model (VLM) framework for automated procedural analysis and feedback in nurs-
+ing skills training, with potential for integration into existing programs. Mimicking human skill 
+acquisition, the framework follows a curriculum-inspired progression, advancing from high-level 
+action recognition, fine-grained temporal decomposition, and ultimately to procedural reasoning. 
+This design supports scalable evaluation by reducing instructor workload while preserving assess-
+ment quality. The system provides three core capabilities: (1) identifying missing or misordered 
+sub-actions in nursing skill videos, (2) generating explainable feedback on the detected errors, and 
+(3) enabling objective, consistent formative evaluation of procedures. Validation on synthesized 
+videos demonstrates reliable deviation detection and temporal localization, highlighting its ability 
+to handle variability in real-world nursing training. By addressing workflow bottlenecks and sup-
+porting large-scale, standardized evaluation, this work advances AI in nursing education, contribu-
+ting to workforce development and safer patient care.
+KEYWORDS 
+Video-language models; 
+procedural analysis; work 
+competence evaluation; 
+nursing education; temporal 
+reasoning; automated 
+feedback; multistage 
+learning; action 
+segmentation   
+1. Introduction
+The resilience of healthcare systems rests heavily on a well- 
+trained and proficient nursing workforce. Nurses, constituting 
+nearly 50% of healthcare workers worldwide, perform safety- 
+critical procedures at workplace that directly shape patient 
+outcomes and overall well-being (World Health Organization, 
+2025). Yet, healthcare systems face a dual challenge: an esca-
+lating shortage of qualified nurses and growing demands for 
+nursing care (American Association of Colleges of Nursing, 
+2023, 2024; US Chamber of Commerce, 2024). This imbalance 
+places unprecedented pressure on nursing education pro-
+grams worldwide to expand their training capacity while 
+upholding an uncompromising standard on the training per-
+formance. This pressure is particularly felt in the training of 
+nursing skills. Nursing skills encompass both hard (technical) 
+skills like patient assessment, medication administration, 
+wound care, and cardiopulmonary resuscitation (CPR), and 
+soft (interpersonal) skills such as communication, empathy, 
+critical thinking, problem-solving, and adaptability. Effective 
+nursing care depends on high competence of these skills in 
+order to provide quality care, manage complex situations, and 
+collaborate on healthcare teams at workplace. Thus, skills 
+training in a nursing school focuses on coordinated clinical 
+reasoning, precise temporal execution, and integrated deci-
+sion-making (Mukurunge et al., 2025; Osorio et al., 2024; 
+Øvrebø et al., 2025).
+In a nursing school, skill training outcomes are usually 
+assessed by experienced human instructors. Recently, the shift 
+toward competency-based education has further intensified this 
+assessment burden, as to each learner, it requires monitoring 
+the progressive demonstration of nursing skill competency 
+throughout the curriculum rather than performing one-time 
+evaluations only (American Association of Colleges of Nursing, 
+2021). However, many nursing schools experience an unhealthy 
+instructor-student ratio. As a result, training of many learners 
+on nursing skills are not evaluated or at least not evaluated peri-
+odically throughout the curriculum. On the other hand, current 
+automated assessment methods often fall short in attempt of 
+capturing the full complexity when performing nursing skills. 
+These limitations create an urgent need for an artificial intelli-
+gent system capable of assessing nursing skills by evaluating 
+CONTACT Nan Kong 
+ nkong@purdue.edu 
+ Weldon School of Biomedical Engineering, Edwardson School of Industrial Engineering, Purdue University, West 
+Lafayette, IN, USA. 
+� 2026 The Author(s). Published with license by Taylor & Francis Group, LLC. 
+This is an Open Access article distributed under the terms of the Creative Commons Attribution-NonCommercial-NoDerivatives License (http://creativecommons.org/licenses/by-nc-nd/4.0/), which 
+permits non-commercial re-use, distribution, and reproduction in any medium, provided the original work is properly cited, and is not altered, transformed, or built upon in any way. The terms 
+on which this article has been published allow the posting of the Accepted Manuscript in a repository by the author(s) or with their consent.
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING 
+2026, VOL. 16, NO. 2, 210–223 
+https://doi.org/10.1080/24725579.2026.2651352 
+--- PAGE 3 ---
+procedural competence, detecting errors, and providing inter-
+pretable, actionable guidance to learners.
+Emerging advances in video-language models (VLMs) 
+offer an opportunity to bridge this gap (Ashutosh et al., 
+2025; Li et al., 2022; Tang et al., 2026; Zhang et al., 2023a). 
+VLMs demonstrate a remarkable capability of analyzing 
+complex sequential activities, understanding temporal rela-
+tionships, and generating context-aware feedback. Unlike 
+conventional action recognition models, VLMs integrate vis-
+ual perception with reasoning about procedural correctness, 
+safety, and skill progression. Despite these strengths, their 
+application to nursing skills assessment remains largely 
+unexplored, as the corresponding clinical tasks demand 
+exceptional precision, fine-grained temporal understanding, 
+and interpretable evaluations—capabilities that current 
+VLMs have yet to fully realize in nurse training contexts 
+among many others in medical education.
+To address this challenge, we introduce a VLM system that 
+automatically evaluates nursing skills and provides structured 
+feedback—the first framework applying VLMs to nurse train-
+ing with curriculum-inspired hierarchical evaluation. Our 
+method mirrors human skill acquisition: progressing from 
+fundamental action recognition to sophisticated error detec-
+tion and finally to comprehensive procedural reasoning. This 
+systematic design enables assessment across skill levels, from 
+novice learners to expert practitioners, and supports three 
+principal capabilities: (1) systematic error diagnosis—auto-
+matically identifying missing or misordered fine-grained 
+sub-actions in procedures, (2) natural language feedback gen-
+eration—explaining assessments to learners in actionable 
+terms, and (3) standardized evaluation—ensuring consistent 
+skill competence assessment across institutions. By combining 
+visual and temporal analyses, we enable comprehensive evalu-
+ation of procedural execution that transcends individual 
+action recognition. It is important to note that due to the 
+safety-critical nature of nursing care, this system is designed 
+as an AI-Assisted’ tool for formative feedback, intended to 
+support instructors and managers rather than replacing them 
+in high-stakes summative assessments.
+Our evaluation demonstrates superior performance across 
+multiple nursing procedures, achieving 31.4% accuracy in 
+procedure identification, 51.7% relative improvement in 
+fine-grained temporal segmentation (F1: 0.352 at IoU � 0.5 
+vs. base model 0.232), 55.4% relative improvement in miss-
+ing action prediction (F1: 0.620 vs. base model 0.399). More 
+encouragingly, our evaluation shows substantial gains in 
+chronological reasoning, with our best model achieving a 
+performance more than doubling the baseline performance 
+in detecting misordered segments (Hit@0.5s: 0.1257 vs. base-
+line 0.0622). These results suggest the framework’s effective-
+ness across all hierarchical assessment tasks.
+In what follows, we summarize our contributions to ena-
+bling AI-based automated procedural assessment for nursing 
+skills performance in the following four critical aspects:
+� First VLM-Based Procedure Analysis Framework. To 
+the best of our knowledge, this work presents the first 
+VLM-based framework for end-to-end procedural ana-
+lysis, going beyond individual action recognition.
+� Curriculum-Inspired Assessment Hierarchy. The sys-
+tem mirrors hierarchical cognitive skill acquisition, ena-
+bling progressive evaluation for diverse mental processes 
+and decision-making competencies.
+� Interpretable Natural Language Feedback. The frame-
+work provides interpretable, actionable feedback through 
+contextual explanation, enabling standardized evaluation 
+and skill correction guidance.
+� Robust Evaluation across Procedures. We demonstrate 
+the model’s capability to reliably detect procedural errors, 
+identify temporal inconsistencies, and assess missing or 
+misordered actions across diverse nursing skills, such as 
+venipuncture, wound dressings, and urinary retention 
+catheterization, which involve complex prescriptive 
+action-based dynamics and potentially significant varia-
+tions among trainees.
+Beyond nursing, the developed VLM framework offers a 
+generalizable solution to automatic analysis of prescriptive 
+mental and decision processes in training workforces in 
+diverse domains of similar characteristics, such as medical 
+technicians, emergency responders, and precision manufac-
+turing operators. Our approach, integrating sophisticated 
+procedural reasoning with explainable feedback mechanisms, 
+provides a scalable and interpretable foundation for develop-
+ing procedural assessment technologies in various domains 
+that require workers’ procedural precision and reasoning 
+capability.
+2. Background and related work
+2.1. Automated procedural assessment: AI foundations
+Considering the problem of using AI to assess a pre-licen-
+sure nursing student’s competence on some fundamental 
+nursing skill such as intravenous cannulation or medication 
+administration, current AI systems can detect needle-tissue 
+entry (Ogbonnaya et al., 2025), track motor movements 
+(Kwon et al., 2022), and identify procedural instruments 
+(Ogbonnaya et al., 2025). However, they cannot determine 
+whether aseptic techniques were practiced, decision contra-
+indications were recognized, or clinical judgments were 
+applied, in alignment with safe nursing practice (Ogbonnaya 
+et al., 2025). This limitation reveals a fundamental challenge 
+to automated assessment of nursing decision-making proc-
+esses: while AI excels at recognizing what happened, it 
+struggles to evaluate whether it occurred correctly according 
+to heuristic nursing standards.
+AI methods applied to nursing assessment has progressed 
+from early template-matching systems that performed well 
+in controlled environments but lacked temporal reasoning 
+(Jain et al., 2015), to deep learning-based methods that inte-
+grate convolutional and recurrent neural networks capable 
+of modeling procedural workflows with increased spatial- 
+temporal sensitivity (Hashemi et al., 2025; Khalid et al., 
+2020). Multimodal integration combining visual inputs, pose 
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 211
+--- PAGE 4 ---
+estimation, and contextual cues has demonstrated improved 
+alignment between AI assessment and instructor evaluation 
+(Kasa et al., 2022).
+Despite these methodological advances, current AI sys-
+tems are primarily capable of recognizing individual actions; 
+yet able to assess nursing competency holistically, ranging 
+from clinical reasoning, to patient safety vigilance, to proto-
+col adherence, a spectrum of core components in profes-
+sional practice (Dai et al., 2024). This fundamental 
+limitation emphasizes the need for developing AI technolo-
+gies for the capability of sequential reasoning and feedback 
+generation, thus truly enabling AI-assisted nursing compe-
+tency training.
+2.2. VLMs for sequential activity understanding
+Recent developments in VLMs have introduced transforma-
+tive capabilities for temporal reasoning, multi-step analysis, 
+and interpretable procedural understanding. Contemporary 
+VLM architectures, including Video-LLaMA, VideoChatGPT, 
+GPT-4V, and BLIP-2, demonstrate sophisticated integration 
+of visual and linguistic modalities for complex sequential 
+activity analysis (Zhang et al., 2023b; Zohar et al., 2024).
+These models exhibit advanced temporal reasoning 
+capabilities through innovative architectural approaches. 
+Recursive decomposition methods enable breaking com-
+plex videos into manageable subtasks with subtask-specific 
+sliding context windows, achieving linear scaling for 
+extended procedural sequences (Fateh et al., 2024). 
+Token-based temporal modeling, including relative time 
+tokens and continuous temporal token spaces, provides 
+robust representations for fine-grained temporal discrim -
+ination, with substantial gains reported in correctness and 
+temporal understanding (Huang et al., 2024).
+Multi-step sequence analysis represents a core strength of 
+modern VLMs, enabled by sophisticated attention mecha-
+nisms and memory management strategies. Dynamic mem-
+ory architectures with adaptive frame selection allow 
+efficient processing of long-form procedural videos, while 
+hierarchical token merging approaches balance global con-
+textual understanding with local feature preservation (Diko 
+et al., 2025; Weng et al., 2024). Chain-of-thought prompting 
+mechanisms enable step-by-step reasoning explanations, pro-
+viding the interpretable feedback essential for educational 
+applications (Wang et al., 2024).
+The interpretability advantages of VLMs stem from their 
+natural language generation capabilities and attention-based 
+explanatory mechanisms. Unlike traditional computer vision 
+approaches that provide opaque confidence scores, VLMs 
+can generate detailed explanations of their reasoning proc-
+esses, identify critical temporal segments, and provide con-
+textual feedback aligned with human understanding (Ren 
+et al., 2024). These capabilities give hope to addressing fun-
+damental limitations in existing procedural assessment sys-
+tems regarding explainability and practical utility, which are 
+crucial in nursing education.
+While these advances demonstrate VLM capabilities for 
+temporal reasoning and interpretable feedback, their 
+application to nursing education remains unexplored. No 
+existing studies address domain-specific procedural complex-
+ity or step-level error detection in clinical contexts. Current 
+implementations target general video understanding of nurs-
+ing skills performance rather than sanctification of specific 
+requirements, including procedural hierarchies, error taxon-
+omies, and medically-validated feedback. The limited avail-
+ability of annotated video datasets necessitates alternative 
+approaches such as domain adaptation and few-shot learn-
+ing (Cui et al., 2023; Pachetti & Colantonio, 2024). These 
+gaps establish nurse training as a suitable domain for 
+extending VLM capabilities while addressing practical 
+instructional needs.
+2.3. Nurse training assessment: Gaps & opportunities
+Nurse training programs worldwide struggle with assessment 
+bottlenecks that hamper educational quality and workforce 
+development. Nursing schools are turning away large num-
+bers of qualified applicants because they don’t have enough 
+faculty, classroom, or clinical site capacity, ultimately pro-
+ducing fewer nurses than needed in today’s healthcare 
+industry.
+Instructor-based performance evaluations dominate in 
+nurse training, yet these evaluations suffer from substantial 
+subjectivity and institutional variability (Gimenes et al., 
+2024; Glauberman et al., 2023). Evaluator consistency proves 
+to be problematic, with agreement rates fluctuating dramat-
+ically across assessment of different skills (Cook & Artino, 
+2022). Meanwhile, the assessment workload places unsus-
+tained demands on clinical faculty, driving up learning costs 
+(Hewitt & Bleich, 2023) and instructor turnover rates which 
+both weaken the training program quality (Aldhafeeri & 
+Alanazi, 2024; Smith & Johnson, 2023). Further, despite 
+established standards (Benner, 2020; International Council 
+of Nurses, 2020), programmatic implementation varies sig-
+nificantly between institutions (Storm et al., 2020) for their 
+different capacities, which creates uneven student prepared-
+ness at the graduation.
+While technological solutions promise to address the 
+above assessment challenges, existing AI approaches in nurs-
+ing evaluation remain inadequate. Most AI systems target 
+isolated gesture recognition or single-action classification 
+(Linardakis et al., 2025; Tchantchane et al., 2023), failing to 
+capture complete action sequences or decision-making proc-
+esses (Wang et al., 2024; Weng et al., 2024). This techno-
+logical limitation creates a fundamental mismatch with 
+nursing education requirements, which demand evaluation 
+of integrated competencies including sequential task execu-
+tion, safety protocol maintenance, and real-time problem- 
+solving capabilities across extended patient encounters.
+The inadequacy of these AI systems stems from nursing 
+procedures that present distinct analytical challenges, as con-
+ventional video analysis approaches fail. Considering blood 
+glucose monitoring (BGM), competent performance requires 
+coordinated patient preparation, aseptic technique, proper 
+blood collection, and accurate meter reading—all occurring 
+within fluid temporal boundaries rather than discrete action 
+212
+ S. CHANG ET AL.
+--- PAGE 5 ---
+segments. Automated systems may detect “finger puncture” 
+as an isolated action but cannot evaluate whether proper 
+patient education was provided, contamination risks were 
+minimized throughout, or subsequent care decisions were 
+guided by clinical interpretation of the results.
+These limitations reveal that the assessment challenge 
+extends far beyond individual skill recognition to compre-
+hensive procedural reasoning. Competence in nursing skills 
+often requires sustained attention to patient safety, ongoing 
+clinical judgment, and adaptive responses to changing 
+conditions across interconnected care sequences. 
+Cardiopulmonary resuscitation with manual resuscitation 
+bag (CPR-MRB) exemplifies this temporal complexity. The 
+competence demands not only proper chest compression 
+technique and ventilation timing, but also sustained assess-
+ment of patient responsiveness, continuous monitoring of 
+circulation signs, and adaptive adjustment of intervention 
+intensity (International Liaison Committee on Resuscitation, 
+2025). Surgical hand scrub (SHS) represents an ongoing 
+commitment to the segmentation technique that must per-
+sist through subsequent patient contact phases (Yangi et al., 
+2025). Nasogastric tube (NGT) placement requires continu-
+ous evaluation of patient positioning, anatomical considera-
+tions, and comfort monitoring throughout extended 
+procedural timeframes (Haywood, 2025).
+In this work, we address the above assessment challenges 
+with AI for automated nursing skill analysis through a hier-
+archical learning strategy, which sequentially builds the 
+VLM proficiency from fundamental procedure recognition, 
+to granular action segmentation, and to advanced diagnostic 
+reasoning.
+3. Methodology
+In this section, we demonstrate how to use a VLM frame-
+work which is guided by curriculum-inspired progressive 
+learning to develop the proposed automated procedural 
+assessment. We begin by outlining the overall research 
+framework, which decomposes the complex procedural 
+assessment challenge into a task hierarchy of three levels. 
+We then detail the dataset curation pipeline, which includes 
+(1) the construction of a nursing video corpus with fine- 
+grained action annotations, (2) the design of advanced 
+reasoning datasets for masked prediction and shuffled cor-
+rection, and (3) the visual temporal overlays integration. 
+Next, we present a novel multistage training strategy, which 
+systematically spans from coarse-grained procedure-aware 
+learning through fine-grained dense action understanding to 
+higher-order reasoning capabilities. We conclude this section 
+by presenting an experimental validation framework, which 
+assesses the performance of identifying various procedures 
+and the ability of conducting fine-grained action segmenta-
+tion with dense captioning with publicly accessible data. 
+Under the experimental framework, we further assess the 
+robustness of the AI training strategy effectiveness under 
+two types of procedural errors: missing and misordered 
+actions in performing some nursing skill, with data synthe-
+sized from the publicly accessible data.
+3.1. VLM-based framework overview
+The core objective of this study is to explore the potential 
+and feasibility of leveraging VLMs in nursing skills assess-
+ment. To develop the foundational capabilities from ground 
+up, we designed a systematic experimental pipeline aimed at 
+comprehensively evaluating the model performance across 
+diverse training strategies and multimodal scenarios. As 
+illustrated in Figure 1, the overall framework involves three 
+hierarchical AI learning tasks, which progressively builds up 
+the AI’s temporal understanding and reasoning capabilities.
+3.1.1. Task 1: Procedure identification and coarse-grained 
+temporal segmentation
+This task aims to evaluate the VLMs’ capacity to automatic-
+ally identify the procedures involved in nursing skills and fur-
+ther achieve precise temporal localization of core procedural 
+segments, from completely untrimmed video sequences. 
+Please note that coarse-grained segment sequencing and tem-
+poral proximity often imply the preliminary competence of 
+nurses in performing fundamental nursing skills. Specifically, 
+this task evaluates both Top-1 accuracy for procedure classifi-
+cation and temporal segmentation accuracy. Given an 
+untrimmed video input and a specific prompt, the model is 
+tasked to predict the ground-truth procedure label (e.g., 
+Defibrillation, Injection by Pump) and output a series of dis-
+crete temporal segments (i.e., start_time, end_time). 
+Crucially, these segments are discontinuous, mirroring real- 
+world nursing practice where a complete procedure consists 
+of “essential” or “value-added” patient-facing procedural 
+actions interspersed with “non-essential” behaviors (e.g., walk-
+ing or waiting). Hence, the model must explicitly infer and 
+localize only the essential actions while filtering out those 
+non-essential ones, treated as background noise. The overview 
+of this task is shown in the upper-left corner of Figure 1.
+3.1.2. Task 2: Fine-grained action segmentation and dense 
+captioning
+This task aims to expand the VLMs’ capacity to offer a richer 
+understanding of nursing action sequences through dense tem-
+poral segmentation and detailed stepwise captioning. The 
+model is expected to decompose videos into granular action 
+segments while generating corresponding textual descriptions 
+with temporal alignment. With this task, fine-grained temporal 
+reasoning and vision-language alignment capabilities are critic-
+ally evaluated as an in-depth competency of nurses. Building 
+upon the procedural recognition in Task 1, Task 2 advances to 
+fine-grained understanding by decomposing the procedure into 
+granular sub-actions. Specifically, this task requires the model 
+to perform dense temporal segmentation and generate detailed 
+descriptions for each identified step. Unlike the high-level labels 
+in Task 1, Task 2 focuses on capturing the precise execution 
+details and vision-language alignment.
+An example of the expected output (i.e., generated cap-
+tions) is provided below:
+½0 s, 2 s�: “The nurse gently raises the patient’s head with 
+support from both hands, ensuring comfort and alignment.”
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 213
+--- PAGE 6 ---
+½3 s, 5 s�: “The nurse carefully shifts the patient’s head to the 
+left, adjusting the neck position for optimal breathing.”
+½6 s, 8 s�: “The nurse repositions the patient’s arms, placing 
+them closer to the sides for stability.”
+½9 s, 12 s�: “The nurse lifts the patient’s shoulders slightly, 
+adjusting the upper body alignment for enhanced comfort.”
+½13s, 15s�: “The nurse finalizes the positioning, ensuring all 
+extremities are supported and the patient is in a balanced, stable 
+state.”
+To comprehensively assess performance, we evaluate tem-
+poral localization accuracy using Intersection over Union 
+(IoU) based Precision, Recall, and F1-scores at multiple 
+thresholds (e.g., 0.3, 0.5, 0.7). Furthermore, for correctly 
+localized segments, we measure the semantic quality of the 
+generated captions using Rouge-L and Token-F1 metrics.
+3.1.3. Task 3: Robustness evaluation on incorrect skill 
+performances
+This task aims to evaluate the AI’s capability for causal and 
+chronological reasoning through deliberately perturbed per-
+formance videos. Specifically, inspired by incorrect skill exe-
+cution in nursing practice, the model can (1) identify 
+procedural incompleteness caused by omitted actions and 
+infer their temporal locations (missing action detection) and 
+(2) detect violations in action order and determine the cor-
+responding time intervals (action order correction). 
+Consequently, the task is divided into two sub-tasks.
+For missing action detection: The model is prompted to 
+perform a binary classification of procedural completeness, 
+i.e., whether any required action is absent. When a missing 
+action is identified, the model also estimates its temporal 
+location, reflecting its capacity for precise temporal reason-
+ing. Performance is assessed using the F1-score for classifi-
+cation and the Hit Ratio at multiple temporal thresholds 
+(e.g., Hit@0.5s, Hit@1.0s) for localization.
+For action order correction: Given that the test set is per-
+turbed via either random segment swapping or cyclic shift-
+ing, the model is tasked with identifying the temporally 
+misplaced sub-action segments. As in the missing action 
+detection task, performance is measured using the Hit Ratio.
+To sum up, this evaluation demonstrates the AI model’s 
+ability to perform causal inference and develop chronological 
+understanding in scenarios inspired by real nursing practice.
+This multistage approach, from coarse-grained evaluation 
+to fine-grained analysis with dual reasoning assessment, ena-
+bles systematic evaluation of VLMs’ capabilities on assessing 
+the reasoning competency required in nursing care.
+Figure 1. Overview of the multistage VLM framework for automated procedural assessment in nursing skills training across three hierarchical tasks.
+214
+ S. CHANG ET AL.
+--- PAGE 7 ---
+3.2. Datasets curation pipeline
+3.2.1. Nursing video corpus
+In this study, all datasets are systematically curated from the 
+recently open-sourced nursing video corpus, NurViD. 
+NurViD constitutes a comprehensive and large-scale multi-
+modal dataset featuring expert-annotated procedural sequen-
+ces specifically tailored for nursing skill assessment. The 
+corpus encompasses approximately 1.5K video instances 
+spanning 51 distinct nursing procedures and 177 granular 
+action primitives. Compared with existing single-action or 
+limited-scale video benchmarks, NurViD addresses critical 
+scalability limitations and provides a robust foundation for 
+advancing deep learning methodologies in nursing skills 
+assessment. Each annotation provides precise temporal local-
+ization of relevant action segments within extended video 
+sequences, accompanied by an action taxonomy. We lever-
+aged these dense, timestamp-aligned labels to extract pro-
+cedural clips for subsequent model training and fine-tuning. 
+The hierarchical annotation structure enables both coarse- 
+grained procedural classification and fine-grained temporal 
+segmentation, supporting comprehensive multimodal 
+instruction-tuning across diverse nursing scenarios.
+3.2.2. Fine-grained time segmentation and dense 
+captioning
+Following the initial curation process, we obtained approxi-
+mately 5.6K video clips through temporal trimming based 
+on expert annotation. To enable effective training and evalu-
+ation of our models on fine-grained action segmentation 
+and dense captioning tasks, a high-quality dataset(NurViD- 
+Dense) with comprehensive temporal annotations was essen-
+tial. However, the original video corpus lacked such granular 
+labels and contained substantial segments with minimal dis-
+cernible actions or predominantly verbal explanations, ren-
+dering them unsuitable for action recognition and temporal 
+reasoning.
+To address these limitations, we developed a semi-auto-
+mated annotation pipeline that simultaneously generated 
+dense temporal labels and curated corresponding high-quality 
+procedural contents, leveraging the advanced multimodal 
+understanding capabilities of GPT-4o. At the core of this 
+pipeline is the conversion of video sequences into a static 
+Temporal Storyboard format, as illustrated in Figure 2. 
+Specifically, frames were systematically sampled at one frame 
+per second, with each frame augmented by timestamp-aligned 
+labels overlaid at the top-left corner. The timestamped frames 
+were subsequently concatenated horizontally in a chrono-
+logical order to construct a single composite image sequence.
+This storyboard representation effectively transformed 
+temporal video dynamics into spatially structured sequences, 
+facilitating direct processing by VLMs through frame-level 
+visual reasoning. The resulting temporal storyboard was 
+input to GPT-4o with comprehensive prompt engineering, 
+incorporating few-shot exemplars provided by nursing edu-
+cators to establish a consistent annotation style. The model 
+was configured to function as a domain-expert nursing 
+assessor, responsible for identifying all distinct observable 
+sequential actions and generating precise temporal bounda-
+ries (start and end timestamps inferred from visual time-
+stamps), accompanied by concise descriptive captions for 
+each action segment. All generated labels were strictly con-
+strained to align with NurViD’s expert-validated temporal 
+boundaries and action taxonomies, ensuring that the funda-
+mental procedural structure remains grounded in clinical 
+expertise. This integrated approach served two purposes: 
+generating dense temporal labels for valid procedural clips 
+while simultaneously filtering low-quality contents through 
+automated curation. Clips lacking meaningful actions, 
+including static scenes, equipment-only sequences, or pre-
+dominantly explanatory segments, were systematically 
+excluded from the final cleaned analytical dataset.
+In summary, the annotation yielded model-generated 
+labels rather than direct expert-input labels, which may 
+introduce systematic biases, deviations from clinical stand-
+ards, or evaluation circularity. Such risk was mitigated 
+through strict adherence to expert-validated temporal struc-
+tures and action taxonomy. This work is therefore posi-
+tioned as a feasibility study to establish the technical 
+foundation for VLM-based procedural annotation, with 
+comprehensive expert validation required prior to clinical 
+deployment.
+3.2.3. Advanced reasoning on missing action detection 
+and action order correction
+Building on the work above, we synthesized two additional 
+datasets to train the AI model’s capabilities in complex 
+causal and chronological reasoning with two specific tasks: 
+missing action detection and action order correction. The 
+ground truth for these advanced reasoning tasks were sys-
+tematically generated through structured prompt engineering 
+with GPT-4o, leveraging the dense captions from our tem-
+porally annotated clips.
+The Missing Action Detection dataset (Nurvid-Masked) 
+was designed to enhance the model’s causal inference and 
+contextual reasoning capabilities through temporal action 
+reconstruction. Drawing inspiration from effective infilling 
+techniques, we implemented a masked action paradigm where 
+each annotated video clip underwent selective temporal mask-
+ing. Specifically, we randomly selected one action segment 
+using its pre-defined temporal boundaries (start_time, 
+end_time), then systematically obscured the corresponding 
+video frames by replacing them with a sequence of blank 
+frames.
+To generate corresponding training labels, we provided 
+the ground truth captions of remaining visible segments to 
+GPT-4o, accompanied by placeholder indicators for the 
+masked portions. The language model was prompted to gen-
+erate a structured response containing detailed reasoning 
+processes based on visible contextual cues, followed by the 
+predicted_caption for the obscured procedural seg-
+ment. This approach created a comprehensive dataset for 
+training models to logically reconstruct missing actions 
+through step-by-step causal explanations.
+The Action Order Correction dataset (NurViD-Shuffled) 
+was designed to reinforce the understanding of standard 
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 215
+--- PAGE 8 ---
+operating procedures and logical action flows inherent to 
+nursing skill protocols. This dataset employed systematic 
+chronological manipulation of action segments within each 
+procedural clip. We primarily implemented two types of 
+temporal perturbation: swap operations, where positions of 
+two randomly selected action segments were exchanged, and 
+shift transformations, where all segments were advanced 
+sequentially while repositioning the initial segment at the 
+sequence terminus. These manipulations generated proced-
+urally incorrect video sequences that violated established 
+protocols.
+Ground truth annotations for this task were generated by 
+providing the set of captions corresponding to the action 
+sequence to GPT-4o with structured prompt instructions. 
+The model generated comprehensive responses containing 
+four critical components: 1) binary classification determining 
+sequence correctness; 2) identification of misplaced segments 
+with detailed rationale; 3) reconstruction of correct chrono-
+logical action sequences; and 4) natural language reason-
+ing explaining procedural violations (e.g., “Hand hygiene 
+must be performed before patient contact”). These two syn-
+thesized datasets were instrumental to conducting Stage 3 
+(reasoning over missing actions) and Stage 4 (reasoning 
+over misordered actions) training phases, respectively.
+3.2.4. Timestamp overlay
+To investigate whether explicit temporal cues could enhance 
+the AI model’s temporal reasoning and localization capabilities, 
+we introduced visual timestamp overlay augmentation, an add-
+itional preprocessing step for several experimental conditions. 
+The underlying hypothesis posited that providing persistent, 
+explicit temporal signals directly within the visual input stream 
+might improve the model’s temporal grounding for time-sensi-
+tive procedural tasks. Specifically, we rendered elapsed time 
+information, formatted as SS:MS, onto the top-left corner of 
+each video frame, thereby embedding temporal metadata as a 
+visible element within the visual sequence itself. This approach 
+transforms implicit temporal information into explicit visual 
+cues that can be directly processed through the model’s vision- 
+language alignment mechanisms.
+The rationale for this design is multifaceted. First, it pro-
+vides unambiguous temporal reference points, potentially 
+reducing the model’s reliance on implicitly inferring tem-
+poral progression from visual motion cues and the proced-
+ural context. Second, it reframes aspects of the temporal 
+localization challenge into a text-recognition task, thereby 
+leveraging the optical character recognition (OCR) capabil-
+ities inherent in modern VLMs. This dual-modality 
+approach in the design enables the model to integrate both 
+visual procedural understanding and explicit temporal 
+markers for enhanced timestamp-aligned reasoning.
+Through this exploratory augmentation strategy, we 
+aimed to examine whether time-stamp overlays could facili-
+tate more precise alignment between the model’s generated 
+descriptions, predicted segment boundaries, and the under-
+lying video timeline. This investigation contributes to com-
+paring the effectiveness of explicit temporal guidance versus 
+Figure 2. VLM-powered data curation workflow producing multi-level annotations for training the proposed AI-based automated procedural assessment model.
+216
+ S. CHANG ET AL.
+--- PAGE 9 ---
+implicit temporal inference in procedural assessment of 
+nursing skill performance.
+3.3. Multistage training strategy
+Our core methodological approach employs a multistage, 
+curriculum-inspired fine-tuning strategy that progressively 
+guides a general-purpose VLM from coarse-grained proced-
+ural understanding to fine-grained temporal analysis and to 
+complex causal and chronological reasoning. All training 
+phases utilize the Qwen2.5-VL-7B model (with the 3B ver-
+sion for baseline comparisons).
+3.3.1. Stage 1: Coarse-grained procedure-aware learning
+The primary objective is to establish robust vision-language 
+alignment for fundamental nursing procedure recognition. 
+We adopt a coarse-grained instruction-tuning strategy where 
+the model processes extended nursing video sequences 
+annotated with temporal segment boundaries and corre-
+sponding procedural taxonomies as target responses. This 
+stage emphasizes holistic understanding of nursing skills in 
+terms of their entire processes, prioritizing broader temporal 
+structure and semantic comprehension over fine-grained 
+step-by-step decomposition. By grounding the model in 
+comprehensive procedure recognition within extended tem-
+poral contexts, we establish a foundational understanding 
+that supports more refined learning in subsequent stages. 
+Therefore, this stage serves as the specific preparation for 
+Task 1, equipping the model with the fundamental capability 
+to identify procedures and perform coarse-grained temporal 
+segmentation from untrimmed video inputs.
+3.3.2. Stage 2: Fine-grained dense action understanding
+Upon establishing the procedure-level foundation, the 
+second stage transitions toward fine-grained temporal com-
+prehension and dense captioning. The model undergoes 
+instruction-tuning on densely annotated action segments, 
+pairing temporally trimmed video clips with detailed 
+descriptive captions. With the aim of establishing action 
+relevance achieved, Stage 2 emphasizes precise temporal 
+boundary assignment and comprehensive caption generation 
+describing procedural content and clinical intent. This 
+enhances temporal reasoning capabilities while reinforcing 
+vision-language alignment within the multimodal frame-
+work. This fine-grained instruction tuning directly corre-
+sponds to the objectives of Task 2, enabling the model to 
+precisely localize action boundaries and generate dense cap-
+tions that reflect stepwise procedural details.
+3.3.3. Stage 3: Causal reasoning through missing action 
+prediction
+Once action-level comprehension is formulated, Stages 3 
+and 4 transcend isolated video feature recognition toward 
+modeling inter-action correlations. This progression 
+addresses a critical limitation: models trained exclusively on 
+short clips may capture local features effectively but struggle 
+to understand fragment interrelations within broader pro-
+cedural contexts. These stages emphasize reasoning over 
+temporal dependencies and sub-action interconnections. In 
+Stage 3, we employ an AI model for missing action predic-
+tion to enhance causal reasoning capabilities. The model, 
+which is pre-trained through Stages 1 and 2, undergoes fur-
+ther instruction-tuning using edited video clips where action 
+segments are intentionally masked. The training objective 
+requires inferring the absent segments and generating corre-
+sponding captions by leveraging contextual information 
+from surrounding visible steps. At this stage of AI model 
+training, we emulate human learners’ ability to reconstruct 
+omitted portions through reasoning over previously 
+observed actions and their logical continuity. This AI learn-
+ing paradigm has demonstrated significant efficacy in 
+enhancing global contextual understanding across deep 
+learning domains. By applying this framework within the 
+video-language domain, we strengthen the model’s percep-
+tion of both local action features and their causal relation-
+ships, propelling toward extensive procedural understanding. 
+By learning to reconstruct masked intervals, this stage expli-
+citly fosters the causal reasoning capabilities evaluated in 
+Task 3, specifically targeting the identification of gaps within 
+incomplete clinical workflows.
+3.3.4. Stage 4: Chronological reasoning through action 
+order correction
+As a complementary approach to further enhance reasoning 
+capabilities, Stage 4 introduces sequence-focused tasks expli-
+citly targeting action order comprehension. The model proc-
+esses video clips arranged in original chronological order or 
+deliberately perturbed sequences. The learning objective 
+requires determining whether sub-action sequences are pro-
+cedurally correct and contextually reasonable. This stage of 
+AI model training highlights the importance of recognizing 
+individual sub-actions while reasoning about temporal 
+dependencies and logical progression. By training the model 
+to distinguish coherent procedural flows from disordered 
+sequences, Stage 4 reinforces the capacity to capture under-
+lying narrative structures of nursing procedures. Notably, 
+sequence correction paradigms have been broadly adopted 
+in the existing video and language modeling research; here 
+we extend their utility to nursing skills training contexts. 
+This phase strengthens the model’s ability to integrate local 
+observations into consistent global sequences, moving 
+toward a thorough and interpretable understanding of com-
+plex procedures. This phase establishes the chronological 
+reasoning necessary to distinguish between correct and erro-
+neous flows, serving as the primary foundation for the 
+action order correction component of Task 3.
+3.3.5. Summary
+The proposed four-stage curriculum progressively guides the 
+model from coarse-grained recognition toward fine-grained 
+understanding and reasoning. Stage 1 establishes founda-
+tional alignment through procedure-level recognition on 
+extended videos. Stage 2 advances through densely 
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 217
+--- PAGE 10 ---
+segmented sub-action analysis with descriptive captions, 
+bridging video-text alignment at finer temporal resolution. 
+Stage 3 focuses on causal reasoning via missing action pre-
+diction, which train the models to enhance contextual 
+dependency inference and procedural continuity reconstruc-
+tion. Stage 4 focuses on chronological reasoning via action 
+order correction, which trains the models to distinguish 
+coherent procedural flows from perturbed sequences.
+Together, these stages form a coherent, human-inspired 
+learning trajectory: from broad recognition to detailed ana-
+lysis, culminating in holistic reasoning. This design strength-
+ens the model’s capacity to understand nursing skill 
+procedures across multiple levels of granularity while captur-
+ing temporal dependencies and logical structures, thus help-
+ing translate the research advancement of video-language 
+modeling toward interpretable applications in clinical educa-
+tion and assessment.
+3.4. Evaluation metrics
+To ensure a rigorous and interpretable assessment, we 
+adopted a hierarchical evaluation framework. We defined 
+metrics strictly according to the three tasks outlined in 
+Section 3.1, evaluating performance from coarse-grained rec-
+ognition to fine-grained reasoning.
+Metrics for Task 1: Procedure Identification. For proced-
+ure-aware learning tasks, we evaluated the model’s ability to 
+categorize untrimmed videos into the correct procedure 
+class. We reported Top-1 Accuracy, which measures the per-
+centage of videos where the model’s highest-probability pre-
+diction matches the ground truth procedure label. 
+Additionally, for coarse-grained temporal segmentation, we 
+reported the segment-level F1-score.
+Metrics for Task 2: Fine-grained Action Segmentation 
+and Captioning. This task requires simultaneous temporal 
+localization and textual description of sub-actions. We eval-
+uated these two dimensions separately to decouple localiza-
+tion error from generation quality:
+Temporal Localization Accuracy: We utilized the stand-
+ard Intersection-over-Union (IoU) protocol. A predicted 
+segment is considered “True Positive” if its temporal IoU 
+with a ground truth segment exceeds a threshold d: We 
+reported Precision, Recall, and F1-scores at thresholds d:
+These specific thresholds are selected following established 
+benchmarks in Temporal Action Localization (TAL), repre-
+senting loose, medium, and strict localization requirements 
+respectively.
+Dense Captioning Quality: To fairly assess the model’s 
+ability to describe actions, we evaluated captioning metrics 
+exclusively on matched segments (True Positives at IoU 
+� 0:3). We utilized Rouge-L to measure the longest com-
+mon subsequence overlap and Token-F1 to capture word- 
+level precision and recall. This ensures that the captioning 
+scores reflect the quality of the generated description for 
+correctly localized actions, rather than penalizing the model 
+twice for localization errors.
+Metrics for Task 3: Robustness and Reasoning. For the 
+advanced reasoning tasks (Missing Action Prediction and 
+Action Order Correction), we employed a two-stage evalu-
+ation metric to assess both detection and localization 
+capabilities:
+Missing Period Detection (Classification): We treat the 
+identification of procedural errors (i.e., whether a step is 
+missing) as a binary classification problem. We reported the 
+Detection F1-score to measure the balance between preci-
+sion and recall in flagging erroneous sequences.
+Error Localization (Temporal Grounding): We evaluated 
+the precision of the predicted the error timestamps using 
+the Hit Ratio (Hit@T). A prediction is considered a “Hit” if 
+the predicted timestamp falls within a temporal tolerance 
+window T of the ground truth error location. We reported 
+the results at T2f0:5s, 1:0s, 2:0sg to analyze the model’s 
+localization granularity.
+4. Experiments
+4.1. Implementation details
+We conducted all experiments using the Qwen2.5-VL-7B 
+model as our foundational architecture, implementing our 
+multistage training framework on Google Colab A100 
+Graphics Processing Units (GPUs). We trained the model 
+with LoRA fine-tuning (rank 32, alpha 64) targeting all lin-
+ear layers, with additional fine-tuning of embedding and 
+output head parameters to fully adapt input-output modal-
+ities to domain-specific nursing distributions. We utilized 
+DeepSpeed ZeRO-3 optimization with gradient checkpoint-
+ing for memory efficiency, maintaining a per-device batch 
+size of 1 with gradient accumulation steps of 16 on single 
+GPU, yielding an effective batch size of 16. With our cur-
+riculum-inspired training strategy, we reduced the learning 
+rates by half at each subsequent stage to ensure stable con-
+vergence: Stage 1 employing 1e-5, Stage 2 using 5e-6, and so 
+forth. All stages utilize cosine learning rate scheduling with 
+10% warmup ratio and AdamW optimization. We imple-
+mented early stopping with a patience of three epochs and 
+selected the best model based on the lowest validation loss 
+across all checkpoints. The training ran up to 10 epochs per 
+stage but could terminate earlier based on the convergence 
+criteria. We allocated 10% of data for evaluation across all 
+stages.
+The dataset we used comprises stage-specific disjoint 
+samples. In Stage 1, we utilized 1,457 untrimmed videos for 
+coarse-grained procedure recognition; in Stage 2, we proc-
+essed 2,016 temporally segmented clips for fine-grained 
+action understanding; in Stage 3, we employed 10,454 
+masked clips for causal reasoning; and in Stage 4, we used 
+3,930 clips (1,953 swap and 1,977 shift operations) for tem-
+poral sequence reasoning. Video preprocessing maintains 1 
+frame per second (FPS) sampling across all stages. We 
+employed mixed-precision training with bfloat16 and imple-
+ment gradient clipping (max norm ¼ 1.0) for training 
+stability.
+To help understand the experimental results, Table 1
+summarizes the configurations of all model variants eval-
+uated in this study. For each variant, we specify the cumula-
+tive training stages, the datasets utilized, and the specific 
+218
+ S. CHANG ET AL.
+--- PAGE 11 ---
+tasks for which it was evaluated. For instance, the notation 
+base-s2-s3-s4-7b-ts implies a model sequentially trained 
+through Stages 2, 3, and 4 with visual timestamp overlays 
+enabled.
+4.2. Main results
+Our experimental evaluation consists of three hierarchical 
+tasks that progressively assess VLM capabilities from coarse- 
+grained procedure recognition to fine-grained temporal 
+understanding and robust clinical reasoning. We evaluated: 
+(1) procedure identification with coarse-grained temporal 
+segmentation on untrimmed nursing videos, (2) fine-grained 
+action segmentation with dense captioning of procedural 
+steps, and (3) robustness evaluation under simulated clinical 
+scenarios including missing and misordered actions. Results 
+demonstrate the effectiveness of our multistage training 
+framework, with each stage contributing distinct capabilities 
+across different levels of evaluation granularity.
+4.2.1. Procedure identification and coarse-grained tem-
+poral segmentation
+This task evaluates the AI capability in two aspects: procedure 
+identification and temporal segmentation, where the main 
+output consists of procedure names and multiple temporal 
+segments, each defined by start and end timestamps. We com-
+pare four model configurations to assess both scale effects and 
+fine-tuning impact: Qwen2.5-VL-3B, Qwen2.5-VL-7B, and 
+their Stage 1-trained variants. As shown in Table 2, our base- 
+s1-7b model achieves 31.4% accuracy, surpassing the previous 
+best baseline VideoMAEv2� (30.1%) and significantly outper-
+forming traditional models such as I3D (8.7%) and C3D 
+(7.7%). The untrained base-7b model achieves only 5.9% 
+accuracy, highlighting the critical importance of domain-spe-
+cific instruction tuning. The substantial performance gain 
+from Stage 1 training (25.5% improvement from 5.9% to 
+31.4%) demonstrates the critical importance of domain-spe-
+cific instruction tuning for VLMs in procedural recognition 
+tasks. Our trained model achieves competitive performance 
+(31.4%) compared to specialized video understanding models, 
+with the best baseline VideoMAEv2� reaching 30.1%. However, 
+as shown in Table 3, Stage 1 training shows limited improve-
+ment in temporal boundary detection capabilities, potentially 
+due to video quality constraints. This finding suggests that 
+coarse-grained procedure recognition and fine-grained temporal 
+localization require distinct modeling approaches, motivating 
+our subsequent multistage training strategy.
+4.2.2. Fine-grained action segmentation and dense 
+captioning
+Evaluation results for temporal segmentation and caption 
+generation across varying IoU thresholds highlight Stage 2’s 
+primary role in enhancing temporal localization. As shown 
+in Table 4, the best-performing configuration, base-s2-s3- 
+7b-ts, achieves an F1 score of 0.352 at IoU �0.5, substan-
+tially surpassing the base model (0.232), a relative gain of 
+51.7%. This confirms Stage 2’s effectiveness for fine-grained 
+Table 1. Summary of model configurations.
+Model Variant Training Curriculum Datasets Used Visual TS Target Task
+Baseline & Stage 1
+base-3b None – – Task 1
+base-7b None – – Task 1, 2 & 3
+base-s1-7b S1 NurViD-Untrimmed – Task 1
+Stage 2: Fine-grained Understanding
+base-s2-7b S2 NurViD-Dense – Task 2
+base-s2-7b-ts S2 NurViD-Dense ✓ Task 2 & 3
+Stage 3 & 4: Advanced Reasoning
+base-s3-7b S3 NurViD-Masked – Task 2
+base-s3-7b-ts S3 NurViD-Masked ✓ Task 2 & 3
+base-s3-s4-7b S3 ! S4 Maskedþ Shuffled – Task 2
+base-s3-s4-7b-ts S3 ! S4 Maskedþ Shuffled ✓ Task 2 & 3
+base-s3-s4-s2-7b S3 ! S4 ! S2 Denseþ Maskedþ Shuffled – Task 3
+base-s3-s4-s2-7b-ts S3 ! S4 ! S2 Denseþ Maskedþ Shuffled ✓ Task 2 & 3
+base-s2-s3-7b-ts S2 ! S3 Denseþ Masked ✓ Task 2 & 3
+base-s2-s3-s4-7b-ts S2 ! S3 ! S4 Denseþ Maskedþ Shuffled ✓ Task 2 & 3
+base-s2-s3-s4-s2-ts S2 ! S3 ! S4 ! S2 Denseþ Maskedþ Shuffled ✓ Task 2
+This table details the training curriculum, datasets, and features associated with each model variant notation used in the experi-
+ments. “TS” denotes the use of visual timestamp overlays. The stages correspond to S1, S2, S3, and S4.
+Table 3. Performance of base models and stage-1 trained models on 
+coarse-grained temporal segmentation.
+Model F1@0.3 F1@0.5 F1@0.7 Avg. Cov. Avg. Hit
+base-s1-3b 0.063 0.030 0.005 0.087 0.171
+base-s1-7b 0.067 0.026 0.007 0.068 0.226
+base-3b 0.076 0.041 0.015 0.122 0.162
+base-7b 0.081 0.033 0.011 0.138 0.206
+Results are reported as F1 scores at IoU thresholds 0.3, 0.5, and 0.7, along 
+with average coverage (avg. Cov.) and average hit ratio (avg. Hit). Bold indi-
+cates the best-performing model configuration.
+Table 2. Coarse-grained procedure prediction on untrimmed videos.
+Baselines Top-1 Accuracy(%)
+SlowFast 7.4
+C3D 7.7
+I3D 8.7
+VideoMAEv2 24.6
+I3D� 13.1
+SlowFast� 13.5
+C3D� 14.8
+Uniformer� 26.7
+VideoMAEv2� 30.1
+base-7b 5.9
+base-s1-7b 31.4
+The best performance for each split has been highlighted in bold. � denotes 
+the initialization from the model pre-trained on kinetics 400.
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 219
+--- PAGE 12 ---
+temporal understanding, while reasoning stages (S3þ S4) 
+yield modest yet consistent gains when applied prior to 
+Stage 2.
+Timestamp overlays (-ts) yield mixed effects across con-
+figurations: base-s2-7b-ts improves slightly over base-s2-7b 
+(0.307 vs. 0.264), but other variants show less consistent 
+behavior. Captioning quality remains relatively stable 
+(RougeL: 0.263–0.307), suggesting that caption generation is 
+less sensitive to training stage variations than temporal local-
+ization. These results demonstrate competent performance 
+on well-structured video segments; however, real-world clin-
+ical scenarios often involve incomplete or incorrectly 
+sequenced actions, necessitating more robust reasoning 
+capabilities.
+4.2.3. Robustness evaluation under simulated clinical 
+scenarios
+Missing action detection results demonstrate that the two rea-
+soning stages (i.e., S3 and S4) combined with dense captioning 
+in Stage 2 achieve optimal performance for identifying pro-
+cedural incompleteness. Table 5 shows that the best-perform-
+ing model, base-s3-s4-s2-7b-ts, achieves an F1 score of 0.620 
+with high recall (0.873) but lower precision (0.480), indicating 
+strong capability to identify missing actions while producing 
+some false positives. Compared to the base model (F1: 0.399), 
+this represents a 55.4% relative improvement.
+Models incorporating S3þ S4 (base-s3-s4-7b-ts: F1 0.559) 
+or S2 alone (base-s2-7b-ts: F1 0.562) achieve competitive 
+performance individually. However, combining S2 with 
+S3þ S4 yields superior results, confirming that both causal 
+reasoning and fine-grained temporal understanding are 
+essential for robust procedural assessment. Temporal local-
+ization metrics (Hit@1.0s: 23.2%) indicate that precise miss-
+ing action localization remains challenging.
+The results of action order error detection, shown in 
+Table 6, highlight the distinct contributions of different 
+training stages. The baseline achieves only 
+Hit@0.5s¼ 0.0622, while adding S2 improves the perform-
+ance substantially to 0.0839, and combining S3 with S4 fur-
+ther boosts the performance to 0.0952. In contrast, S3 alone 
+yields a limited gain (0.0625), implying that causal inference 
+alone is less critical for order recovery. The best model 
+(base-s2-s3-s4-7b-ts) reaches 0.1257, nearly doubling the 
+baseline, with consistent improvements across Hit@1.0s and 
+Hit@2.0s. These results suggest stage importance follows 
+S4> S2> S3.
+5. Conclusion
+In this work, we established video-language models as a 
+viable foundation for automated nursing skills procedural 
+assessment through systematic curriculum-inspired training 
+that reflects human skill acquisition processes. Our multi-
+stage framework demonstrates that the AI development for 
+automatic assessment of complex clinical competency can be 
+decomposed into learnable components. Each training phase 
+addresses distinct assessment challenges, from basic proced-
+ure recognition through fine-grained temporal analysis to 
+advanced error detection and reasoning. The results validate 
+that domain-specific adaptation of general-purpose AI mod-
+els can effectively bridge the gap between existing video 
+Table 4. Fine-grained action segmentation and dense captioning results sorted by F1 at IoU � 0.5 in ascending order.
+Model
+IoU � 0.3 IoU � 0.5 IoU � 0.7 Caption @0.3
+P R F1 P R F1 P R F1 RougeL TokenF1
+base-s2-s3-s4-7b-ts 0.426 0.263 0.325 0.285 0.176 0.217 0.073 0.045 0.055 0.274 0.315
+base-7b 0.406 0.377 0.391 0.241 0.223 0.232 0.064 0.060 0.062 0.264 0.299
+base-s2-7b 0.429 0.385 0.406 0.279 0.250 0.264 0.092 0.083 0.087 0.307 0.344
+base-s2-s3-s4-s2-7b-ts 0.426 0.420 0.423 0.282 0.278 0.280 0.076 0.075 0.075 0.293 0.335
+base-s3-7b 0.442 0.449 0.445 0.280 0.284 0.282 0.093 0.094 0.094 0.274 0.311
+base-s3-7b-ts 0.441 0.458 0.449 0.281 0.292 0.286 0.085 0.089 0.087 0.263 0.300
+base-s3-s4-7b-ts 0.426 0.485 0.454 0.276 0.314 0.294 0.079 0.090 0.084 0.276 0.314
+base-s3-s4-7b 0.397 0.541 0.458 0.263 0.358 0.303 0.072 0.098 0.083 0.276 0.316
+base-s2-7b-ts 0.472 0.454 0.463 0.313 0.301 0.307 0.102 0.098 0.100 0.295 0.334
+base-s3-s4-s2-7b 0.395 0.552 0.461 0.265 0.370 0.309 0.075 0.105 0.088 0.301 0.338
+base-s3-s4-s2-7b-ts 0.413 0.524 0.462 0.281 0.357 0.315 0.076 0.097 0.085 0.297 0.333
+base-s2-s3-7b-ts 0.495 0.508 0.501 0.347 0.356 0.352 0.122 0.125 0.123 0.263 0.303
+P, R, F1 denote precision, Recall, and F1-score at IoU thresholds 0.3, 0.5, and 0.7. RougeL and TokenF1 evaluate caption quality on correctly localized segments 
+(IoU � 0.3). Models with “-ts” use visual timestamp overlays on all stages. Bold indicates the best-performing model configuration at IoU � 0.5.
+Table 5. Missing action detection results sorted by F1 (ascending).
+Model Precision Recall F1 Hit@0.5s Hit@1.0s
+base-s3-7b-ts 0.461 0.173 0.252 0.021 0.128
+base-s2-s3-7b-ts 0.515 0.306 0.384 0.145 0.237
+base-7b 0.503 0.331 0.399 0.066 0.198
+base-s3-s4-7b-ts 0.496 0.642 0.559 0.124 0.239
+base-s2-7b-ts 0.501 0.639 0.562 0.091 0.206
+base-s2-s3-s4-7b-ts 0.538 0.635 0.582 0.087 0.185
+base-s3-s4-s2-7b-ts 0.480 0.873 0.620 0.107 0.232
+Precision, Recall, and F1 measure binary classification of procedural complete-
+ness. Hit@0.5s and hit@1.0s indicate temporal localization accuracy within 
+0.5 and 1.0 s tolerance windows. Bold indicates the best F1 score.
+Table 6. Action order correction: Hit ratios at different thresholds (sorted by 
+hit@0.5s ascending).
+Model Hit@0.5s Hit@1.0s Hit@2.0s
+base-7b 0.0622 0.4149 0.5353
+base-s3-7b-ts 0.0625 0.4375 0.5312
+base-s3-s4-s2-7b-ts 0.0645 0.3710 0.4785
+base-s2-s3-7b-ts 0.0676 0.4324 0.5721
+base-s2-7b-ts 0.0839 0.4650 0.5629
+base-s3-s4-7b-ts 0.0952 0.3673 0.4694
+base-s2-s3-s4-7b-ts 0.1257 0.4431 0.5329
+Hit@0.5s, Hit@1.0s, and Hit@2.0s indicate temporal localization accuracy within 
+0.5, 1.0, and 2.0 s tolerance windows, respectively. Bold indicates the best- 
+performing model configuration.
+220
+ S. CHANG ET AL.
+--- PAGE 13 ---
+understanding capabilities and specialized medical education 
+requirements. While this approach shows promise, current 
+limitations include inconsistent temporal grounding despite 
+timestamp augmentation—indicating that precise localization 
+remains an open challenge—–and a reliance on artificially 
+edited sequences (e.g., masked or shuffled clips) that may 
+not fully capture subtle real-world errors like poor tech-
+nique. These factors suggest that initial deployment should 
+position such systems as supplementary AI assessment tools 
+rather than standalone human raters. Future work could 
+adopt a multi-model workflow, combining temporal seg-
+mentation to identify precise action boundaries with a rea-
+soning-focused VLM for procedural assessment and 
+feedback, allowing each component to optimize for its spe-
+cific task without the current tradeoff. Nevertheless, the pro-
+posed framework provides a scalable methodology for 
+standardizing nursing skills learning across institutions and 
+reducing instructors’ workload. This research opens path-
+ways for broader applications in procedural skills training 
+across disciplines, establishing the groundwork for AI- 
+assisted medical education that can enhance training quality 
+and improve patient safety through more consistent and 
+comprehensive competency assessment.
+Acknowledgments
+The authors thank the nursing faculty and students who contributed to 
+the development and validation of the assessment framework. We also 
+acknowledge the computational resources provided by Google Colab 
+for model training and evaluation.
+� Shen Chang: Conceptualization, methodology development, data 
+curation and preprocessing, model architecture design and imple-
+mentation, experimental framework development, statistical ana-
+lysis, manuscript writing and revision
+� Dou Liu: Conceptualization, methodology development, data cur-
+ation and validation, comprehensive model evaluation and perform-
+ance analysis, experimental validation, manuscript writing and 
+revision
+� Renran Tian: Innovative methodology development, theoretical 
+framework guidance, implementation feasibility analysis, technical 
+improvement recommendation, and manuscript structure and con-
+tent review
+� Kristen L. Swartzell: Nursing expertise validation and manuscript 
+review
+� Stacie L. Klingler: Nursing expertise validation and manuscript 
+review
+� Amy M. Nagle: Nursing expertise validation and manuscript review
+� Nan Kong: Principal investigator, research brainstorming and strat-
+egizing, cross-institutional collaboration facilitation, comprehensive 
+methodology oversight, funding acquisition, and extensive manu-
+script review and revision
+All authors read and approved the final manuscript.
+Author contributions
+CRediT: Shen Chang: Conceptualization, Data curation, Formal ana-
+lysis, Investigation, Methodology, Software, Visualization, Writing – 
+original draft, Writing – review & editing; Dou Liu: Conceptualization, 
+Data curation, Formal analysis, Methodology, Software, Writing – ori-
+ginal draft; Renran Tian: Investigation, Methodology, Resources, 
+Supervision, Validation, Writing – review & editing; Kristen Leigh 
+Swartzell: Validation, Writing – review & editing; Stacie Lynn 
+Klingler: Validation, Writing – review & editing; Amy M. Nagle: 
+Validation, Writing – review & editing; Nan Kong: Conceptualization, 
+Project administration, Resources, Supervision, Validation, Writing – 
+review & editing.
+Code availability
+Code for the implementation of the multistage VLM framework will be 
+made available upon publication at https://github.com/chang887/nurs-
+ing-vlm-assessment
+Disclosure statement
+No potential conflict of interest was reported by the author(s).
+Ethical approval
+This study utilized existing video datasets and did not involve human 
+subjects research requiring institutional review board approval. The 
+manuscript was prepared with the help of ChatGPT 4.0 for assistance 
+in polishing the language at various spots. The reason of using it was 
+to help unify the writing habits and styles as the manuscript was heav-
+ily co-drafted by two people.
+Funding
+The author(s) reported there is no funding associated with the work 
+featured in this article.
+Data availability statement
+The experiments were conducted using the publicly available NurViD 
+dataset. Additional data generated during this study are available from 
+the corresponding author upon reasonable request.
+References
+Aldhafeeri, N. A., & Alanazi, F. J. (2024). Intent to leave academia: 
+Perceptions and challenges of nurse faculty. BMC Nursing, 23(1), 
+506. https://doi.org/10.1186/s12912-024-02137-y
+American Association of Colleges of Nursing. (2021). Guide to curricu-
+lar transition for competency-based education. Retrieved September 
+11, 2025, from https://www.aacnnursing.org/Portals/0/PDFs/ 
+Essentials/Guide-to-Curricular-Transition-for-Competency-Based- 
+Education.pdf
+American Association of Colleges of Nursing. (2023). Nursing shortage 
+fact sheet. Retrieved September 11, 2025, from https://www.aacn-
+nursing.org/news-data/fact-sheets/nursing-shortage
+American Association of Colleges of Nursing. (2024, April). New 
+AACN data points to enrollment challenges facing U.S. schools of 
+nursing. Retrieved September 11, 2025, from https://www.aacnnurs-
+ing.org/news-data/all-news/new-aacn-data-points-to-enrollment-chal-
+lenges-facing-us-schools-of-nursing
+Ashutosh, K., Nagarajan, T., Pavlakos, G., Kitani, K., & Grauman, K. 
+(2025). Expertaf: Expert actionable feedback from video [Paper pres-
+entation]. In 2025 IEEE/CVF Conference on Computer Vision and 
+Pattern Recognition (CVPR), June, Los Alamitos, CA (pp. 13582– 
+13594). IEEE Computer Society. https://doi.org/10.1109/CVPR52734. 
+2025.01268
+Benner, P. (2020). Revisiting the novice to expert framework in con-
+temporary nursing education. Journal of Advanced Nursing, 76(7), 
+1621–1632.
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 221
+--- PAGE 14 ---
+Cook, D. A., & Artino, A. R. (2022). Assessing clinical competency: 
+Evolving perspectives and methods. Medical Education, 56(11), 
+1098–1110.
+Cui, J., Zheng, Z., Li, M., Zhang, W., Li, M., Shao, N., Ma, J., Fan, X., 
+Duan, L., & Wang, X. (2023). SDA-CLIP: Surgical visual domain 
+adaptation using video and text pairs. IEEE Transactions on Medical 
+Imaging, 42, 3380–3392.
+Dai, L., Wu, Z., Pan, X., Zheng, D., Kang, M., Zhou, M., Chen, G., Liu, 
+H., & Tian, X. (2024). Design and implementation of an automatic 
+nursing assessment system based on CDSS technology. International 
+Journal of Medical Informatics, 183, 105323. https://doi.org/10.1016/ 
+j.ijmedinf.2023.105323
+Diko, A., Wang, T., Swaileh, W., Sun, S., & Patras, I. (2025). Rewind: 
+Understanding long videos with instructed learnable memory [Paper 
+presentation]. In 2025 IEEE/CVF Conference on Computer Vision 
+and Pattern Recognition (CVPR) (pp. 13734–13743). https://doi.org/ 
+10.1109/CVPR52734.2025.01282
+Fateh, F. J., Ahmed, U., Khan, H., Zia, M. Z., & Tran, Q.-H. (2024). 
+Video LLMS for temporal reasoning in long videos. arXiv preprint, 
+arXiv:2412.02930.
+Gimenes, F. R. E., Stabile, A. M., Bernardes, R. M., Santos, V. B., 
+Menegueti, M. G., do Prado, P. R., Ribeiro, M. S., Camerini, F. G., 
+& Rabeh, S. A. N. (2024). Advancing digital education technologies 
+by empowering nurses with point-of-care ultrasound: Protocol for a 
+mixed methods study. JMIR Research Protocols, 13, e58030. https:// 
+doi.org/10.2196/58030
+Glauberman, G., Ito-Fujita, A., Katz, S., & Callahan, J. (2023). Artificial 
+intelligence in nursing education: Opportunities and challenges. 
+Hawai’i Journal of Health & Social Welfare, 82(12), 302–305. https:// 
+doi.org/10.62547/YEIS2105
+Hashemi, N., Mose, M., Østergaard, L., Bjerrum, F., Hashemi, M., 
+Svendsen, M., Friis, M., Tolsgaard, M., & Rasmussen, S. (2025). 
+Video-based robotic surgical action recognition and skills assessment 
+on porcine models using deep learning. Surgical Endoscopy, 39(3), 
+1709–1719. https://doi.org/10.1007/s00464-024-11486-3
+Haywood, S. (2025, May 19) Acquisition and retention of nursing com-
+petency for nasogastric feeding tube management: An integrative lit-
+erature review. Journal of Research in Nursing, 30(4), 374–403. 
+https://doi.org/10.1177/17449871241301340
+Hewitt, P., & Bleich, M. (2023). Nurse faculty shortage 2023: 
+Workforce implications and strategies. Journal of Nursing Education, 
+62, 475–482.
+Huang, D.-A., Liao, S., Radhakrishnan, S., Yin, H., Molchanov, P., Yu, 
+Z., & Kautz, J. (2024). LITA: Language instructed temporal-localiza-
+tion assistant. In Computer Vision – ECCV 2024: 18th European 
+Conference, Milan, Italy, September 29–October 4, 2024, Proceedings, 
+Part LXIV (pp. 202–218). Springer-Verlag.
+International Council of Nurses. (2020). Guidelines on advanced prac-
+tice nursing 2020. Technical report, International Council of Nurses. 
+Retrieved September 12, 2025.
+International Liaison Committee on Resuscitation. (2025). Education, 
+implementation, and teams: 2025 international consensus on cardio-
+pulmonary resuscitation and emergency cardiovascular care science 
+with treatment recommendations. Technical report, ILCOR. 
+Retrieved September 7, 2025, from https://ilcor.org
+Jain, S., Barsness, K. A., & Argall, B. (2015). Automated and objective 
+assessment of surgical training: Detection of procedural steps on vid-
+eotaped performances. In 2015 International Conference on Digital 
+Image Computing: Techniques and Applications (DICTA) (pp. 1–6).
+Kasa, K., Burns, D., Goldenberg, M. G., Selim, O., Whyne, C., & 
+Hardisty, M. (2022). Multi-modal deep learning for assessing sur-
+geon technical skill. Sensors, 22(19), 7328. https://doi.org/10.3390/ 
+s22197328
+Khalid, S., Goldenberg, M., Grantcharov, T., Taati, B., & Rudzicz, F. 
+(2020). Evaluation of deep learning models for identifying surgical 
+actions and measuring performance. JAMA Network Open, 3(3), 
+e201664. https://doi.org/10.1001/jamanetworkopen.2020.1664
+Kwon, D.-H., Kim, Y.-I., & Park, Y.-H. (2022). Using artificial intelli-
+gence for assistance systems to bring motor learning to the next 
+level. Sensors, 22(6), 2121.
+Li, J., Li, D., Xiong, C., & Hoi, S. C. H. (2022). BLIP: Bootstrapping 
+language-image pre-training for unified vision-language understand-
+ing and generation [Paper presentation]. In International Conference 
+on Machine Learning.
+Linardakis, M., Varlamis, I., & Papadopoulos, G. T. (2025). Survey on 
+hand gesture recognition from visual input. IEEE Access, 13, 
+135373–135406. https://doi.org/10.1109/ACCESS.2025.3593428
+Mukurunge, E., Nyoni, C. N., & Hugo, L. (2025). Development and 
+validation of an assessment approach for competency-based nursing 
+education in low-income settings: A consensus study. Nurse 
+Education in Practice, 82, 104240. https://doi.org/10.1016/j.nepr. 
+2024.104240
+Ogbonnaya, C. N., Li, S., Tang, C., Zhang, B., Sullivan, P., Erden, 
+M. S., & Tang, B. (2025). Exploring the role of artificial intelligence 
+(AI)-driven training in laparoscopic suturing: A systematic review of 
+skills mastery, retention, and clinical performance in surgical educa-
+tion. Healthcare (Basel, Switzerland), 13(5), 571. https://doi.org/10. 
+3390/healthcare13050571
+Osorio, B., Sep�ulveda, R. A., Espinoza, M. E., & Delfino, A. (2024). 
+Direct observation of procedural skills as an assessment tool for 
+acquiring procedural competence in nursing: A scoping review. 
+Revista Medica de Chile, 152(11), 1162–1175.
+Øvrebø, L. J., Dyrstad, D. N., Hansen, B. S., & Johansen, E. A. (2025). 
+The balancing act of competence assessment in placement: 
+Postgraduate critical care nursing students’ and preceptors’ experien-
+ces. A qualitative study. Nurse Education in Practice, 87, 104464. 
+https://doi.org/10.1016/j.nepr.2025.104464
+Pachetti, E., & Colantonio, S. (2024). A systematic review of few-shot 
+learning in medical imaging. Artificial Intelligence in Medicine, 156, 
+102949. https://doi.org/10.1016/j.artmed.2024.102949
+Ren, S., Yao, L., Li, S., Sun, X., & Hou, L. (2024). Timechat: A time- 
+sensitive multimodal large language model for long video understand-
+ing [Paper presentation]. In 2024 IEEE/CVF Conference on 
+Computer Vision and Pattern Recognition (CVPR) (pp. 14313– 
+14323). https://doi.org/10.1109/CVPR52733.2024.01357
+Smith, A., & Johnson, R. (2023). Causes and consequences of nursing 
+faculty attrition in higher education. Nurse Education Today, 123, 
+105676.
+Storm, H., Wiklund, M., & Martinsen, T. (2020). Challenges in the 
+assessment of nursing students in clinical placements: A qualitative 
+study. Nursing Open, 7(6), 1740–1749.
+Tang, Y., Bi, J., Xu, S., Song, L., Liang, S., Wang, T., Zhang, D., An, J., 
+Lin, J., Zhu, R., Vosoughi, A., Huang, C., Zhang, Z., Liu, P., Feng, 
+M., Zheng, F., Zhang, J., Luo, P., Luo, J., & Xu, C. (2026). Video 
+understanding with large language models: A survey. IEEE 
+Transactions on Circuits and Systems for Video Technology, 36(2), 
+1355–1376. https://doi.org/10.1109/TCSVT.2025.3566695
+Tchantchane, R., Zhou, H., Zhang, S., & Alici, G. (2023). A review of 
+hand gesture recognition systems based on noninvasive wearable 
+sensors. Advanced Intelligent Systems, 5(10), Article 2300207. https:// 
+doi.org/10.1002/aisy.202300207
+US Chamber of Commerce. (2024). Data deep dive: A national nursing 
+crisis. Retrieved September 6, 2025.
+Wang, B., Zhang, J., Dong, S., Fang, I., & Feng, C. (2024). Vlm see, 
+robot do: Human demo video to robot action plan via vision lan-
+guage model. ArXiv abs/2410.08792.
+Wang, N., Zhu, G., Li, H. S., Zhang, L., Shah, S. A. A., & Bennamoun, 
+M. (2024). Language model guided interpretable video action reason-
+ing [Paper presentation]. In 2024 IEEE/CVF Conference on 
+Computer Vision and Pattern Recognition (CVPR) (pp. 18878– 
+18887). https://doi.org/10.1109/CVPR52733.2024.01786
+Weng, Y., Han, M., He, H., Chang, X., & Zhuang, B. (2024). 
+LongVLM: Efficient long video understanding via large language 
+models. In Computer Vision – ECCV 2024: 18th European 
+222
+ S. CHANG ET AL.
+--- PAGE 15 ---
+Conference, Milan, Italy, September 29–October 4, 2024, Proceedings, 
+Part XXXIII (pp. 453–470). Springer-Verlag.
+World Health Organization. (2025). Nursing workforce grows, but 
+inequities threaten global health goals. Retrieved September 13, 2025, 
+from https://www.who.int/news/item/12-05-2025-nursing-workforce- 
+grows–but-inequities-threaten-global-health-goals
+Yangi, K., On, T., Xu, Y., Gholami, A., Hong, J., Reed, A., Puppalla, P., 
+Chen, J., Tangsrivimol, J., Li, B., Santello, M., Lawton, M., & Preul, 
+M. (2025). Artificial intelligence integration in surgery through hand 
+and instrument tracking: A systematic literature review. Frontiers in 
+Surgery, 12, 1528362. https://doi.org/10.3389/fsurg.2025.1528362
+Zhang, H., Li, X., & Bing, L. (2023a, December). Video-LLaMA: An 
+instruction-tuned audio-visual language model for video 
+understanding. In Y. Feng & E. Lefever (Eds.), Proceedings of the 
+2023 Conference on Empirical Methods in Natural Language 
+Processing: System Demonstrations (pp. 543–553). Association for 
+Computational Linguistics. https://doi.org/10.18653/v1/2023. 
+emnlp-demo.49
+Zhang, H., Li, X., & Bing, L. (2023b). Video-LLaMA: An instruction- 
+tuned audio-visual language model for video understanding. arXiv 
+preprint arXiv:2306.02858.
+Zohar, O., Wang, X., Dubois, Y., Mehta, N., Xiao, T., Hansen- 
+Estruch, P., Yu, L., Wang, X., Juefei-Xu, F., Zhang, N., Yeung- 
+Levy, S., & Xia, X. (2024). Apollo: An exploration of video under-
+standing in large multimodal models. arXiv preprint arXiv: 
+2412.10360.
+IISE TRANSACTIONS ON HEALTHCARE SYSTEMS ENGINEERING
+ 223

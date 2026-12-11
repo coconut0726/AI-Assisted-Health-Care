@@ -1,0 +1,1287 @@
+
+--- PAGE 1 ---
+My View is the Best View:
+Procedure Learning from Egocentric Videos
+Siddhant Bansal1, Chetan Arora 2, and C.V. Jawahar 1
+1 Center for Visual Information Technology, IIIT, Hyderabad
+2 Indian Institute of Technology, Delhi
+siddhant.bansal@research.iiit.ac.in
+Abstract. Procedure learning involves identifying the key-steps and de-
+termining their logical order to perform a task. Existing approaches com-
+monly use third-person videos for learning the procedure, making the ma-
+nipulated object small in appearance and often occluded by the actor,
+leading to significant errors. In contrast, we observe that videos obtained
+from first-person (egocentric) wearable cameras provide an unobstructed
+and clear view of the action. However, procedure learning from egocen-
+tric videos is challenging because (a) the camera view undergoes extreme
+changes due to the wearer’s head motion, and (b) the presence of unre-
+lated frames due to the unconstrained nature of the videos. Due to this,
+current state-of-the-art methods’ assumptions that the actions occur at
+approximately the same time and are of the same duration, do not hold.
+Instead, we propose to use the signal provided by the temporal corre-
+spondences between key-steps across videos. To this end, we present a
+novel self-supervised Correspond and Cut (CnC) framework for proce-
+dure learning. CnC identifies and utilizes the temporal correspondences
+between the key-steps across multiple videos to learn the procedure.
+Our experiments show that CnC outperforms the state-of-the-art on the
+benchmark ProceL and CrossTask datasets by 5 .2% and 6 .3%, respec-
+tively. Furthermore, for procedure learning using egocentric videos, we
+propose the EgoProceL dataset consisting of 62 hours of videos captured
+by 130 subjects performing 16 tasks. The source code and the dataset
+are available on the project page https://sid2697.github.io/egoprocel/.
+1 Introduction
+Imagine showing an autonomous agent how to prepare a sandwich, and it learns
+the steps required for it! Motivated by this vision, our work focuses on developing
+a framework that allows an agent to identify the steps required to perform a
+task and their order after observing multiple visual demonstrations by experts.
+Given a set of instructional videos for the same task, procedure learning [18,
+19, 64] broadly consists of two steps, (a) assigning all the frames to the K key-
+steps (including the background), and (b) discovering the logical ordering of the
+key-steps required to perform the task. Procedure learning differs from action
+segmentation as it aims tojointly segment common key-steps (actions required to
+accomplish a task, as shown in Figure 1) across a given set of videos. In contrast,
+arXiv:2207.10883v1  [cs.CV]  22 Jul 2022
+--- PAGE 2 ---
+2 S. Bansal et al.
+Embedding Space
+1. Chop 
+vegetables
+2. Take 
+bread
+3. Add 
+turkey
+4. Add 
+vegetables
+5. Add 
+cheese 6. Garnish
+Key-steps required to prepare a turkey sandwich
+Corresponding key-steps in multiple videos
+2. Take bread
+1. Chop vegetables
+4. Add 
+vegetables
+5. Add cheese
+6. Garnish
+3. Add turkey
+Fig. 1. The left-hand side figure shows six key-steps required to prepare a turkey sand-
+wich [48] across four egocentric videos. The arrows among the videos highlight the
+change in the ordering of corresponding key-steps. This work utilizes these correspon-
+dences and aims to learn an embedding space where the corresponding key-steps have
+similar embeddings (right-hand side figure). To this end, we propose CnC which learns
+the embedding space and utilizes it to localize the key-steps and identify their ordering.
+action segmentation aims to identify actions (unrelated to their relevance to
+accomplishing a task) from a single video. Furthermore, procedure learning deals
+with additional or missing key-steps and background actions unrelated to the
+task and identifies an ordering of the key-steps.
+Existing instructional videos datasets [2, 19, 33, 39, 52, 68, 78, 80] majorly con-
+sist of third-person videos. Here, the camera is kept far from the expert, to avoid
+interference in the actual task. Due to this, the manipulated objects are typically
+small or sometimes invisible. Additionally, third-person videos can be captured
+from various positions, leading to wide variations in the camera viewpoints for
+the same task [11]. Further, most datasets comprise videos scraped from the
+internet (YouTube) [19, 33, 52, 68, 80], which are noisy and have large irrelevant
+segments. In contrast, egocentric cameras are typically harnessed to the sub-
+ject’s head and have a standardized location. They provide a clearer view of the
+executed task, including the manipulated objects. As a result, recent works have
+introduced datasets consisting of egocentric videos [9, 24, 32, 48, 58, 65], which
+have proven helpful for various tasks [23, 31, 47, 55, 66].
+Motivated by the advantages of egocentric videos over third-person videos,
+we propose an egocentric videos dataset for procedure learning: EgoProceL. Ego-
+ProceL consists of 62 hours of egocentric videos of 16 tasks ranging from making
+a salmon sandwich to assembling a Personal Computer (PC), thereby ensuring
+diversity of tasks and facilitating generalizable methods. However, egocentric
+videos come with their own set of challenges. For example, the camera view un-
+dergoes extreme movements due to the wearer’s head motion, introducing frames
+unrelated to the activity and unavailability of the actor’s pose [66].
+--- PAGE 3 ---
+Procedure Learning from Egocentric Videos 3
+To overcome the challenges and learn the procedure from egocentric videos,
+we propose utilizing the signal provided by temporal correspondences across
+videos. As shown in Figure 1, critical moments like putting a slice of turkey on
+the bread while preparing a turkey sandwich are present across all the videos. To
+exploit the signal provided by such temporal correspondences, we propose a self-
+supervised, three-stage, Correspond and Cut (CnC) framework for procedure
+learning. The first stage of the CnC uses the proposed self-supervised TC3I loss
+to learn an embedding space such that the same key-steps across the videos
+have similar embeddings (Figure 1). The second stage consists of the proposed
+ProCut Module (PCM). PCM performs clustering on the learned embeddings
+and assigns each frame to a key-step. The final stage of CnC creates a key-step
+sequence for each video and infers relevant ordering to perform the task.
+Current works mostly use frame-wise metrics to evaluate the models devel-
+oped for procedure learning [18, 19, 41, 64, 71]. While these metrics evaluate the
+procedure reasonably well compared to simply calculating the accuracy, they
+do not suit datasets with significant class imbalance. Furthermore, procedure
+learning datasets consist of significant background frames [80]. Hence, a model
+assigning all the frames to the background might achieve high scores. We pro-
+pose to solve this problem by calculating the scores via the contribution of each
+key-step, leading to lower scores when models assign most of the frames to the
+background. Further, when comparing with the previous works, (a) we use CnC
+on standard third-person benchmark datasets [19, 80] and (b) employ existing
+metrics to evaluate. We show that CnC outperforms the state-of-the-art tech-
+niques for procedure learning (Table 2).
+Contributions: The major contributions of our work are:
+– To facilitate procedure learning from egocentric videos, we create the Ego-
+ProceL dataset. The dataset consists of 62 hours of videos captured by 130
+subjects performing 16 tasks.
+– We propose CnC, which utilizes the proposed TC3I loss and PCM to identify
+the key-steps and their ordering required to perform a task.
+– We investigate the usefulness of egocentric videos over third-person videos
+for procedure learning. We observe an average improvement of 2 .7% in the
+F1-Score when using egocentric videos instead of third-person videos.
+– The EgoProceL dataset and the code written for this work are released on
+http://cvit.iiit.ac.in/research/projects/cvit-projects/egoprocel (mirror link).
+2 Related Works
+We aim to perform procedure learning in a self-supervised fashion, unlike previ-
+ous works [54, 62, 78], which assume the availability of mapping between video
+frames and key-steps. Also, different from weakly supervised approaches [3, 7,
+13, 30, 45, 46, 60, 61, 80], we neither use the number of key-steps required to per-
+form the task nor an ordered or unordered list, as it requires viewing the videos
+or defining heuristics, leading to scalability issues [18, 19]. Additionally, learn-
+ing various procedures requires numerous videos and annotating all the videos
+--- PAGE 4 ---
+4 S. Bansal et al.
+would consume considerable resources. Motivated by this, we create CnC as a
+self-supervised framework for procedure learning to create a scalable and efficient
+solution.
+Multimodal Procedure Learning: Another class of methods work with multi-
+modal data, like narrated text and videos [2, 10, 14, 22, 51, 63, 64, 77, 79]. These
+works use Automatic Speech Recognition (ASR) to obtain the text, which is
+not perfect. Due to this, the output needs to be manually cleaned, which is not
+scalable. Additionally, such methods assume an alignment between the text and
+videos [2, 51, 77], which might not be accurate for most cases [18, 19]. Instead,
+we use only the visual modality as an input to the framework. Due to this, we
+eliminate the need to obtain narrations that might be inaccurate and make our
+framework scalable.
+Learning Key-step Ordering: Current works do not capture different key-
+step ordering to perform the same task. They either assume a strict ordering [19,
+41, 71] or do not predict the order [18, 64]. However, we observe that subjects
+perform the same task in multiple ways (Figure 1), motivating us to capture
+different ways to accomplish the task. Therefore, the final stage of CnC aims to
+create a key-step order for each video and infer the relevant ordering to perform
+the task.
+Representation Learning for Procedure Learning: Existing works on pro-
+cedure learning employ various ways to create frame-wise features. To learn the
+representation space, Kukleva et al. [41] use relative timestamps of frames, and
+Vidal et al. [71] predict the representation and timestamps of the future frames.
+On the other hand, Elhamifar et al. either use the latent states obtained from an
+HMM [19] or discover and utilize attention features from individual frames [18].
+However, these methods do not exploit the signal provided by temporal corre-
+spondences, which is crucial for procedure learning, as we show in this work.
+Self-Supervised Representation Learning: Learning a representation space
+without annotations saves substantial time and energy when creating deep learn-
+ing solutions. Motivated by this, recent works explore various pretext tasks
+to generate supervision signals for training deep learning architectures [6, 28,
+69, 70, 74]. A few pretext tasks for learning image representations include im-
+age colourization [42, 43], object counting [49, 56], solving jigsaw puzzles [5, 36],
+predicting image rotations [20, 38], and reconstructing input images [29] from
+noise [72]. Pretext tasks for learning video representations include predicting
+future frames [1, 12, 26, 35, 67, 73], using temporal order and coherence as la-
+bels [21, 34, 44, 53, 76], and predicting the arrow of time [75].
+Video representation learning methods mentioned above employ a single
+video. However, we want to identify similar key-steps in multiple videos for
+procedure learning. To this end, we build upon existing video alignment tech-
+niques [16, 27] and devise a loss function that works well for procedure learning.
+Note that procedure learning aims to find key-steps across a given set of videos;
+hence, it differs from video alignment.
+--- PAGE 5 ---
+Procedure Learning from Egocentric Videos 5
+T able 1.Comparison of datasets for Procedure Learning. The average number of key-
+steps and video length for EgoProceL are the highest, highlighting the complexity of
+the procedures included in EgoProceL
+Dataset Egocentric View Manually Created Avg. key-steps Avg. Video Length (sec) #tasks
+Breakfast [39] ✗ ✓ 5.1 137 .5 10
+Inria [2] ✗ ✗ 7.1 178 .8 5
+ProceL [18] ✗ ✗ 8.3 251 .5 12
+CrossTask [80] ✗ ✗ 7.4 297 18
+EgoProceL (ours) ✓ ✓ 8.7 769 .2 16
+3 EgoProceL: Egocentric Video Dataset for Procedure
+Learning
+The EgoProceL dataset focuses on the key-steps required to perform a task
+instead of every action in the video. To construct EgoProceL, we take two
+approaches: (a) identifying publicly available datasets that we annotate for
+key-steps; (b) recording new tasks to expand the range of tasks. We follow the
+following criteria to shortlist from the public datasets: (1) The task should re-
+quire multiple key-steps to perform. For example, preparing a sandwich involves
+a minimum of four key-steps [11]. (2) Videos of the same task must contain a
+similar set of key-steps. However, the order of the key-steps can differ. (3) To
+compare the performance of CnC in egocentric and third-person views, we re-
+quire a dataset with recordings of the same task in both views. (4) We prefer
+longer videos with sparse key-steps to generate practical solutions.
+We select CMU-MMAC [11], EGTEA Gaze+ [48], MECCANO [59], and
+EPIC-Tents [32] based on the above criteria. CMU-MMAC contains recordings
+of subjects performing the same task from one egocentric and four third-person
+views. Therefore, by using it, we compare the performance of CnC between
+egocentric and third-person views. Though these four datasets include a diverse
+range of tasks, they do not contain tasks where the subject works in a constrained
+environment and deals with small objects ( e.g., screws). To alleviate this, we
+include manually recorded videos of assembling and disassembling a Personal
+Computer (PC). This addition makes the dataset diverse and challenging in
+terms of variability in the size of objects involved and the complexity of key-
+steps (e.g., fixing the motherboard requires fastening nine screws).
+EgoProceL contains videos and key-step annotations for multiple tasks from
+CMU-MMAC [11] and EGTEA Gaze+ [48] and individual tasks like toy-bike
+assembly [59], tent assembly [32], PC assembly, and PC disassembly. EgoProceL
+consists of 62 hours of annotated egocentric videos, including 16 tasks with an
+average duration of 13 minutes. To annotate the videos for key-steps, we create a
+list of key-steps for each task, e.g., assembling a PC requires ‘Fix motherboard’,
+‘Fix hard disk’, ..., ‘Place the cabinet cover’. We use ELAN [17] to annotate each
+video by marking the start and end location during which the key-step occurs.
+Along with various procedure learning tasks, EgoProceL is appropriate for
+understanding hand-object interaction, action forecasting and recognition, and
+--- PAGE 6 ---
+6 S. Bansal et al.
+Chop vegetables Take bread Add turkey Add vegetables Add cheese Garnish
+Fix Motherboard Fix CPU Fix CPU FanFix Hard Disk
+Fix RAMFix SMPS
+Fix Cabinet Fan
+Plug the WiresPlace the cabinet cover
+Fig. 2. Key-step annotationsfor making turkey sandwich [48] and assembling a PC.
+a shared study of videos and text. Figure 2 shows some example annotations
+and Table 1 compares EgoProceL with existing datasets. We also considered a
+few other datasets that did not satisfy the requirements mentioned above [9,65].
+The reasons for their non-inclusion are given in the supplementary.
+4 Correspond and Cut Framework for Procedure
+Learning
+Humans often follow the same steps to perform any particular task, though the
+order of steps might be different. This work proposes a methodology which,
+given a set of videos of humans performing a task, learns similar embeddings
+across videos for the key-steps required to complete a task. Once we have the
+embeddings, learning a procedure reduces to clustering the embeddings for lo-
+calizing the key-steps among all the videos. To learn the embeddings, we exploit
+temporal correspondences between the videos of the same task. For that pur-
+pose, we train a representation learning network using the proposed TC3I loss.
+TC3I builds on top of existing temporal video alignment methods [16, 27]. After
+learning the embeddings, we use PCM, shown in Figure 3, to cluster and localize
+the underlying key-steps. PCM models the clustering problem as a multi-label
+graph cut problem and solves it to localize the key-steps. Once we localize the
+key-steps using PCM, we use the frame’s relative location in a video to generate
+the key-step ordering for each video.
+Notation: CnC takes in V = {Vi : i ∈ N, 1 ≤ i ≤ n} untrimmed videos of the
+same task, where n is the total number of videos. Each of the n videos can have a
+different number of frames. We denote the embedding function used to generate
+the frame-level embeddings as fθ, which is a neural network with parameters θ.
+A video Vk with m frames is denoted as Vk = {f 1k , f2k , . . . , fmk } and the video’s
+frame-level embeddings are denoted as fθ(Vk) = {v1k, v2k, . . . , vmk }. We assume K
+key-steps in a task, where K is a hyper-parameter.
+--- PAGE 7 ---
+Procedure Learning from Egocentric Videos 7
+Key-step
+5
+Key-step
+4
+Key-step 
+3
+Key-step 
+2
+Key-step
+1
+Embedder 
+Network
+Embedding Space learned using 
+TC3I Loss
+ProCut Module (PCM)
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Key-step 1 Key-step 2
+Key-step 3
+ 
+ 
+ 
+ 
+ 
+Pull
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+  
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Push
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Pull
+Ranked List of Key-steps
+1 Key-step 1 Key-step 2 Key-step 3
+Key-step 1Key-step 22
+Rank
+Key-step 3
+Fig. 3. Correspond and Cut (CnC) framework for Procedure Learning. CnC
+takes in multiple videos from the same task and passes them through the embedder
+network trained using the proposed TC3I loss. The goal of the embedder network is
+to learn similar embeddings for corresponding key-steps from multiple videos and for
+temporally close frames. The ProCut Module (PCM) localizes the key-steps required
+for performing the task. PCM converts the clustering problem to a multi-label graph
+cut problem solved using the Alpha Expansion algorithm [4]. The output provides the
+assignment of frames to the respective key-steps and their ordering.
+4.1 Learning the Embeddings using the TC3I loss
+We aim to learn similar embeddings for the frames with comparable semantic
+information across different temporal locations from multiple videos. For that
+purpose, we use Temporal Cycle Consistency (TCC) [16] to find correspondences
+across time in videos.
+Consider two videos V1 and V2, with lengths p and q, respectively. To check if
+a point vi1 in V1 is cycle consistent, its nearest neighbour vj2 = arg minv2∈V2 ∥vi1 −
+v2∥ is calculated in V2. Then the process is repeated for vj2 in V1 to get vk1 =
+arg minv1∈V1 ∥vj2 − v1∥. If i = k, then the point is considered cycle consistent. An
+acceptable embedding space consists of a maximum number of cycle-consistent
+points for a pair of sequences. Specifically, for a point vi1 in V1, we determine its
+soft nearest neighbor ev2 in V2 by using the softmax function as follows:
+ev2 =
+X
+j
+αjvj2, where αj = e−∥vi1−vj2∥2P
+k e−∥vi1−vk2 ∥2 . (1)
+Here αj signifies the similarity between vi1 and individual vj2 ∈ V2. Once we
+have the soft nearest neighbor, a similarity vector βi1 is calculated. β defines the
+proximity between ev2 and each frame vk1 ∈ V1 as:
+βi1[k] = e−∥ev2−vk1 ∥2P
+j e−∥ev2−vj1∥2 . (2)
+As β is a discrete distribution of similarities over time, it peaks around the
+ith time index. To avoid this, a Gaussian prior is applied to β by minimizing
+the normalized squared distance |i−µ|2σ2 as the objective. By applying additional
+variance regularization, β is enforced to be peaky around i. Hence, the final cycle
+--- PAGE 8 ---
+8 S. Bansal et al.
+consistency loss between videos V1 and V2, corresponding to ith frame of V1 is:
+L(V1, V2, vi1) = |i − µ|2σ2 + λ log(σ). (3)
+Here, µi = Pk βi1[k]×k and σ2i = Pk βi1[k]×(k−µi)2, and λ is the regularization
+weight. Formulating TCC in this way ensures the model is not heavily penalized
+when it cycles back to close-by frames.
+We observe that there are many repetitive frames in egocentric videos because
+of which cycle consistency loss often loops back to similar but temporally far-
+away frames. To alleviate the issue, we utilize the Contrastive-Inverse Difference
+Moment (C-IDM) loss [27] (a modified form of Inverse Difference Moment [8])
+for applying temporal regularization on each video. The C-IDM loss between the
+two frames i and j of a video V1 is computed as:
+I(V1, i, j) = (1 − N(i, j)) γ(i, j) max (0, ζ− d(i, j)) + N (i, j) d(i, j)γ(i, j) . (4)
+Here, γ(i, j) = (i − j)2 + 1, d(i, j) is the Euclidean distance between fθ(vi1), and
+fθ(vj1), ζ is the margin parameter, and N is the neighborhood function such that,
+N (i, j) = 1 if |i − j| ≤σ, and 0 otherwise. Here, σ is the window size for separat-
+ing temporally far away frames. The C-IDM loss encourages the embeddings of
+the temporally close frames to be similar and the embeddings of temporally far
+frames to be dissimilar. The final loss combines both TCC and C-IDM (referred
+to as TC3I loss from now on):
+TC3I(V1, V2) =
+X
+i∈V1
+L(V1, V2, vi1) + X
+j∈V2
+L(V1, V2, vj2)
++ ξ
+X
+i∈V1
+X
+j∈V1
+I(V1, i, j) + ξ
+X
+i∈V2
+X
+j∈V2
+I(V2, i, j). (5)
+Here, ξ is a regularization parameter.
+4.2 Localizing the Key-Steps using the ProCut Module
+Once we learn the embeddings, we aim to localize the key-steps required for
+performing the task. Kukleva et al. [41] localize the key-steps by generating K
+clusters of embeddings using the K-Means algorithm [50]. However, they need
+to assume a fixed order of key-steps to assign frames to the key-steps. Instead,
+we propose a novel ProCut Module (PCM) for the purpose. PCM converts the
+clustering problem to a multi-label graph cut problem [25], as described below.
+Let G = ⟨V, E⟩ be a graph consisting of a set of nodes V and a set of directed
+edges E connecting them. The node set V consists of K terminal nodes repre-
+senting the key-steps, and non-terminal nodes (equal to the number of frames)
+representing the embeddings of the frames generated using the Embedder net-
+work. There are two kinds of edges in the graph: t-links connecting non-terminal
+nodes to the terminal nodes, and n-links connecting two non-terminal nodes.
+--- PAGE 9 ---
+Procedure Learning from Egocentric Videos 9
+0.1 0.1 0.1 0.1
+0.1 0.18 0.48 0.77 0.88
+0.98 0.55 0.79 0.86 0.04
+0.48 0.64 0.11 0.20
+Embedding
+Non-terminal  
+Nodes (frames)
+Terminal  
+Nodes
+x t-links 
+(with cost)
+x n-links (with cost)0.2 0.3 0.4
+0.34
+Key-Step 2Key-Step 1
+Key-Step 3 Key-Step x
+Legend
+Fig. 4. ProCut Module (PCM). Non-terminal nodes in the graph represent the
+embeddings of the frames. Terminal nodes represent the key-steps required to per-
+form the task. The terminal and non-terminal nodes are connected using the t-links.
+Non-terminal nodes are connected using the n-links. The numbers inscribed in arrows
+represent the cost of using the respective link. Costs highlighted in green represent the
+lowest cost to assign a frame to the key-step. For brevity, n-links are shown only for
+the first non-terminal node. Diagram best viewed in colour.
+We use the Fuzzy C-Means algorithm [15] to assign a cost to the t-links.
+The algorithm performs soft clustering and calculates the probability of a frame
+belonging to each cluster. We subtract the probability value from 1 to obtain
+the cost of assigning a frame to each cluster. The cost value for the n-links is
+assigned based on the temporal distance between the nodes. For example, if the
+nodes are temporally closer ( e.g., nodes at positions 1 and 2 in Figure 4), the
+cost of assigning the same label to them is lower, otherwise ( e.g., for nodes at
+positions 1 and 5 in Figure 4), the cost is high. After creating the graph G, we
+use α-Expansion [4] to find the minimum cost cut. We use the discovered cut to
+assign frames to K labels. As shown in Figure 4, the lowest costs (highlighted
+in green) result in assigning the first and second frames to key-step 1, the third
+and fourth frames to key-step 2, and the last to key-step 3.
+4.3 Determining Order of the Key-Steps
+When it comes to determining the ordering of the key-steps, it makes sense to
+allow each video to have a distinct key-step ordering as there can be multiple
+ways to perform a task. However, current works either use a fixed order of key-
+steps to decode all the videos [19, 41, 71] or do not predict the ordering [18, 64].
+One of the advantages of using CnC to determine the key-step is that it allows
+each video to have its independent order of the key-steps.
+To infer the sequential order of key-steps, we calculate the normalized time
+for each frame vni in video Vi consisting of p frames as T (vni ) = np [41, 71].
+Then we calculate the time instant for each cluster as the average normalized
+for frames assigned to it. The clusters are then arranged in increasing order of
+--- PAGE 10 ---
+10 S. Bansal et al.
+the average time, providing us with the sequence of key-steps used to perform
+the task in a video. Once we have key-step order for all the videos of the same
+task, we generate their ranked list based on the number of times the subjects
+followed a particular order. The order followed the most ends up being at the
+top of the ranked list. Doing this enables us to determine different sequential
+orders of key-steps to accomplish a task.
+4.4 Implementation Details
+We use ResNet-50 [28] as our backbone network to extract the features. Moti-
+vated by [16], for training the Embedder network, we use a pair of training videos
+at a time, select frames at random within the videos and optimize the proposed
+TC3I loss until convergence. The features are extracted from the Conv4c layer
+and a stack of c context frames features is created along the temporal dimen-
+sion. We reshape our input video frames to 224× 224. To aggregate the temporal
+information, we pass the combined features through two 3D convolutional layers
+followed by a 3D global max pooling layer, two fully-connected layers, and a
+linear projection layer to output the embeddings of dimension 128. We set the
+value of K to 7 and compare the performance of CnC with the other values of
+K in Table 6. Furthermore, for all our experiments, we follow the task-specific
+settings laid out in [18]. We use PyTorch [57] for all our experiments.
+5 Experiments
+5.1 Evaluation
+Current works compute framewise F1-Score and IoU scores for key-step localiza-
+tion [18, 19, 41, 64, 71]. The F1-Score is a harmonic mean of precision and recall
+scores. For calculating recall, the ratio between the number of frames having
+correct key-steps prediction and the number of ground truth key-step frames
+across all the key-steps of a video is calculated. For precision, the denominator
+is the number of frames assigned to the key-steps. For calculations, the one-to-
+one mapping between the ground truth and prediction is generated using the
+Hungarian algorithm [40] following [2,18,19,41,64]. However, these metrics tend
+to assign high scores to models that assign most frames to a single cluster, as
+the key-step with most frames matches with the background frame’s label in the
+ground truth. Furthermore, for untrimmed procedure learning videos, most of
+the frames are background, resulting in high scores.
+Shen et al. [64] attempt to solve this problem by analyzing the MoF score,
+but as pointed out in [41], MoF is not always suitable for an imbalanced dataset.
+Instead, we propose calculating the framewise scores for each key-step separately
+and then taking the mean of the scores over all the key-steps. This penalises
+the cases when there is a large performance difference for different key-step,
+e.g., when all the frames get assigned to a single key-step. Upon following this
+protocol, the scores for all the methods decrease. This paper presents the results
+generated using the proposed evaluation protocol unless otherwise mentioned.
+--- PAGE 11 ---
+Procedure Learning from Egocentric Videos 11
+T able 2. Procedure Learning from Third-person Videos. Comparison between
+state-of-the-art methods and CnC on benchmark third-person video datasets [19, 80].
+Our method outperforms all the techniques using videos only (in F-Score). It even
+manages to give at par performance compared to the techniques using multi-modal
+input. P, R, and F represent precision, recall, and F-score respectively
+Input Modality ProceL [19] CrossTask [80]
+P R F P R F
+Uniform Video 12 .4 9 .4 10 .3 8 .7 9 .8 9 .0
+Alayrc et al. [2] Video + Narrations 12 .3 3 .7 5 .5 6 .8 3 .4 4 .5
+Kukleva et al. [41] Video 11 .7 30 .2 16 .4 9 .8 35 .9 15 .3
+Elhamifar et al. [18] Video 9 .5 26 .7 14 .0 10 .1 41.6 16.3
+Fried et al. [22] Video − − − − 28.8 −
+Shen et al. [64] Video + Narrations 16 .5 31.8 21.1 15 .2 35 .5 21 .0
+CnC (ours) Video 20.7 22.6 21.6 22 .8 22.5 22.6
+5.2 Procedure Learning from Third-person Videos
+To test the generalizability of CnC on third-person videos and to ensure a
+fair comparison with existing methods [2, 18, 22, 41, 64], we perform experi-
+ments on third-person procedure learning benchmark datasets: ProceL [19] and
+CrossTask [80]. We obtain the results of previous works from [64]. Note that here
+we use the evaluation protocol employed by the previous works [18, 19, 41, 64].
+As seen in Table 2, CnC outperforms other methods (in terms of the F-Score)
+utilizing only videos as the input modality. Further, with only video as the in-
+put modality, CnC even manages to perform at par with multi-modal methods.
+Previous works have used different forms of self-supervision. For example, [18]
+use the pseudo-labels provided by subset selection and [41] utilize the relative
+time-stamps of video frames. Instead, the comparison in Table 2 shows that the
+signal provided by corresponding frames is superior for the task of procedure
+learning.
+5.3 Procedure Learning Results from Egocentric Videos
+Baselines: We consider three baseline methods:
+1. Random. Here we predict the labels by randomly sampling predictions from
+a uniform distribution with K values representing K key-steps.
+2. TC3I + HC. Instead of PCM, we use the K-Means algorithm and generate
+K clusters from the representation space.
+3. TC3I + SS. Here, instead of PCM, we use subset selection for the key-step
+assignment. The algorithm takes in the frame’s embeddings and M (hyper-
+parameter) latent states obtained using K-Means [50]. It then selects a subset
+S (of size K) of the states as key-steps and finds the frames’ assignments.
+We use the greedy algorithm used in [18] to perform subset selection. Refer
+to the supplementary material for the hyper-parameter values.
+--- PAGE 12 ---
+12 S. Bansal et al.
+T able 3. Procedure Learning Resultsobtained on EgoProceL. Here, CnC performs
+the best, highlighting the effectiveness of the TC3I loss and PCM
+EgoProceL
+CMU-MMAC EGTEA G. MECCANO EPIC-Tents PC Assembly PC Disas.
+F1 IoU F1 IoU F1 IoU F1 IoU F1 IoU F1 IoU
+Random 15 .7 5 .9 15 .3 4 .6 13 .4 5 .3 14 .1 6 .5 15 .1 7 .2 15 .3 7 .1
+TC3I + HC 19 .2 9 .0 20 .8 7 .9 16 .6 8.0 15.4 7 .8 21 .7 11 .0 24 .9 14 .1
+TC3I + SS 19 .7 8 .9 20 .4 7 .9 16 .3 7 .8 15 .9 7 .8 24 .8 11 .9 23 .6 14 .0
+CnC 22.7 11 .1 21 .7 9 .5 18 .1 7.8 17.2 8 .3 25 .1 12 .8 27 .0 14.8
+MECCANO Bike Assembly
+Ground 
+Truth
+Random
+TC3I + HC
+TC3I + SS
+CnC
+PC Assembly
+Screw "red four perforated bar", "grey  
+perforated bar", and "white angled 
+perforated bar"
+Screw "red angled perforated bar" with  
+"grey angled perforated bar" in the  
+"partial model"
+Fix motherboard
+ Fix Harddisk
+ Fix CPU Fan
+ Fix SMPS
+Screw "red perforated bar" 
+with the "partial model"
+Fig. 5. Qualitative resultsfor MECCANO and PC Assembly highlight the effective-
+ness of CnC. Additionally, PCM outperforms HC and SS when clustering the key-steps.
+Furthermore, due to the TC3I loss, CnC correctly identifies the key-steps that are short
+(fix a hard disk in PC Assembly). The gray segments denote the background.
+Table 3 summarises the results obtained on EgoProceL using the baselines
+and proposed CnC. CnC performs higher than all the three baselines. This is due
+to (a) the ability of the TC3I loss to learn the representation space where similar
+key-steps lie close without enforcing any ordering or temporal constraints. More-
+over, TC3I adds temporal coherency to the learned representations by adopting
+the C-IDM loss [27] (Figure 5). (b) PCM gains a comprehensive view of the
+problem by considering the cost of assigning each frame belonging to every key-
+step and its temporal relationship with the other frames. CnC performs better
+on long sequences as the TC3I loss compensates by searching for corresponding
+frames in the entire length of the videos, making it possible to learn a reason-
+able representation space despite the length of the videos. Further, the results
+in Table 3 show that PCM is superior for key-frame clustering and assignment
+along with TC3I as it results in the highest F-Score and IoU on EgoProceL. The
+gain in performance is because PCM considers the cost of assigning each frame
+to every key-step and its temporal relationship with the other frames (Figure 5).
+This allows PCM to gain a comprehensive view of the problem compared to HC,
+which does not consider the cost of each frame belonging to other key-steps and
+SS, which has lower generalisation power [18].
+--- PAGE 13 ---
+Procedure Learning from Egocentric Videos 13
+5.4 Egocentric vs. Third-person Videos
+T able 4. Egocentric vs. Third-
+person results. We use different
+views from [11] for comparison. We
+obtain better results using CnC on
+egocentric videos highlighting their
+effectiveness. P, R, and F denote
+precision, recall, and F-score re-
+spectively
+View P R F IoU
+TP (Top) 17 .4 18 .4 17 .9 8 .1
+TP (Back) 18 .8 21 .5 20 .0 8 .5
+TP (LHS) 21 .2 22 .7 21 .8 9 .7
+TP (RHS) 19 .8 21 .7 20 .6 8 .7
+Egocentric 21.6 24.4 22.7 11.1
+Here, we compare the results obtained after
+training CnC on multiple views from CMU-
+MMAC [11]. As seen in Table 4, the frame-
+wise F1-Score and IoU scores are the high-
+est for the egocentric view. This is because
+egocentric videos offer lower occlusion by the
+expert’s body and provide higher visibility
+of hand-object interactions. This highlights
+one of the central hypotheses of this paper:
+the effectiveness of using egocentric videos
+over third-person videos for procedure learn-
+ing. Also, we observe that the results vary
+for third-person videos due to the camera
+placement. This increases one variable when
+creating data for procedure learning. Alter-
+natively, egocentric videos use head-mounted
+cameras, eliminating uncertainty.
+5.5 Ablation study
+Here, we quantitatively evaluate our design choices. Due to space constraints,
+results for [11] and [48] are provided here, and the rest are in the supplementary.
+T able 5. Effectiveness of the TC3I loss. TC3I loss outperforms other losses as it
+focuses on corresponding frames and employs C-IDM for temporal coherency
+Experiment CMU-MMAC [11] EGTEA Gaze+ [48]
+Precision F-Score IoU Precision F-Score IoU
+TCC + PCM 18 .5 19 .7 9 .5 17 .5 19 .7 8 .8
+LA V + TCC + PCM 18 .8 19 .7 9 .0 16 .4 18 .6 7 .5
+LA V + PCM 20 .6 21 .1 9 .4 17 .4 19 .1 8 .0
+TC3I + PCM (CnC) 21.6 22 .7 11 .1 19 .6 21 .7 9 .5
+Effectiveness of the TC3I Loss: Here, we replace the TC3I loss in CnC
+with TCC [16], LA V [27], and a combination of LA V and TCC [27] to study
+the efficacy of the proposed TC3I loss. TC3I loss in Table 5 obtains the highest
+F-Score and IoU. As observed in our initial set of experiments, TCC loss lacks
+temporal coherency due to which temporally close frames do not lie close in
+the learned representation space, resulting in lower results when compared to
+TC3I and LA V, which account for temporal coherency using the C-IDM loss.
+For LA V + TCC, our observations are consistent with [27] because there is
+no performance gain when directly combining LA V and TCC losses since LA V
+works on L2-normalised embeddings, whereas TCC does not [27]. The LA V loss
+--- PAGE 14 ---
+14 S. Bansal et al.
+T able 6. SelectingK. Results with various values of K. Numbers in bold are highest
+in the respective row, and underlined numbers are highest in the respective column
+Experiment CMU-MMAC [11] EGTEA Gaze+ [48]
+K=7 K=10 K=12 K=15 K=7 K=10 K=12 K=15
+Random 15.7 12.7 11 .6 10 .4 15.4 12.3 11 .4 10 .4
+TC3I + HC 19.2 17.4 16 .3 16 .8 20.8 17.8 16 .7 17 .3
+TC3I + SS 19.7 17.3 17 .0 15 .7 20.4 17.8 16 .7 16 .8
+CnC 22.7 19.1 20.4 20.1 21.7 19.9 19.9 19.9
+performs better than TCC and LA V + TCC; however, the results are not better
+than TC3I because the Soft-DTW used in LA V accounts for global alignment.
+However, LA V does not focus on the per-frame features [27], which is beneficial
+when looking for similar key-steps in different videos. The TC3I loss overcomes
+these issues by focusing on correspondences in multiple videos at frame level and
+adding temporal coherency by adopting the C-IDM loss.
+Selecting the value of K Table 6 contains results of CnC and the baselines as
+the function of K. Additionally, it features the results after replacing PCM with
+HC and SS as the function of K. Here, key observations are: (a) CnC performs
+the best when K = 7, (b) the results do not change significantly for CnC as
+K increases. However, we observe a decline in the results for HC and SS as K
+increases, highlighting the effectiveness of PCM for key-step localisation.
+6 Conclusion
+Learning procedures from the visual demonstration of a task by an expert, is an
+important step in scaling the learning capabilities of autonomous agents. Unlike
+current state-of-the-art techniques, instead of third-person videos, we have pro-
+posed procedure learning from first-person viewpoint. Given the unavailability
+of the datasets for the purpose, we proposed the EgoProceL containing egocen-
+tric videos for procedure learning. We also proposed a new technique, CnC, for
+procedure learning from egocentric videos that utilize the proposed TC3I loss to
+learn an embedding space in a self-supervised fashion. Finally, we employ PCM
+to identify the key-steps. Our results demonstrate the superiority of using the
+egocentric view and the effectiveness of the proposed technique for procedure
+learning.
+Acknowledgements. The work was supported in part by the Department of
+Science and Technology, Government of India, under DST/ICPS/Data-Science
+project ID T-138. We acknowledge Pravin Nagar and Sagar Verma for shar-
+ing the PC Assembly and Disassembly videos recorded at IIIT Delhi. We also
+acknowledge Jehlum Vitasta Pandit and Astha Bansal for their help with anno-
+tating a portion of EgoProceL.
+--- PAGE 15 ---
+Procedure Learning from Egocentric Videos 15
+7 Appendix
+Additional details to support the main paper.
+Third-person view (occlusion) Noisy YouTube VideosThird-person view (atypical camera locations)
+Egocentric view
+Fig. 6. Issues with standard datasets for procedure learning. Existing
+datasets [2, 19, 39, 52, 68, 78, 80] majorly consist of third-person videos. They contain
+issues like occlusion and atypical camera locations that make them ill-suited for pro-
+cedure learning. Additionally, the datasets rely on noisy videos from YouTube [19, 52,
+68, 80]. In contrast, we propose to use egocentric videos that overcome the issues posed
+by third-person videos. To this end, we create the EgoProceL dataset.
+7.1 Outline
+Figure 6 highlights issues with standard third-person datasets, motivating us
+to use egocentric videos for procedure learning. In Section 8, we discuss the
+annotation protocols, task-level details, and datasets excluded while creating
+the EgoProceL dataset. In Section 9, we highlight multiple use-cases for our
+work. In Section 10.1, we provide additional ablation results on EgoProceL. To
+facilitate reproducing the results reported in the main paper and supplementary,
+Section 10.2 lists the hyper-parameters used for CnC. Furthermore, we release
+the EgoProceL dataset and code for the work on project’s webpage 3.
+8 EgoProceL
+This section contains additional details on the proposed EgoProceL dataset.
+8.1 Annotation Protocols followed for EgoProceL
+CMU-MMAC [11], EPIC-Tents [32], MECCANO [59], PC Assembly, PC Dis-
+assembly: A list of key-steps required to perform the task was created upon
+viewing the videos. Two annotators were asked to identify the key-steps in the
+videos and temporally mark the start and end locations. Once an annotator
+added temporal segments to the videos, the other annotator verified them. We
+use the ELAN software [17] to annotate the videos.
+3 Link 1: http://cvit.iiit.ac.in/research/projects/cvit-projects/egoprocel; Mirror link
+2: https://sid2697.github.io/
+--- PAGE 16 ---
+16 S. Bansal et al.
+EGTEA Gaze+ [48]: We used the recipes provided by the dataset curators to
+create the key-step’s list for each task. The dataset offers dense activity an-
+notations for all the videos. We created a one-to-many mapping between the
+key-steps and the provided annotations; this accelerated the annotations pro-
+cess. The mapping generated was used to create key-step annotations for all
+videos. Three people further watched the videos and verified the annotations
+generated.
+To accelerate future research, we release the EgoProceL dataset on the project
+web page3.
+8.2 T ask-level details of EgoProceL
+In Table 7, we share the statistics for each of the 16 tasks in the EgoProceL
+dataset. Let N be the number of videos, K be the number of key-steps for a
+task, un be the number of unique key-steps and gn be the number of annotated
+key-steps for nth video. Following [19], we calculate the following:
+Foreground Ratio It is the ratio of total duration of the key-steps to the total
+duration of the video. This helps to understand the amount of background ac-
+tions a task has. The foreground ratio is inversely proportional to the amount
+of background. It is calculated as:
+F =
+PN
+n=1
+tnk
+tnv
+N (6)
+Here, tnk and tnv are the key-step duration and video duration for nth video,
+respectively. The range of F is between 0 and 1.
+From Table 7, we can see that the tasks have significant variance in the
+foreground ratio. Conversely, tasks like “PC Assembly” and “Tent Assembly”
+have a high foreground ratio, suggesting fewer background actions. On the other
+hand, tasks like preparing “Bacon and Eggs” and “Turkey Sanwich” have low
+foreground ratios, suggesting more background actions.
+Missing Key-steps This measure captures the count of missed key-steps in each
+video. It is defined as:
+M = 1 −
+PN
+n=1 un
+KN (7)
+The range of M is between 0 and 1. It helps understand if a task can be done
+even if we miss some steps. For example, in Table 7, “Salad” has the highest
+missing key-steps ratio suggesting that salad can be made if we miss multiple
+key-steps. This makes sense, as one can miss adding mayonnaise to the salad
+but still create an edible salad. On the other hand, tasks like “PC Disassembly”
+and “Pepperoni Pizza” can not afford to miss key-steps as the task won’t be
+complete. So, for such tasks, we see a missing key-step ratio of 0.
+--- PAGE 17 ---
+Procedure Learning from Egocentric Videos 17
+T able 7. Statistics of the EgoProceL across different tasks. The high range of the
+foreground ratio and repeated steps highlights the complexity of the tasks involved in
+EgoProceL
+Task Videos
+Count
+Key-steps
+Count
+Foreground
+Ratio
+Missing
+Key-steps
+Repeated
+Key-steps
+PC Assembly 14 9 0.79 0.02 0 .65
+PC Disassembly 15 9 0 .72 0.00 0.60
+Toy Bike Assembly 20 17 0.50 0 .06 0 .32
+Tent Assembly 29 12 0 .63 0 .14 0 .73
+Bacon and Eggs 16 11 0 .15 0 .22 0 .51
+Cheese Burger 10 10 0 .22 0 .22 0 .65
+Continental Breakfast 12 10 0 .23 0 .20 0 .36
+Greek Salad 10 4 0 .25 0 .18 0 .77
+Pasta Salad 19 8 0 .25 0 .19 0.86
+Hot Dog Pizza 6 8 0 .31 0 .13 0 .62
+Turkey Sandwich 13 6 0 .21 0 .01 0 .52
+Brownie 34 9 0 .44 0 .19 0 .26
+Eggs 33 8 0 .26 0 .05 0 .26
+Pepperoni Pizza 33 5 0 .53 0.00 0.26
+Salad 34 9 0 .32 0 .30 0 .14
+Sandwich 31 4 0 .25 0 .03 0 .37
+Repeated Key-steps This measure captures the repetitions of key-steps across
+the videos. It is defined as:
+R = 1 −
+PN
+n=1 unPN
+n=1 gn
+(8)
+The range of R is between 0 and 1. Higher values of R indicate repetitions of
+key-steps across videos. From Table 7, we can see preparing “Pasta Salad” has
+the highest repeated key-steps and preparing “salad” has the lowest. Methods
+that do not consider repetitions of the key steps, will not perform well for such
+tasks. As CnC takes repetitions of the key steps into consideration, it performs
+well.
+8.3 Datasets not included in EgoProceL
+As mentioned in the main paper, we followed a set of criteria to select videos
+from existing datasets for including in EgoProceL. Here we discuss two potential
+datasets which we could not use for EgoProceL.
+The Charades-Ego dataset [65], consisting of paired egocentric and third-
+person videos, is essential for activity recognition. However, it is not practical for
+procedure learning. The subjects do not perform a series of key-steps to achieve
+a goal; instead, they perform activities like pouring a drink in a cup and having
+it. Additionally, the average duration of the videos is 31 .2 seconds compared to
+13 minutes in EgoProceL, suggesting the briefness of the tasks acted out.
+--- PAGE 18 ---
+18 S. Bansal et al.
+The EPIC-Kitchens dataset [9], consisting of 100 hours of kitchen recordings,
+comes quite close to our requirements. However, due to the unscripted nature
+of the dataset (which sets it apart from [48]), it becomes unsuitable. As for
+procedure learning, we need videos of the same tasks performed multiple times.
+9 Applications
+Learning a procedure by observing multiple videos of the same task opens up a
+range of possible applications.
+Monitoring procedures: Consider a system trained to know the key-steps for
+performing a task; if a new person does the same task again, the system will
+identify if the person misses a step or does a step differently.
+Guidance systems: A system trained to know the key-steps for performing a
+task can identify the current step and show the next possible step for performing
+the task.
+Automated systems: The proposed framework benefits by enabling automated
+robotic systems to autonomously learn the key-steps for performing the task by
+observing the task being performed. Once the automated system learns the key-
+steps, the next time, it can do the task without any human assistance.
+10 Additional Experimental Details
+10.1 Ablation Results
+This section contains ablation results on parts of EgoProceL. Table 8 contains
+the results obtained upon replacing the TC3I loss with TCC [16], LA V [27], and
+a combination of LA V and TCC [27]. Additionally, Table 9 shows the results
+obtained upon using various values of K. Finally, Table 10 shows the results
+obtained after considering different combination of losses along with HC and SS
+for [11, 48].
+Consistent with the results obtained in the main paper, in Table 8, we observe
+highest results when using the proposed TC3I loss. This is because TC3I accounts
+for the loss of temporal coherency by TCC [16] with the help of C-IDM loss [27].
+Additionally, the TC3I loss focuses on correspondences at the frame level as
+compared to global alignment employed by LA V [27].
+Consistent with our observations in the main paper, in Table 9, we achieve
+the highest scores when K = 7. Additionally, for most cases, CnC results in the
+highest scores for all the values of K.
+Table 10 shows the results after using various losses with HC, SS, and PCM
+for procedure learning [11, 48]. Nearly all the experiments using PCM achieve
+the highest scores for other losses. Additionally, we achieve the highest scores
+with CnC. Due to the characteristics of TC3I loss and PCM, the results are
+consistent with our previous observations.
+--- PAGE 19 ---
+Procedure Learning from Egocentric Videos 19
+T able 8. Effectiveness of the TC3I loss.Results after replacing TC3I loss in CnC
+with TCC, LA V, and a combination of LA V and TCC. For the majority of the cases,
+the proposed TC3I loss outperforms all the losses as it focuses on the frame-level
+correspondences and adds temporal coherency by adopting the C-IDM loss
+Experiment MECCANO [59] EPIC-Tent [32]
+Precision F-Score IoU Precision F-Score IoU
+TCC+PCM 15 .1 17 .9 8.7 14.2 14 .9 7 .8
+LA V+TCC+PCM 13 .4 15 .6 7 .3 16.0 16 .7 8.5
+LA V+PCM 14 .6 17 .4 7 .1 15.2 15 .8 8 .3
+TC3I+PCM (CnC) 15.5 18 .1 7.8 17.1 17 .2 8.3
+Experiment PC Assembly PC Disassembly
+Precision F-Score IoU Precision F-Score IoU
+TCC+PCM 19 .9 21 .7 11 .6 22.0 23 .4 12 .2
+LA V+TCC+PCM 21 .6 21 .1 10 .8 21.0 24 .3 12 .3
+LA V+PCM 21 .5 22 .7 11 .7 26.4 26 .5 12 .9
+TC3I+PCM (CnC) 25.0 25 .1 12 .8 28.4 27 .0 14 .8
+T able 9. Selecting the value of K. Numbers in bold are highest in the respective
+row and underlined numbers are highest in the respective column
+Experiment MECCANO [59] EPIC-Tents [32]
+K=7 K=10 K=12 K=15 K=7 K=10 K=12 K=15
+Random 13.4 10.1 8 .8 7 .4 14.1 10.6 9 .1 8 .3
+TC3I+HC 16.6 14.0 11 .4 10 .8 15.4 12.1 10.6 9 .9
+TC3I+SS 16.3 12.6 12 .2 10 .7 15.9 11.9 10 .7 10 .4
+CnC 18.1 15.2 13.5 11.9 17.2 11.1 12 .1 9.46
+Experiment PC Assembly PC Disassembly
+K=7 K=10 K=12 K=15 K=7 K=10 K=12 K=15
+Random 15.1 11.0 10 .4 9 .2 15.3 11.8 10 .7 9 .6
+TC3I+HC 21.7 17.3 20 .7 19.2 24.9 18.3 18 .0 20 .7
+TC3I+SS 24.7 18.1 18 .1 19 .7 23.6 19.7 21 .0 20 .7
+CnC 25.1 18.7 20.7 19.0 27.0 26.5 24.5 23.6
+--- PAGE 20 ---
+20 S. Bansal et al.
+T able 10. Effectivenss of PCM.Results after replacing PCM with HC and SS with
+different losses
+Experiment CMU-MMAC [11] EGTEA Gaze+ [48]
+Precision Recall F-Score IoU Precision Recall F-Score IoU
+TCC+HC 17 .06 19 .47 18 .08 8 .55 16.78 20 .00 18 .25 8 .33
+TCC+SS 17 .34 19 .71 18 .31 8 .66 16.96 20 .29 18 .48 8 .18
+TCC+PCM 18.46 21 .45 19 .71 9 .46 17.46 22 .71 19 .74 8 .81
+LA V+TCC+HC 17 .37 18 .40 17 .76 8 .61 16.59 19.72 18 .02 7 .35
+LA V+TCC+SS 17 .46 17 .94 17 .57 8 .53 16.16 20 .05 17 .90 7 .39
+LA V+TCC+PCM 18.80 21 .11 19 .71 9 .03 16.44 21.40 18 .60 7 .45
+LA V+HC 18 .44 19 .78 19 .07 8 .66 16.59 18 .18 17 .35 7 .87
+LA V+SS 17 .82 18 .99 18 .36 8 .53 16.08 18 .13 17 .04 7 .87
+LA V+PCM 20.62 21 .95 21 .11 9 .40 17.42 21 .17 19 .12 8 .02
+TC3I+HC 18 .47 20 .27 19 .15 8 .98 18.74 23 .70 20 .82 7 .93
+TC3I+SS 18 .53 21 .13 19 .66 8 .86 17.71 24 .09 20 .36 7 .94
+CnC 21.62 24 .38 22 .72 11 .08 19.58 24 .68 21 .72 9 .51
+T able 11.Hyper-parameter settings for CnC.
+Hyper-parameter Value
+No. of key-steps ( K) 7
+No. of sampled frames 32
+Batch Size 5
+Learning Rate 10 −4
+Weight Decay 10 −5
+Window size (σ) 300
+Margin (ζ) 2 .0
+Regularization parameter ( ξ) 1 .0
+No. of context frames ( c) 2
+Context stride 15
+Embedding Dimension 128
+Optimizer Adam [37]
+--- PAGE 21 ---
+Procedure Learning from Egocentric Videos 21
+10.2 Hyper-parameters
+Table 11 lists the hyper-parametes used for CnC.
+References
+1. Ahsan, U., Sun, C., Essa, I.: DiscrimNet: Semi-Supervised Action Recognition from
+Videos using Generative Adversarial Networks. In: Computer Vision and Pattern
+Recognition Workshops (CVPR W) ‘Women in Computer Vision (WiCV)’ (2018)
+4
+2. Alayrac, J.B., Bojanowski, P., Agrawal, N., Laptev, I., Sivic, J., Lacoste-Julien,
+S.: Unsupervised learning from Narrated Instruction Videos. In: Computer Vision
+and Pattern Recognition (CVPR) (2016) 2, 4, 5, 10, 11, 15
+3. Bojanowski, P., Lajugie, R., Bach, F., Laptev, I., Ponce, J., Schmid, C., Sivic,
+J.: Weakly Supervised Action Labeling in Videos under Ordering Constraints. In:
+European Conference on Computer Vision (ECCV) (2014) 3
+4. Boykov, Y., Veksler, O., Zabih, R.: Fast approximate energy minimization via
+graph cuts. IEEE Transactions on Pattern Analysis and Machine Intelligence
+(2001) 7, 9
+5. Carlucci, F.M., D’Innocente, A., Bucci, S., Caputo, B., Tommasi, T.: Domain Gen-
+eralization by Solving Jigsaw Puzzles. In: Computer Vision and Pattern Recogni-
+tion (CVPR) (2019) 4
+6. Carreira, J., Zisserman, A.: Quo Vadis, Action Recognition? A New Model and the
+Kinetics Dataset. In: Computer Vision and Pattern Recognition (CVPR) (2017) 4
+7. Chang, C.Y., Huang, D.A., Sui, Y., Fei-Fei, L., Niebles, J.C.: D3TW: Discrimina-
+tive Differentiable Dynamic Time Warping for Weakly Supervised Action Align-
+ment and Segmentation. In: Computer Vision and Pattern Recognition (CVPR)
+(2019) 3
+8. Conners, R.W., Harlow, C.A.: A Theoretical Comparison of Texture Algorithms.
+IEEE Transactions on Pattern Analysis and Machine Intelligence (1980) 8
+9. Damen, D., Doughty, H., Farinella, G.M., Fidler, S., Furnari, A., Kazakos, E.,
+Moltisanti, D., Munro, J., Perrett, T., Price, W., Wray, M.: Scaling Egocentric
+Vision: The EPIC-KITCHENS Dataset. In: European Conference on Computer
+Vision (ECCV) (2018) 2, 6, 18
+10. Damen, D., Leelasawassuk, T., Haines, O., Calway, A., Mayol-Cuevas, W.: You-
+Do, I-Learn: Discovering Task Relevant Objects and their Modes of Interaction
+from Multi-User Egocentric Video. In: British Machine Vision Conference (BMVC)
+(2014) 4
+11. De La Torre, F., Hodgins, J., Bargteil, A., Martin, X., Macey, J., Collado, A.,
+Beltran, P.: Guide to the Carnegie Mellon University Multimodal Activity (CMU-
+MMAC) database. In: Robotics Institute (2008) 2, 5, 13, 14, 15, 18, 20
+12. Diba, A., Sharma, V., Gool, L., Stiefelhagen, R.: DynamoNet: Dynamic Action
+and Motion Network. In: International Conference on Computer Vision (ICCV)
+(2019) 4
+13. Ding, L., Xu, C.: Weakly-Supervised Action Segmentation with Iterative Soft
+Boundary Assignment. In: Computer Vision and Pattern Recognition (CVPR)
+(2018) 3
+14. Doughty, H., Laptev, I., Mayol-Cuevas, W., Damen, D.: Action Modifiers: Learning
+From Adverbs in Instructional Videos. In: Computer Vision and Pattern Recogni-
+tion (CVPR) (2020) 4
+--- PAGE 22 ---
+22 S. Bansal et al.
+15. Dunn, J.C.: A Fuzzy Relative of the ISODATA Process and Its Use in Detecting
+Compact Well-Separated Clusters. Journal of Cybernetics (1973) 9
+16. Dwibedi, D., Aytar, Y., Tompson, J., Sermanet, P., Zisserman, A.: Temporal Cycle-
+Consistency Learning. In: Computer Vision and Pattern Recognition (CVPR)
+(2019) 4, 6, 7, 10, 13, 18
+17. ELAN (Version 6.0) [Computer software]. (2020).: Nijmegen: Max Planck
+Institute for Psycholinguistics, The Language Archive. Retrieved from
+https://archive.mpi.nl/tla/elan, https://archive.mpi.nl/tla/elan 5, 15
+18. Elhamifar, E., Huynh, D.: Self-supervised Multi-task Procedure Learning from
+Instructional Videos. In: European Conference on Computer Vision (ECCV) (2020)
+1, 3, 4, 5, 9, 10, 11, 12
+19. Elhamifar, E., Naing, Z.: Unsupervised Procedure Learning via Joint Dynamic
+Summarization. In: International Conference on Computer Vision (ICCV) (2019)
+1, 2, 3, 4, 9, 10, 11, 15, 16
+20. Feng, Z., Xu, C., Tao, D.: Self-Supervised Representation Learning by Rotation
+Feature Decoupling. In: Computer Vision and Pattern Recognition (CVPR) (2019)
+4
+21. Fernando, B., Bilen, H., Gavves, E., Gould, S.: Self-Supervised Video Represen-
+tation Learning with Odd-One-Out Networks. In: Computer Vision and Pattern
+Recognition (CVPR) (2017) 4
+22. Fried, D., Alayrac, J.B., Blunsom, P., Dyer, C., Clark, S., Nematzadeh, A.: Learn-
+ing to Segment Actions from Observation and Narration. In: Association for Com-
+putational Linguistics (ACL) (2020) 4, 11
+23. Furnari, A., Farinella, G.: Rolling-Unrolling LSTMs for Action Anticipation from
+First-Person Video. IEEE Transactions on Pattern Analysis and Machine Intelli-
+gence (2020) 2
+24. Grauman, K., et al.: Ego4D: Around the World in 3,000 Hours of Egocentric Video.
+In: Computer Vision and Pattern Recognition (CVPR) (2022) 2
+25. Greig, D., Porteous, B., Seheult, A.: Exact Maximum A Posteriori Estimation
+for Binary Images. Journal of the Royal Statistical Society Series B-Methodology
+(1989) 8
+26. Han, T., Xie, W., Zisserman, A.: Video Representation Learning by Dense Pre-
+dictive Coding. In: Workshop on Large Scale Holistic Video Understanding, ICCV
+(2019) 4
+27. Haresh, S., Kumar, S., Coskun, H., Syed, S.N., Konin, A., Zia, Z., Tran, Q.H.:
+Learning by Aligning Videos in Time. In: Computer Vision and Pattern Recogni-
+tion (CVPR) (2021) 4, 6, 8, 12, 13, 14, 18
+28. He, K., Zhang, X., Ren, S., Sun, J.: Deep Residual Learning for Image Recognition.
+In: Computer Vision and Pattern Recognition (CVPR) (2016) 4, 10
+29. Hinton, G.E., Zemel, R.S.: Autoencoders, Minimum Description Length and
+Helmholtz Free Energy. In: Neural Information Processing Systems (1993) 4
+30. Huang, D.A., Fei-Fei, L., Niebles, J.C.: Connectionist Temporal Modeling for
+Weakly Supervised Action Labeling. In: European Conference on Computer Vi-
+sion (ECCV) (2016) 3
+31. Huang, Y., Cai, M., Li, Z., Sato, Y.: Predicting gaze in egocentric video by learning
+task-dependent attention transition. In: European Conference on Computer Vision
+(ECCV) (2018) 2
+32. Jang, Y., Sullivan, B., Ludwig, C., Gilchrist, I., Damen, D., Mayol-Cuevas, W.:
+EPIC-Tent: An Egocentric Video Dataset for Camping Tent Assembly. In: Inter-
+national Conference on Computer Vision (ICCV) Workshops (2019) 2, 5, 15, 19
+--- PAGE 23 ---
+Procedure Learning from Egocentric Videos 23
+33. Ji, L., Wu, C., Zhou, D., Yan, K., Cui, E., Chen, X., Duan, N.: Learning Temporal
+Video Procedure Segmentation From an Automatically Collected Large Dataset.
+In: Proceedings of the IEEE/CVF Winter Conference on Applications of Computer
+Vision (W ACV) (2022) 2
+34. Jin-woo Choi and Gaurav Sharma and S. Schulter and Jia-Bin Huang: Shuffle and
+Attend: Video Domain Adaptation. In: European Conference on Computer Vision
+(ECCV) (2020) 4
+35. Kim, D., Cho, D., Kweon, I.S.: Self-Supervised Video Representation Learning with
+Space-Time Cubic Puzzles. In: AAAI Conference on Artificial Intelligence (2019)
+4
+36. Kim, D., Cho, D., Yoo, D., Kweon, I.S.: Learning Image Representations by Com-
+pleting Damaged Jigsaw Puzzles. In: Winter Conference on Applications of Com-
+puter Vision (W ACV) (2018) 4
+37. Kingma, D.P., Ba, J.: Adam: A Method for Stochastic Optimization. In: Interna-
+tional Conference on Learning Representations, (ICLR) (2015) 20
+38. Komodakis, N., Gidaris, S.: Unsupervised representation learning by predicting
+image rotations. In: International Conference on Learning Representations (ICLR)
+(2018) 4
+39. Kuehne, H., Arslan, A.B., Serre, T.: The language of actions: Recovering the syntax
+and semantics of goal-directed human activities. In: Computer Vision and Pattern
+Recognition (CVPR) (2016) 2, 5, 15
+40. Kuhn, H.W.: The Hungarian method for the assignment problem. Naval Research
+Logistics Quarterly (1955) 10
+41. Kukleva, A., Kuehne, H., Sener, F., Gall, J.: Unsupervised learning of action classes
+with continuous temporal embedding. In: Computer Vision and Pattern Recogni-
+tion (CVPR) (2019) 3, 4, 8, 9, 10, 11
+42. Larsson, G., Maire, M., Shakhnarovich, G.: Colorization as a Proxy Task for Visual
+Understanding. In: Computer Vision and Pattern Recognition (CVPR) (2017) 4
+43. Larsson, G., Maire, M., Shakhnarovich, G.: Learning Representations for Auto-
+matic Colorization. In: European Conference on Computer Vision (ECCV) (2016)
+4
+44. Lee, H.Y., Huang, J.B., Singh, M.K., Yang, M.H.: Unsupervised Representation
+Learning by Sorting Sequences. In: International Conference on Computer Vision
+(ICCV) (2017) 4
+45. Li, J., Lei, P., Todorovic, S.: Weakly Supervised Energy-Based Learning for Action
+Segmentation. In: International Conference on Computer Vision (ICCV) (2019) 3
+46. Li, J., Todorovic, S.: Set-Constrained Viterbi for Set-Supervised Action Segmen-
+tation. In: Computer Vision and Pattern Recognition (CVPR) (2020) 3
+47. Li, Y., Fathi, A., Rehg, J.M.: Learning to Predict Gaze in Egocentric Video. In:
+International Conference on Computer Vision (ICCV) (2013) 2
+48. Li, Y., Liu, M., Rehg, J.M.: In the Eye of Beholder: Joint Learning of Gaze and Ac-
+tions in First Person Video. In: European Conference on Computer Vision (ECCV)
+(2018) 2, 5, 6, 13, 14, 16, 18, 20
+49. Liu, X., van de Weijer, J., Bagdanov, A.D.: Leveraging Unlabeled Data for Crowd
+Counting by Learning to Rank. In: Computer Vision and Pattern Recognition
+(CVPR) (2018) 4
+50. Lloyd, S.: Least squares quantization in PCM. IEEE Transactions on Information
+Theory (1982) 8, 11
+51. Malmaud, J., Huang, J., Rathod, V., Johnston, N., Rabinovich, A., Murphy, K.:
+What’s Cookin’ ? Interpreting Cooking Videos using Text, Speech and Vision. In:
+HLT-NAACL (2015) 4
+--- PAGE 24 ---
+24 S. Bansal et al.
+52. Miech, A., Zhukov, D., Alayrac, J.B., Tapaswi, M., Laptev, I., Sivic, J.:
+HowTo100M: Learning a Text-Video Embedding by Watching Hundred Million
+Narrated Video Clips. In: International Conference on Computer Vision (ICCV)
+(2019) 2, 15
+53. Misra, I., Zitnick, C.L., Hebert, M.: Shuffle and Learn: Unsupervised Learning
+Using Temporal Order Verification. In: European Conference on Computer Vision
+(ECCV) (2016) 4
+54. Naing, Z., Elhamifar, E.: Procedure Completion by Learning from Partial Sum-
+maries. In: British Machine Vision Conference (BMVC) (2020) 3
+55. Ng, E., Xiang, D., Joo, H., Grauman, K.: You2Me: Inferring Body Pose in Ego-
+centric Video via First and Second Person Interactions. In: Computer Vision and
+Pattern Recognition (CVPR) (2020) 2
+56. Noroozi, M., Pirsiavash, H., Favaro, P.: Representation Learning by Learning to
+Count. In: International Conference on Computer Vision (ICCV) (2017) 4
+57. Paszke, A., Gross, S., Massa, F., Lerer, A., Bradbury, J., Chanan, G., Killeen, T.,
+Lin, Z., Gimelshein, N., Antiga, L., Desmaison, A., Kopf, A., Yang, E., DeVito, Z.,
+Raison, M., Tejani, A., Chilamkurthy, S., Steiner, B., Fang, L., Bai, J., Chintala,
+S.: PyTorch: An Imperative Style, High-Performance Deep Learning Library. In:
+Neural Information Processing Systems (2019) 10
+58. Pirsiavash, H., Ramanan, D.: Detecting activities of daily living in first-person
+camera views. In: Computer Vision and Pattern Recognition (CVPR) (2012) 2
+59. Ragusa, F., Furnari, A., Livatino, S., Farinella, G.M.: The MECCANO Dataset:
+Understanding Human-Object Interactions From Egocentric Videos in an
+Industrial-Like Domain. In: Winter Conference on Applications of Computer Vi-
+sion (W ACV). pp. 1569–1578 (2021) 5, 15, 19
+60. Richard, A., Kuehne, H., Gall, J.: Action Sets: Weakly Supervised Action Segmen-
+tation Without Ordering Constraints. In: Computer Vision and Pattern Recogni-
+tion (CVPR) (2018) 3
+61. Richard, A., Kuehne, H., Iqbal, A., Gall, J.: NeuralNetwork-Viterbi: A Framework
+for Weakly Supervised Video Learning. In: Computer Vision and Pattern Recog-
+nition (CVPR) (2018) 3
+62. Sener, F., Yao, A.: Zero-Shot Anticipation for Instructional Activities. In: Interna-
+tional Conference on Computer Vision (ICCV) (2019) 3
+63. Sener, O., Zamir, A.R., Savarese, S., Saxena, A.: Unsupervised Semantic Parsing
+of Video Collections. In: International Conference on Computer Vision (ICCV)
+(2015) 4
+64. Shen, Y., Wang, L., Elhamifar, E.: Learning To Segment Actions From Visual and
+Language Instructions via Differentiable Weak Sequence Alignment. In: Computer
+Vision and Pattern Recognition (CVPR) (2021) 1, 3, 4, 9, 10, 11
+65. Sigurdsson, G.A., Gupta, A., Schmid, C., Farhadi, A., Alahari, K.: Actor and
+Observer: Joint Modeling of First and Third-Person Videos. In: Computer Vision
+and Pattern Recognition (CVPR) (2018) 2, 6, 17
+66. Singh, S., Arora, C., Jawahar, C.V.: First Person Action Recognition Using Deep
+Learned Descriptors. In: Computer Vision and Pattern Recognition (CVPR) (2016)
+2
+67. Srivastava, N., Mansimov, E., Salakhutdinov, R.: Unsupervised Learning of Video
+Representations Using LSTMs. In: International Conference on Machine Learning
+(ICML) (2015) 4
+68. Tang, Y., Ding, D., Rao, Y., Zheng, Y., Zhang, D., Zhao, L., Lu, J., Zhou, J.:
+COIN: A Large-Scale Dataset for Comprehensive Instructional Video Analysis. In:
+Computer Vision and Pattern Recognition (CVPR) (2019) 2, 15
+--- PAGE 25 ---
+Procedure Learning from Egocentric Videos 25
+69. Tran, D., Bourdev, L.D., Fergus, R., Torresani, L., Paluri, M.: Learning Spatiotem-
+poral Features with 3D Convolutional Networks. In: International Conference on
+Computer Vision (ICCV) (2015) 4
+70. Tran, D., Wang, H., Torresani, L., Ray, J., LeCun, Y., Paluri, M.: A Closer Look
+at Spatiotemporal Convolutions for Action Recognition. In: Computer Vision and
+Pattern Recognition (CVPR) (2018) 4
+71. VidalMata, R.G., Scheirer, W.J., Kukleva, A., Cox, D., Kuehne, H.: Joint Visual-
+Temporal Embedding for Unsupervised Learning of Actions in Untrimmed Se-
+quences. In: Proceedings of the IEEE/CVF Winter Conference on Applications of
+Computer Vision (W ACV) (2021) 3, 4, 9, 10
+72. Vincent, P., Larochelle, H., Bengio, Y., Manzagol, P.A.: Extracting and Composing
+Robust Features with Denoising Autoencoders. In: International Conference on
+Machine Learning (ICML) (2008) 4
+73. Vondrick, C., Pirsiavash, H., Torralba, A.: Generating Videos with Scene Dynam-
+ics. In: Neural Information Processing Systems (2016) 4
+74. Wang, X., Girshick, R.B., Gupta, A., He, K.: Non-local Neural Networks. In: Com-
+puter Vision and Pattern Recognition (CVPR) (2018) 4
+75. Wei, D., Lim, o., Zisserman, A., Freeman, W.T.: Learning and Using the Arrow of
+Time. In: Computer Vision and Pattern Recognition (CVPR) (2018) 4
+76. Xu, D., Xiao, J., Zhao, Z., Shao, J., Xie, D., Zhuang, Y.: Self-Supervised Spa-
+tiotemporal Learning via Video Clip Order Prediction. In: Computer Vision and
+Pattern Recognition (CVPR) (2019) 4
+77. Yu, S.I., Jiang, L., Hauptmann, A.: Instructional Videos for Unsupervised Har-
+vesting and Learning of Action Examples. In: ACM International Conference on
+Multimedia (2014) 4
+78. Zhou, L., Xu, C., Corso, J.J.: Towards Automatic Learning of Procedures From
+Web Instructional Videos. In: AAAI Conference on Artificial Intelligence (2018) 2,
+3, 15
+79. Zhukov, D., Alayrac, J.B., Laptev, I., Sivic, J.: Learning Actionness via Long-
+range Temporal Order Verification. In: European Conference on Computer Vision
+(ECCV) (2020) 4
+80. Zhukov, D., Alayrac, J.B., Cinbis, R.G., Fouhey, D., Laptev, I., Sivic, J.: Cross-
+task weakly supervised learning from instructional videos. In: Computer Vision
+and Pattern Recognition (CVPR) (2019) 2, 3, 5, 11, 15

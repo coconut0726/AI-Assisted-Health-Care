@@ -1,0 +1,5 @@
+data/
+__pycache__/
+test_*.py
+manage.py
+sync_prompts.py

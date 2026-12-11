@@ -22,6 +22,7 @@ namespace HomeCare.Procedures.Actions
         public string RunId { get; private set; } = Guid.NewGuid().ToString("N");
         public IReadOnlyList<ActionHistoryEvent> History => _history;
         public string Applicability { get; private set; }
+        public IReadOnlyList<ActiveActionCheck> RequiredSupplies => _supplies[CurrentAction.action_id];
         public string OverallStatus => Completed || CanAdvance ? Yes : CurrentChecks.Any(q => Result(q.requirement_id)?.status == No) ? No : Unknown;
         public bool CanAdvance => !Completed && Phase == ActionCheckPhase.Completion &&
             _globalViolations.Count == 0 && (Applicability == NotApplicable || (DependenciesMet() && _localViolations.Count == 0 &&
@@ -30,6 +31,7 @@ namespace HomeCare.Procedures.Actions
 
         readonly ProcedureAction[] _actions;
         readonly Dictionary<string, ActionStep> _owners;
+        readonly Dictionary<string, ActiveActionCheck[]> _supplies;
         readonly Dictionary<string, string> _finished = new();
         readonly Dictionary<string, ActionCheckResult> _results = new();
         readonly HashSet<string> _manual = new(), _localViolations = new(), _globalViolations = new();
@@ -41,6 +43,9 @@ namespace HomeCare.Procedures.Actions
             Procedure = ActionProcedureJson.Parse(ActionProcedureJson.Serialize(procedure));
             _actions = Procedure.steps.SelectMany(s => s.actions).ToArray();
             _owners = Procedure.steps.SelectMany(s => s.actions.Select(a => new { a.action_id, Step = s })).ToDictionary(x => x.action_id, x => x.Step);
+            var reserved = new HashSet<string>(_actions.SelectMany(a => a.preconditions.Concat(a.postconditions)).Select(q => q.requirement_id)
+                .Concat(_actions.SelectMany(a => a.error_criteria).Concat(Procedure.procedure_error_criteria).Select(e => e.criterion_id)));
+            _supplies = _actions.ToDictionary(a => a.action_id, a => ActionSupplyChecks.Create(a, reserved));
             StartAction();
         }
 
@@ -50,7 +55,7 @@ namespace HomeCare.Procedures.Actions
             {
                 if (Completed || Phase == ActionCheckPhase.Applicability || Applicability == NotApplicable) return Array.Empty<ActiveActionCheck>();
                 var a = CurrentAction;
-                if (Phase == ActionCheckPhase.Preconditions) return a.preconditions.Select(q => Check(q, "precondition")).ToArray();
+                if (Phase == ActionCheckPhase.Preconditions) return a.preconditions.Select(q => Check(q, "precondition")).Concat(RequiredSupplies).ToArray();
                 var checks = a.postconditions.Select(q => Check(q, "postcondition")).ToList();
                 checks.AddRange(a.error_criteria.Select(e => Check(e, false)));
                 checks.AddRange(Procedure.procedure_error_criteria.Where(e => e.relevant_action_ids.Contains(a.action_id)).Select(e => Check(e, true)));
@@ -59,13 +64,17 @@ namespace HomeCare.Procedures.Actions
         }
 
         static ActiveActionCheck Check(ActionRequirement q, string category) => new()
-        { requirement_id = q.requirement_id, category = category, condition = q.condition, applicability_condition = "", requires_expert_review = q.requires_expert_review };
+        { requirement_id = q.requirement_id, category = category, condition = q.condition, applicability_condition = "", requires_expert_review = q.requires_expert_review,
+            observation_scope = "current_frame" };
         static ActiveActionCheck Check(ActionErrorCriterion e, bool global) => new()
         { requirement_id = e.criterion_id, category = "error_compliance", condition = e.compliance_condition,
-            applicability_condition = e.applicability_condition, requires_expert_review = e.requires_expert_review, is_global = global };
+            applicability_condition = e.applicability_condition, requires_expert_review = e.requires_expert_review, is_global = global,
+            observation_scope = "recent_action_frames" };
         static bool Accepted(string value) => value == Yes || value == NotApplicable;
         public ActionCheckResult Result(string id) => _results.TryGetValue(id, out var result) ? result : null;
         public bool IsHumanConfirmed(string id) => _manual.Contains(id);
+        public bool ShouldAutoAdvance(bool autoAdvance, bool autoSkipNotApplicable) => !Busy && CanAdvance &&
+            (autoAdvance || (autoSkipNotApplicable && Applicability == NotApplicable));
         public bool HasLatchedViolation => _localViolations.Count > 0 || _globalViolations.Count > 0;
         public ProcedureAction[] ConditionalActions => _actions.Where(a => !string.IsNullOrWhiteSpace(a.applicability_condition) &&
             (!_finished.TryGetValue(a.action_id, out var state) || state == NotApplicable)).ToArray();
@@ -108,6 +117,7 @@ namespace HomeCare.Procedures.Actions
                     !new[] { Yes, No, Unknown, NotApplicable }.Contains(result.status)) throw new ArgumentException("Unknown/duplicate check ID or invalid status.");
                 incoming.Add(result.requirement_id, result);
             }
+            ActionSupplyChecks.ValidateBoxes(ticket, reply);
             _pending = null;
             if (Phase == ActionCheckPhase.Applicability)
             {
@@ -121,21 +131,28 @@ namespace HomeCare.Procedures.Actions
             {
                 if (_manual.Contains(q.requirement_id))
                 {
-                    if (!scopeKnown || !incoming.TryGetValue(q.requirement_id, out var later) || later.status != No || q.requires_expert_review) continue;
+                    if (!scopeKnown || !incoming.TryGetValue(q.requirement_id, out var later) || later.status != No || q.requires_expert_review ||
+                        string.IsNullOrWhiteSpace(later.reason) || !ValidFrameReferences(ticket, q, later.frame_ids)) continue;
                     _manual.Remove(q.requirement_id); // A later direct contradiction cannot be hidden by an older confirmation.
                 }
                 string status = Unknown, reason = "The model omitted this requirement.";
+                string[] frameIds = Array.Empty<string>();
                 if (scopeKnown && incoming.TryGetValue(q.requirement_id, out var supplied))
                 {
                     status = supplied.status; reason = supplied.reason;
+                    frameIds = supplied.frame_ids ?? Array.Empty<string>();
                     if (string.IsNullOrWhiteSpace(reason)) { status = Unknown; reason = "No explanation was supplied."; }
+                    if (status != Unknown && !ValidFrameReferences(ticket, q, frameIds))
+                    { status = Unknown; reason = "The cited frames do not match this check's observation scope."; frameIds = Array.Empty<string>(); }
+                    if (status == Yes && q.category == "error_compliance" && ticket.CurrentFrameId != null && ticket.RecentFrameIds.Length < 2)
+                    { status = Unknown; reason = "Waiting for at least two recent Action frames before confirming an execution rule."; }
                     if (status == NotApplicable && string.IsNullOrWhiteSpace(q.applicability_condition))
                     { status = Unknown; reason = "An unconditional requirement cannot be marked not applicable."; }
                     if (q.requires_expert_review && status != Unknown)
                     { status = Unknown; reason = "This criterion is marked for expert review; model certainty cannot resolve that flag."; }
                 }
                 else if (!scopeKnown) reason = "Action applicability was not confirmed for this observation.";
-                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = reason };
+                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = reason, frame_ids = frameIds };
                 if (q.category == "error_compliance" && status == No)
                 {
                     (q.is_global ? _globalViolations : _localViolations).Add(q.requirement_id);
@@ -148,6 +165,13 @@ namespace HomeCare.Procedures.Actions
 
         bool IsCurrent(ActionVerificationTicket t) => t != null && _pending != null &&
             _pending.RequestId == t.RequestId && Revision == t.Revision && !Completed && t.ActionId == CurrentAction.action_id && t.Phase == Phase.ToString();
+
+        static bool ValidFrameReferences(ActionVerificationTicket ticket, ActiveActionCheck check, string[] ids)
+        {
+            if (ticket.CurrentFrameId == null) return true; // Pure session tests need no camera protocol.
+            var allowed = check.category == "error_compliance" ? ticket.RecentFrameIds : new[] { ticket.CurrentFrameId };
+            return ids != null && ids.Length > 0 && ids.Distinct().Count() == ids.Length && ids.All(id => allowed.Contains(id));
+        }
 
         public void Fail(ActionVerificationTicket ticket, string reason)
         {
@@ -187,7 +211,7 @@ namespace HomeCare.Procedures.Actions
             if (value == Unknown) return;
             Applicability = value;
             Add("applicability_confirmed", "", value, source, reason);
-            Phase = value == NotApplicable || CurrentAction.preconditions.Length == 0 ? ActionCheckPhase.Completion : ActionCheckPhase.Preconditions;
+            Phase = value == NotApplicable || !HasPreconditions ? ActionCheckPhase.Completion : ActionCheckPhase.Preconditions;
             Revision++;
         }
         void ProgressPreconditions()
@@ -243,10 +267,12 @@ namespace HomeCare.Procedures.Actions
             _results.Clear(); _manual.Clear(); _localViolations.Clear(); ActionCompletionConfirmed = false;
             Applicability = string.IsNullOrWhiteSpace(CurrentAction.applicability_condition) ? "applies" : Unknown;
             Phase = Applicability == Unknown ? ActionCheckPhase.Applicability :
-                CurrentAction.preconditions.Length > 0 ? ActionCheckPhase.Preconditions : ActionCheckPhase.Completion;
+                HasPreconditions ? ActionCheckPhase.Preconditions : ActionCheckPhase.Completion;
         }
+        bool HasPreconditions => CurrentAction.preconditions.Length > 0 || RequiredSupplies.Count > 0;
         void Add(string type, string id, string status, string source, string reason) => _history.Add(new ActionHistoryEvent
         { run_id = RunId, at_utc = DateTime.UtcNow.ToString("o"), event_type = type, step_id = CurrentStep.step_id, action_id = CurrentAction.action_id,
-            requirement_id = id, status = status, source = source, reason = reason });
+            requirement_id = id, status = status, source = source, reason = reason,
+            frame_ids = Result(id)?.frame_ids?.ToArray() ?? Array.Empty<string>() });
     }
 }

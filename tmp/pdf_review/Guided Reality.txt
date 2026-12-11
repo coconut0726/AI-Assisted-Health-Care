@@ -1,0 +1,1328 @@
+
+--- PAGE 1 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance
+with LLMs and Vision Models
+Ada Yi Zhao
+University of Colorado Boulder
+Boulder, USA
+ada.zhao@colorado.edu
+Aditya Gunturu
+University of Calgary
+Calgary, Canada
+University of Colorado Boulder
+Boulder, USA
+aditya.gunturu@ucalgary.ca
+Ellen Yi-Luen Do
+University of Colorado Boulder
+Boulder, USA
+ellen.do@colorado.edu
+Ryo Suzuki
+University of Colorado Boulder
+Boulder, USA
+ryo.suzuki@colorado.edu
+Figure 1: The Guided Reality system instructs users to clean the scanning area of an office printer. The image demonstrates (1)
+setup, (2) opening the Automatic Document Feeder (ADF) with movement indication of segmented object , (3) wiping the lower
+glass with an animated tool, (4) releasing the lever with a hand gesture, (5) cleaning the upper glass with animated tool, (6)
+closing the guide with particle highlight, (7) closing the ADF with movement indication of segmented object , and (8) waiting 10
+seconds to check for errors with a contextual widget of a timer .
+ABSTRACT
+Large language models (LLMs) have enabled the automatic gen-
+eration of step-by-step augmented reality (AR) instructions for a
+wide range of physical tasks. However, existing LLM-based AR
+guidance often lacks rich visual augmentations to effectively embed
+instructions into spatial context for a better user understanding.
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than the
+author(s) must be honored. Abstracting with credit is permitted. To copy otherwise, or
+republish, to post on servers or to redistribute to lists, requires prior specific permission
+and/or a fee. Request permissions from permissions@acm.org.
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+© 2025 Copyright held by the owner/author(s). Publication rights licensed to ACM.
+ACM ISBN 979-8-4007-2037-6/2025/09. . . $15.00
+https://doi.org/10.1145/3746059.3747784
+We present Guided Reality, a fully automated AR system that gener-
+ates embedded and dynamic visual guidance based on step-by-step
+instructions. Our system integrates LLMs and vision models to: 1)
+generate multi-step instructions from user queries, 2) identify appro-
+priate types of visual guidance, 3) extract spatial information about
+key interaction points in the real world, and 4) embed visual guid-
+ance in physical space to support task execution. Drawing from a
+corpus of user manuals, we define five categories of visual guidance
+and propose an identification strategy based on the current step.
+We evaluate the system through a user study (N=16), completing
+real-world tasks and exploring the system in the wild. Additionally,
+four instructors shared insights on how Guided Reality could be
+integrated into their training workflows.
+CCS CONCEPTS
+• Human-centered computing→ Mixed / augmented reality .
+1
+arXiv:2508.03547v2  [cs.HC]  24 Sep 2025
+--- PAGE 2 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+KEYWORDS
+Augmented Reality; Mixed Reality; LLMs; Task Guidance
+ACM Reference Format:
+Ada Yi Zhao, Aditya Gunturu, Ellen Yi-Luen Do, and Ryo Suzuki. 2025.
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs
+and Vision Models. In The 38th Annual ACM Symposium on User Interface
+Software and Technology (UIST ’25), September 28-October 1, 2025, Busan,
+Republic of Korea. ACM, New York, NY, USA, 15 pages. https://doi.org/10.
+1145/3746059.3747784
+1 INTRODUCTION
+Augmented reality (AR) has become an effective medium for de-
+livering step-by-step instructions in various domains, from object
+assembly [24, 52] to machine operations [ 16]. By overlaying in-
+formation directly in the user’s field of view, AR guidance can
+significantly reduce cognitive load [36], lower error rates [38], and
+provide a more engaging learning experience [54]. Recent advances
+in large language models (LLMs) further enhance AR instruction by
+automatically generating on-demand guidance that adapts to individ-
+ual tasks and contexts [14, 43]. This approach shows great promise
+as it removes the need for manually authored or pre-defined in-
+struction content, offering significant flexibility and scalability for
+diverse real-world use.
+Despite these advancements, most current LLM-based AR guid-
+ance systems [ 43, 45, 46] lack the ability to generate rich visual
+augmentations—a variety of spatially embedded graphical cues such
+as animated 3D overlays, diverse hand gestures, tool interactions,
+and highlighted motion paths. Prior research shows that these
+rich visual augmentations could significantly improve users’ under-
+standing and task performance [16, 19, 27], but existing LLM-driven
+AR guidance often limited to the generation of basic spatial high-
+lights [14, 45] or limited motion guidance [43].
+In this paper, we present Guided Reality, a fully automated AR
+system that generates and embeds visually rich, spatially grounded
+task guidance. For example, consider a user cleaning the scanning
+area of an office printer (Figure 1): our system translates step-
+by-step textual instructions into animated and contextual visual
+guidance—1) a motion cue for opening the automatic document
+feeder, 2) an animated cloth cleaning the surface, 3) a hook hand
+gesture to release the lever, 4) a highlighted area to push to close
+the opening and closing guide, and 5) a contextual widget to count-
+down the time. As shown in Figure 1, Guided Reality enables to
+generate and embed expressive and situated visual instructions.
+To achieve this level of guidance, the system must determine
+the appropriate type of visual guidance for each instruction step,
+generate visual content tailored to the physical task, and embed
+this content within the user’s environment in real-time. These
+challenges map to two key research goals: 1) Defining a visual
+guidance strategy that identifies what kind of visuals should ac-
+company each instruction step; and 2) Automatically generating
+and placing those visuals in AR, without manual intervention.
+To address the first goal, we conducted an analysis of existing
+user manuals to study how visual elements are used to support task
+instructions. From this, we identified five common types of visual
+guidance: 1) highlighting a key component, 2) indicating movement,
+3) demonstrating a hand gesture, 4) showing a 3D tool with motion,
+and 5) displaying a contextual widget like a timer. We use this
+framework to guide system design and to cover a wide range of
+applications domains, including household appliance operation, lab
+equipment, and recreational activities.
+To address the second goal, we developed a fully automated AR
+pipeline. We use ChatGPT to interpret user queries and generate a
+structured task plan as JSON, including textual instructions, iden-
+tified visual guidance types, and descriptions of key components.
+Based on the visual type of each step, we extract a curated collec-
+tion of 3D tools or produce on-the-fly visual content using Segment
+Anything [41]. Finally, we localize and render these visuals in space
+by combining 2D bounding box of the key component from Google
+Gemini with spatial data from the device. This allows us to place the
+guidance accurately within the 3D scene and anchor it to real-world
+objects, enabling seamless task execution.
+We evaluated our system through two user studies. The first
+study involved 16 participants and consisted of two parts: a con-
+trolled study assessing the effectiveness of our visual guidance
+strategy, and an in-the-wild session to examine how the system
+performs in real-world scenarios. The second study consisted of
+expert interviews with four instructors, which provided deeper
+insights into the benefits and limitations of our approach from a
+teaching and training perspective. Together, the results indicate
+that Guided Reality enhances user learning experiences and reveal
+future directions for generated AR task guidance.
+In summary, our contributions include:
+(1) Guided Reality, a fully automated AR system that generates
+and embeds visually rich, spatially grounded task guidance.
+(2) A visual guidance analysis and strategy that identifies ap-
+propriate visual guidance type given a text instruction.
+(3) Insights from the two user evaluations from both learners
+(N=16) and instructors (N=4).
+2 RELATED WORK
+2.1 AR Guidance and Visual Representations
+AR-based task guidance has been extensively explored across a
+variety of domains, including machine operations [16], object as-
+sembly [24, 52], and industrial maintenance [36]. Rather than sim-
+ply projecting textual instructions from paper manuals into phys-
+ical space, AR systems can overlay rich visual guidance directly
+within the user’s workspace [34]. For example, systems like AdapTu-
+tAR [27] demonstrate how rich visual affordances—such as avatars,
+arrows, and animated highlights—can enhance comprehension and
+reduce errors. A wide range of such affordances has been proposed,
+including object highlighting [15, 44], virtual hands [12, 19, 23, 26,
+30], animated avatars [16, 20, 27], 3D model overlays [19], spatially
+anchored text annotations [27, 54], and point-cloud replays [15, 47].
+Additional visual elements such as arrows [ 46, 51], overlaid an-
+notations [35], menus [22], and navigation cues [15, 30, 53] have
+also been employed to support interactive, step-based tasks. This
+rich variety of visual augmentations has demonstrated numerous
+benefits, including reductions in task time [38, 39], error rates [38],
+and cognitive load [36], as well as increased user satisfaction [16].
+Pietschmann et al. [37] categorized such visual guidance into three
+types: 1) gaze guidance to navigate where to look, 2) object iden-
+tification to indicate what to focus on, and 3) action guidance to
+2
+--- PAGE 3 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+assist how to act. While combining all types of visual guidance
+may seem beneficial, Cao et al. [16] cautioned that doing so is not
+always effective. Huang et al. [27] further demonstrated that visual
+guidance can be adapted to users’ expertise levels in real time. Yet,
+no prior research has examined which types of visual guidance are
+most suitable for different kinds of instructional content.
+2.2 Authoring Tools for AR Instructions
+While AR guidance demonstrates effectiveness, most existing sys-
+tems rely on pre-defined instructions or require manual configura-
+tion by experts to specify both the visual form and spatial place-
+ment of instructions [ 3]. This motivates the need for authoring
+tools that simplify the creation of AR instructions. For instance,
+systems like ProcessAR [19], CAPturAR [50], TutorialLens [31], and
+InstruMentAR [34] explore authoring workflows that allow users to
+create AR guidance through task demonstrations and multimodal
+recordings. Beyond live demonstrations, several systems leverage
+recorded demonstrations as a basis for AR tutorial generation. For
+example, MobileTutAR [15] and EditAR [ 20] extract expert task
+performances from 2D video segmentation or 3D digital twins to
+generate replayable AR instructions. Other systems, such as eX-
+plainMR [48], GesturAR [49], and ScalAR [40], explore complemen-
+tary approaches including automatic explanation generation [48],
+gesture-driven programming [49], and semantic adaptation [40].
+While these approaches mark significant progress, they still often
+require manual selection and placement of visual guidance types.
+2.3 AI for AR Task Guidance
+Recent work explores the use of machine learning and AI to au-
+tomate this process [ 29, 45, 46]. For instance, PaperToPlace [18]
+optimizes the placement of text instruction from printed manual to
+mixed-reality experiences automatically without occlusion. Most
+relevant to our work, TAGGAR [46], CARING-AI [43], and XaiR [45]
+leverage multimodal LLM and generative AI pipelines for AR task
+guidance. TAGGAR [46] uses vision-language models to extract
+actions and object references from natural language and images,
+placing predefined hand animations at localized regions. CARING-
+AI [43] enables authors to generate humanoid avatar animations
+from structured textual instructions using generative motion mod-
+els and contextual scanning. XaiR [45] integrates LLMs with ego-
+centric video and 3D spatial data to provide progress-aware task
+guidance through anchored AR overlays during live instruction.
+Our work pushes the boundaries of these LLM-based AR guid-
+ance systems in two ways. First, we expand the visual guidance
+types based on a taxonomy analysis of user manuals, beyond basic
+spatial highlights [14, 45] or limited motion guidance [43]. Second,
+we explore a fully-automated pipeline to identify, generate, and em-
+bed such rich visual guidance, eliminating the need for predefined
+operator-authored content [46]. These visual forms are dynamically
+grounded in the user’s live environment using real-time computer
+vision models like Segment Anything [41] and depth estimation.
+With these, we aim to advance and demonstrate visually-rich, fully
+automated LLM-based AR guidance across diverse physical tasks
+without requiring explicit demonstrations and pre-authored assets.
+2.4 LLMs for AR Interfaces
+Beyond task guidance, researchers have also explored incorporating
+LLMs and generative AI into general AR interfaces. For example, XR-
+Objects [22] introduces object-driven contextual menus powered
+by multi-modal LLMs, allowing analog objects to serve as inter-
+active digital interfaces. RealitySummary [25] leverages LLMs to
+summarize users’ physical surroundings and generate high-level de-
+scriptions for context-aware interactions. GazePointAR [32] demon-
+strates how gaze and speech inputs can be combined with LLMs to
+produce just-in-time verbal guidance anchored to the user’s focus.
+While these systems highlight the rising potential of LLMs and gen-
+erative AI in facilitating conversational, adaptive, and contextually
+responsive AR experiences, most focus on information delivery
+or object-centric interfaces rather than procedural guidance. In
+contrast, Guided Reality integrates instruction generation, visual
+selection, and real-time grounding into a unified pipeline, enabling
+the seamless creation and delivery of situated task guidance.
+3 STRATEGY OF VISUAL GUIDANCE IN AR
+To understand which visual elements are helpful for guiding task
+execution, we analyzed the relationship between text instructions
+and accompanying images in a diverse set of user manuals. This
+analysis revealed common visual strategies that support user com-
+prehension and action.
+3.1 Corpus and Methodology
+To inform the design of the Guided Reality system, we collected
+and analyzed user manuals that present step-by-step instructions
+through paired text and images. Our manual selection process is as
+follows. First, we identify the five task domains to include the di-
+verse set of operations in everyday life, including 1) everyday house-
+hold appliances, 2) workshop tools, 3) lab equipment, 4) safety and
+emergency devices, and 5) entertainment and consumer electronics.
+Second, given these domains, we identified common equipment and
+instructions for each category to collect the total of 16 instruction
+manuals for the diverse set. Our collected instruction includes hand-
+held drill, sewing machine, air fryer, rice cooker, washer, 3D printer,
+laser cutter, and multimeter. Manuals consisting solely of visual
+instructions were excluded due to the lack of textual descriptions.
+Given these curated manuals spanning a broad range of domains,
+we identified 135 steps. After filtering out entries without clear
+image-text pairs, we retained 126 steps for our analysis.
+Using this dataset, one of the authors conducted open coding
+of the paired instruction for each step to develop an initial set of
+categories, identifying preliminary dimensions of visual guidance.
+The entire team of authors reviewed and refined the proposed
+design space to ensure consistency and completeness. Two authors
+independently performed systematic coding on the entire dataset,
+followed by a collaborative reflection to resolve discrepancies and
+finalize the coding scheme.
+3.2 Design Space
+As illustrated in Figure 2, we defined the design space withfive com-
+mon types of visual guidance found in instructional materials: 1)
+highlighting a component, 2) indicating movement, 3) demonstrating
+a hand gesture , 4) showing how to use a tool , and 5) displaying a
+3
+--- PAGE 4 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+Figure 2: The design space of our system with examples from the user manuals we collected. Each step includes the text
+instruction and the paired image. From top to bottom and then left to right: [ 6] © Gourmia, [10] © TOSHIBA, [11] © RISO, [4]
+© Canon, [9] © brother, [2] © Konica Minolta, [8] © Mazda, [1] © wikiHow Jacob Pischer, [5] © Nespresso, [8] © Mazda,
+contextual widget and information . In the following sections, we
+describe each type of visual guidance in detail.
+D1. Highlighting a Component . User manuals often use visual
+cues such as bounding boxes to highlight the target area for simple,
+goal-oriented actions. These visuals serve primarily to help users
+quickly locate the relevant part of the object or interface. Such ac-
+tions are typically intuitive and do not require detailed instructions
+on how to perform them, as the focus is on identifying what to
+interact with rather than how to do so. For example, instructions
+like “press the start button” or “turn on the switch” are often paired
+with bounding boxes around the corresponding component to draw
+the user’s attention and facilitate quick execution.
+D2. Indicating Movement . When a step involves the physical
+movement of a component, user manuals typically highlight the
+component using a distinct visual cue, such as a colored overlay, to
+distinguish it from the surrounding elements and draw immediate
+visual attention. To indicate the direction of movement, arrows are
+often included, either linear or curved, depending on the motion.
+Additionally, when the task requires repositioning the component
+to a specific location, the intended end position is often illustrated
+to clarify the result of the action. For example, a printer manual may
+show the top cover highlighted with an arrow indicating an upward
+rotation to communicate the action “Open the top cover” . Visual
+cues clarify both the component to be moved and the intended
+direction, helping users execute the step accurately.
+D3. Demonstrating a Hand Gesture . When an action involves
+a required or recommended hand gesture, user manuals typically
+include illustrations of the hand interacting with the object. These
+visuals communicate how the hand should be positioned and moved
+to perform the task accurately. Depicting hand gestures is especially
+important for actions involving fine motor control or coordinated
+use of both hands, where text alone may not sufficiently convey
+the necessary precision. For example, fire extinguisher instructions
+often show a hand squeezing the handle to activate the device.
+In more intricate tasks, such as threading a bobbin in a sewing
+machine, illustrations guide users by showing precise finger place-
+ment. These examples demonstrate how visualizing hand gestures
+enhances clarity in executing manual actions.
+D4. Showing How to Use a Tool . When an instruction involves
+the use of an external tool, user manuals typically include a visual
+representation of the tool to help users identify it. The tool is shown
+in the correct position and orientation relative to the target object
+to convey how it should be applied. To illustrate the required manip-
+ulation, directional arrows are commonly used to indicate motion.
+Typical tool operations include clockwise and counterclockwise
+rotation, rotational spinning, and linear movements such as up
+and down or left and right. For example, the instruction “Rotate
+the chuck with a wrench if it’s stuck” is accompanied by an image
+showing the wrench positioned on the chuck with a curved arrow
+indicating the direction of rotation. Similarly, the instruction “Wipe
+stains off the Slit Scan Glass using a dry, clean cloth ” is illustrated
+with a hand holding a cloth and an arrow showing the wiping mo-
+tion across the surface. These visualizations help users understand
+both the required tool and the physical motion needed to perform
+the task accurately.
+D5. Displaying a Contextual Widget and Information. Certain
+tasks require waiting for a specific condition or a set duration before
+proceeding to the next step. For example, when baking, users might
+wait for an oven to preheat or for a specific cooking duration.
+Manuals often highlight indicators for such tasks. Although user
+manuals usually do not usually have an accompanied image for
+the wait instruction, previous research suggests that displaying a
+timer anchored at the object can assist users in tracking the time
+and managing time effectively [13, 22].
+4 GUIDED REALITY SYSTEM DESIGN
+We present Guided Reality, an AR instructional system that gen-
+erates and embeds visually rich, spatially grounded task guidance.
+Given a user’s natural language question about a task, the sys-
+tem generates a step-by-step structured task plan, where each step
+4
+--- PAGE 5 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+Figure 3: The Guided Reality system provides visual step-by-step instructions to assist users in resetting a 3D printer. The image
+shows: (1) setup, (2) locating the 3D printer with a bouncing box highlight , (3) scraping the printed object with an animated tool,
+(4) moving the print bed back to the center with movement of a segmented object , (5) selecting "unload filament" using the knob
+with a bounding box highlight , (6) waiting 1 minute and 30 seconds for the nozzle to heat with a contextual timer widget, (7)
+confirming unload using the knob with a bounding box highlight , and (8) pulling the filament out with a hand gesture.
+includes both text and visual guidance embedded in the physi-
+cal environment. We built our prototype on an iPad Pro to lever-
+age camera access and real-time LiDAR depth. While not ideal for
+hands-free AR, it was the most practical option. Headsets like Meta
+Quest lacked camera access until March 2025, and HoloLens’s nar-
+row field of view limited interaction. Though we plan to support
+head-mounted displays in the future, mobile devices offer greater
+mobility, accessibility, and scalability today, which enables us to
+test the system across diverse scenarios. The following section pro-
+vides a detailed walkthrough of how the system responds to user
+input, processes the environment, and delivers interactive guidance
+throughout a multi-step task.
+4.1 System Walkthrough
+At the start of the experience, the user enters a task-related question
+into the text field at the top of the interface. For example, the user
+might type “how to clean the 3D printer from this stage” (Figure 3).
+The system captures the camera view and takes the user’s question
+to query ChatGPT. We prompted the model to return a JSON data
+about a structured task plan where each step includes the textual
+instruction, the key component that the user needs to interact with,
+the appropriate visual guidance type, and any supporting metadata
+needed to generate that visual aid.
+Once the structured task plan is retrieved, the system begins
+generating the appropriate visual guidance for the first step based
+on identified visual type. The user navigates through the steps
+using left and right arrow buttons on the side. Each time the user
+advances to a new step, the system repeats the visual guidance
+generation pipeline using the updated camera view. This visual
+guidance generation pipeline consists of three sub-processes.
+Generates Visual Content. First, the system captures a new im-
+age of the scene and identifies the key component referred to in the
+instruction. Using a visual understanding model such as Gemini,
+the system locates the component’s bounding box, and if necessary,
+segments it using tools like Segment Anything [41] to isolate the
+region.
+Localizes Key Component in 3D Space . Second, based on the
+2D coordinates from the camera image and the device’s spatial
+sensing capabilities, including depth map, intrinsic parameters, and
+camera pose, the system computes the corresponding 3D position
+using raycasting. This projection ensures that the visual guidance
+can remain anchored in place even as the user moves the device.
+Embeds Visual Guidance in Space . Finally, the system places
+and orients the visual guidance content within the physical environ-
+ment. Depending on the visual type, different spatial information
+is used. For example, if the instruction involves overlaying a 3D
+model representing the tool on the surface of the object, the sys-
+tem estimates the surface normal from three localized points to
+determine the proper orientation. In another case, such as guiding
+a rotation movement, the system places an arrow in 3D space to
+indicate the direction of action by identifying the relevant axis of
+rotation and determining the appropriate direction along that axis.
+This real-time generation of spatial guidance at each step ensures
+that users receive contextual and accurate support during the task.
+5 IMPLEMENTATION
+5.1 Overall System Architecture
+The architecture of the Guided Reality system consists of two main
+components: a front-end iOS application developed in Swift and a
+back-end Python server running on a local PC. The front-end is re-
+sponsible for user interaction, structured task plan generation, and
+AR content placement, while the back-end handles visual guidance
+generation. The iOS application runs on an iPad Pro (12.9-inch 6th
+5
+--- PAGE 6 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+Figure 4: System Implementation
+Generation, Apple M2 Chip), utilizing UIKit for the user interface,
+ARKit for spatial tracking, and SceneKit for rendering 3D visual
+content. The back-end, running on a PC equipped with an NVIDIA
+GeForce RTX 2060 GPU, is dedicated to AI-based visual guidance
+generation for each instruction step.
+When the user submits a natural language question along with
+a captured camera image, the front-end makes a call to ChatGPT
+API (gpt-4o model) to get a structured task plan. Each time the
+user advances to a new step, the iPad sends the current instruction
+step and an updated camera view to the back-end to request cor-
+responding visual guidance content and placement data. Because
+visual guidance generation is computationally intensive, the iPad
+simultaneously stores the depth map and camera pose at the time
+of the request, enabling accurate spatial placement of the returned
+content within the AR scene.
+For real-time communication, the iPad connects to the back-end
+using a WebSocket protocol to ensure high-resolution and low-
+latency performance. In scenarios where the iPad is not able to
+connect to the same local network—such as fixing car outside—a
+fallback mechanism using Firebase Realtime Database is employed
+to relay messages between the front-end and back-end.
+The back-end is responsible for all AI-driven processing. Al-
+though large language model inference for instruction generation
+can be executed without a GPU, the back-end also runs vision mod-
+els such as Segment Anything, which require GPU acceleration. To
+streamline the pipeline, all AI processing is centralized on the PC.
+Upon receiving a request, the back-end computes outputs including
+2D bounding boxes of key components, and specific information
+according to the visual guidance type. These results are then trans-
+mitted back to the iPad.
+The front-end calculates final placement of the visual guidance
+using the previously saved depth map and camera pose. ARKit is
+used to anchor the guidance in 3D space, and SceneKit is used to ren-
+der visual content within the augmented view. Figure 4 illustrates
+the overall system implementation.
+5.2 Structured Task Plan Generation
+When the user initiates a question, we ask them to point the iPad
+straight to the device. The system relies on this initial image to
+establish spatial coordinates for conveying spatial information for
+visual guidance placement. The captured image is also used to iden-
+tify the device brand to enable more specific instructions for visual
+guidance accurately. Using the user’s natural language question,
+the captured camera view, and a predefined prompt, the system
+queries ChatGPT-4o to decompose the request into a structured
+task plan in JSON format.
+The predefined prompt plays a crucial role in ensuring consistent
+and interpretable outputs. It includes the objective of the system, an
+explanation of the visual guidance strategy, a detailed description
+of the expected JSON structure with example JSON snippets for
+each visual guidance type. The prompt is included in Appendix A.1.
+The structured task plan contains an array, where each ob-
+ject specifies the instruction for a single step. Each step includes
+three fields: instruction, which contains the textual instruction;
+visual_type, which specifies the appropriate visual guidance type
+based on our proposed strategy; and key_components, a list that
+includes the description of the key component along with supple-
+mentary information that differs for each visual guidance type.
+Because the description of the key component is used to inter-
+face with other AI models for generating visual guidance later on,
+we carefully evaluated the phrasing to optimize downstream per-
+formance. Preliminary testing showed that including additional
+contextual details, such as relative positions or visual attributes
+(e.g., colors, icons, shapes), improved object detection accuracy.
+6
+--- PAGE 7 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+Based on these findings, we explicitly included this in the prede-
+fined prompt so that the system incorporates such information in
+the key_component field.
+5.3 Visual Guidance Generation
+When users progress to a new step, the system uses the updated
+camera view, and the current step information from the structured
+task plan to generate visual guidance. The visual type is determined
+by the visual_type field. In the following subsections, we describe
+each type of augmented visual guidance in detail.
+D1. Highlighting a Component . For region-of-interest visual
+guidance, the system captures an image from the updated camera
+view and stores the current camera pose, the LiDAR depth map.
+The back-end then uses the captured image and the first object in
+the key_component to query Google Gemini 2.5 with the prompt in
+Appendix A.2 to retrieve a 2D bounding box of the key component.
+Compared to traditional object detection models like YOLO[ 42],
+Gemini demonstrates better performance in identifying detailed
+components within complex devices.
+Once the 2D bounding box is returned, the front-end retrieves
+the depth value at each corner of the box from the previously saved
+depth map. Using the camera’s intrinsic parameters, it projects the
+2D corner coordinates back into 3D space relative to the saved
+camera pose. The resulting 3D corners are then connected to form
+a bounding box in space, visually highlighting the component the
+user needs to interact with. To improve visibility and reduce visual
+clutter, the system adapts the rendering strategy based on the phys-
+ical size of the bounding box. When any edge of the box is shorter
+than 5 cm in 3D space, the bounding box is replaced with a particle
+effect located at its center.
+Figure 5: Highlighting a Component
+D2. Indicating Movement. When the action involves movement,
+the system highlights the component to be moved in blue. For
+translational movements, the system animates the transition of
+the component from its original location to its target location. In
+the case of rotational movement, an arrow is rendered to indicate
+the movement. The type of movement is included in the original
+structured task plan.
+Translational Movement: For movements such as “Move the
+printer bed back to the center, ” we use a dedicated prompt, as shown
+in Appendix A.3 to query Gemini, requesting both the 2D bounding
+box of the key component and its estimated target position given the
+instruction. Using the identified bounding box, we apply Segment
+Anything 2.1 [41] to segment the component in 2D. The segmented
+region is then cropped, and its blue channel is enhanced threefold
+using OpenCV and NumPy. The bounding box information, target
+position and cropped image are then returned to the front-end for
+further processing.
+To display the moving component in 3D, we place the cropped
+image on an image plane. The scale of this image plane is calculated
+using the camera’s focal length and the depth value at the center
+of the bounding box. The image plane is then rotated to face the
+previously saved camera pose so that the highlighted component
+appears correctly situated in the physical environment, even though
+it is rendered as a 2D image overlay. We localize both the original
+and target positions of the component in 3D with the depth map.
+An animation is created by interpolating between these two 3D
+points, guiding the user’s movement of the component.
+Figure 6: Indicating Movement
+Rotational Movement: For actions involving rotation, the system
+highlights the relevant component and overlays a curved arrow to
+show the direction. The system uses the initial image submitted
+with the user’s question, along with the current camera view, to
+query ChatGPT 4o for rotation details using the prompt provided in
+Appendix A.4. The initial image set the spatial axis with x pointing
+right, while the current view shows the current status. To standard-
+ize how rotations are described, we define: (1) the axis of rotation
+and (2) the direction when viewed from the positive side of that
+axis. For example, to open a toaster oven (Figure 6.2), the system
+identifies the x-axis and a counterclockwise rotation. The curved
+arrow is centered on the key component, scaled to match its size,
+and aligned with the identified axis and direction.
+D3. Demonstrating a Hand Gesture . The current system uses
+six static hand poses inspired by Cutkosky’s grasp taxonomy [21],
+representing common one-handed interactions in machine opera-
+tion tasks. These include: poke, hook, palm press, grip, cylindrical
+grasp, and pinch. Each gesture model is pre-aligned with a common
+orientation, where the typical point of contact is positioned at the
+origin. When the structured task plan identifies hand gesture as the
+visual type, it also selects the most appropriate pose from this pre-
+defined set. To place the hand in the AR scene, the system projects
+the center of the 2D bounding box of the key component into 3D
+space and positions the gesture model accordingly, oriented to face
+the saved camera pose.
+D4. Showing How to Use a Tool . When an instruction involves
+using a tool, the system displays a 3D model positioned and oriented
+in space to convey what the tool is, where to use it, and how. This
+guidance depends on both the model’s geometric accuracy and
+7
+--- PAGE 8 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+Figure 7: Demonstrating a Hand Gesture
+correct spatial placement. We experimented with generation tools
+such as Meshy [ 7] and Shap-E [ 28], but found that the outputs
+often lacked detail and were frequently misoriented, even when
+asked to align the functional end with the XZ surface. Thus, we
+curated a library of commonly used tools with the correct scale and
+orientation, while using Meshy [7] as a fallback for tools not in the
+collection.
+To determine spatial placement, the system first identifies the 2D
+bounding box of the key component. It then projects three points,
+bottom-left, bottom-right, and center, into 3D space to compute
+the surface normal, which represents the orientation of the contact
+surface. The tool is positioned at the 3D point projected from the
+center of the 2D bounding box, with its local y-axis (up direction)
+aligned to the surface normal. To face the interaction direction, the
+tool is further rotated to point toward the projected bottom-center
+point. This approach ensures that the tool appears naturally aligned
+with the target surface in the AR scene.
+We support two types of movement indications for tool-related
+actions: translational animation and self-rotation using a curved ar-
+row. The structured task plan specifies the movement type—either
+“up and down, ” “left and right, ”, “rotation”, "clockwise" or "counter
+clockwise". For translational actions, the tool is animated between
+points projected from the bounding box such as top-center to
+bottom-center for vertical motion. For self-rotational actions, like
+tightening or loosening a screw, The system then renders a curved
+arrow by applying the tool’s transformation matrix and rotating
+it ±90° along its local x-axis, visualizing the intended motion in
+context.
+Figure 8: Showing How to Use a Tool
+D5. Displaying a Contextual Widget and Information . When
+users are waiting for a period during the task execution, we provide
+a contextual widget, a timer to help users keep track of the time. If
+the initial structured task plan has a waiting step, it also outputs
+the estimated waiting time. By localizing points in 3D with 2D
+bounding box and depth map, we display a timer at the top-center
+of the identified key component, facing the saved camera pose.
+5.4 Technical Evaluation
+5.4.1 Methods.
+User Query–Driven Evaluation. To evaluate the accuracy and
+versatility of our generative instruction pipeline in response to a
+user query, we conducted a technical evaluation with three tasks
+from each domain listed in Section 3.1. For each task, we applied
+our system using a standardized query in the form “How to [do
+something]”, such as “How to make a cup of coffee?” and “How to
+change the air filter?” , and then pointed the system to the device.
+In total, we gathered 15 queries with 100 steps as our evaluation
+dataset. For each step, we evaluated whether the structured task
+plan information was correct, including the text instruction, the
+identified visual type and key component. If the structured task
+plan was accurate, we assessed the correctness of the final visual
+guidance and computed accuracy metrics for each visual type.
+Visual Type Evaluation. To mitigate the uneven distribution of
+visual types in user-driven queries, we conducted a second evalu-
+ation using a balanced dataset with 20 steps per visual guidance
+type. This evaluation measures how accurately each type can be
+embedded in space with a correct structured task plan. In addition,
+we assess component-wise accuracy and latency for each type.
+5.4.2 Results.
+User Query–Driven Result. Table 1 presents a summary of our
+user query-driven evaluation results. In general, the system pro-
+duced the correct results for 65 out of 100 steps of the 15 tasks.
+Among the errors, 17 steps failed due to incorrect structured task
+plan generation, while 18 steps failed during the visual guidance
+generation and placement process. A key issue lies in visual type
+identification, which achieved 90% accuracy under a strict classifi-
+cation scheme. We deliberately applied conservative labels during
+evaluation, marking a visual type as incorrect even if the system-
+generated type could reasonably support user understanding. For
+example, the instruction “hold the paper in place using the plastic
+handle on top” was ideally labeled as Movement, but the system
+identified it as Highlight. While this was marked as a misclassifica-
+tion, the resulting guidance still effectively conveyed the intended
+action to the user. We will report the accuracy for each visual type
+together with the second evaluation in the next paragraph.
+Visual Type Evaluation. Table 2 provides an overview of the vi-
+sual type evaluation, including both accuracy and latency metrics.
+Highlight steps struggled with identifying small or visually similar
+components—for example, locating the middle C key on a piano.
+Translational Movement steps achieved an 80% accuracy rate. While
+the Segment Anything model [41] performed well overall, errors
+typically arose from incorrect identification of the target position.
+Rotational Movement steps had a 70% accuracy rate. All errors were
+due to misidentifying the rotation direction, with the correct ro-
+tational axis detected. Hand Gesture steps reached 75% accuracy.
+Failures were often caused by placement errors when gestures in-
+volved non-planar contact points, such as gripping a drill handle.
+Our raycasting pipeline occasionally overshoots the handle and
+8
+--- PAGE 9 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+intersects with the background, resulting in incorrect placement
+with an inaccurate surface normal. Tool steps encountered diffi-
+culties in selecting small or visually similar components, such as
+screws on a bed frame. It also suffered from misalignment when
+the 3D model generation model failed to orient the tool correctly.
+All Widget steps were generated correctly, as they typically rely on
+bounding box detection of relatively large objects like a laminator.
+In terms of system latency, most steps completed within five
+seconds. The exception occurred when the required external tool
+was missing from the library, triggering the 3D model generation
+pipeline and increasing latency.
+Total Steps Correct Steps Percentage
+Text Instruction 100 96 96.0%
+Visual Type 100 90 90.0%
+Key Component 100 97 97.0%
+Highlight 40 32 80.0%
+Movement 20 17 85.0%
+Hand Gesture 14 11 78.6%
+Tool 4 3 75.0%
+Widget 5 5 100.0%
+Total 100 65 65.0%
+Table 1: Technical evaluation results across 100 steps from
+15 tasks with user queries.
+Type / Component Accuracy Latency (s)
+Highlight 90% 3.29
+2D Box 90% 3.23
+Translational Movement 80% 4.03
+2D Box 100% 3.49
+End Position 80% -
+Segmentation 90% 0.46
+Rotational Movement 70% 4.09
+2D Box 100% 3.36
+Rotation Info 70% 2.41
+Segmentation 100% 0.47
+Hand Gesture 75% 3.31
+2D Box 100% 3.25
+Type 90% –
+Placement 85% –
+Tool 75% 3.29 (29.23 w/ gen)
+2D Box 80% 3.24
+Tool Gen (N=3) 33% 23.80
+Widget 100% 3.30
+2D Box 100% 3.24
+Table 2: Per-type accuracy and latency for visual guidance
+and component breakdown.
+6 USER STUDY
+We evaluate our system with a user study and an instructor inter-
+view to gain feedback from two sides.
+6.1 Methods
+The first study’s goal is to evaluate the usability of our system and
+the effectiveness of visual guidance. We recruited 16 participants
+(8 female, 8 male, age 21-30) from our local community. This user
+study consists of the following two phases:
+6.1.1 Designated Tasks. At the beginning of the session, partici-
+pants were welcomed and given an overview of the user study. We
+walked them through the user interface and clarified that the sys-
+tem has limitation for hands-free operations so participants could
+hand the iPad to the researcher at any point.
+The study employed a within-subjects design. Each participant
+completed two tasks: (1) cleaning the scanning area of a Konica
+Minolta bizhub C450i (Figure 1) and (2) resetting a Prusa I3 Mk3
+3D printer (Figure 3). Both tasks had seven steps and included all
+five visual guidance types. To ensure consistency between partici-
+pants, the same pre-generated structured task plan was used in each
+session for each task. Each participant completed one task using
+Guided Reality and the other using a baseline condition, where a
+static yellow arrow pointed to the key component. The order of
+task-condition pairing was counterbalanced. We collected partici-
+pants’ task completion times and captured their operations through
+screen recordings during the user study. Participants completed a
+survey after each condition, evaluating their prior familiarity with
+the task and the system’s usability using the System Usability Scale
+(SUS) [33]. Additionally, they rated the effectiveness of each visual
+guidance type, which was collected only when using Guided Reality.
+Finally, they reviewed video recordings of their task performance
+and participated in a semi-structured interview to reflect on the
+intuitiveness, effectiveness, and engagement of the visual guidance
+compared to the baseline. Each session lasted approximately 30
+minutes.
+6.1.2 In-the-wild Exploration. In the second phase of the study,
+participants were encouraged to freely explore various locations
+within our building, including the community kitchen, meeting
+rooms, research labs, and lounges. This phase was designed to assess
+the expressiveness and flexibility of the system in supporting user-
+driven tasks in real-world contexts. Participants were first guided
+through the process of entering a question to initiate an instruction
+session, after which they were free to choose and attempt tasks in
+the spaces around them. At the end of the session, we conducted a
+brief interview to gather their overall impressions of the system.
+This phase lasted approximately 15 minutes.
+6.2 Results
+6.2.1 System Usability and Visual Consistency. We evaluated sys-
+tem usability using the System Usability Scale (SUS). Our system
+received a mean SUS score of 84.38 (SD = 12.17), indicating strong
+usability. The baseline condition received a score of 81.41 (SD =
+7.23). While the overall SUS scores were not significantly different,
+our system scored higher on Q4 (need for technician: 89.62 vs. 73.44,
+p = 0.08) and Q9 (confidence: 81.25 vs. 67.19, p = 0.06). On the other
+9
+--- PAGE 10 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+Figure 9: Examples of diverse real-world tasks explored by users during the in-the-wild study.
+Figure 10: Participant feedback on effectiveness of five visual
+guidance types on a 5-point Likert scale
+hand, our system scored slightly lower on Q6 (consistency: 78.13
+vs. 82.81, p = 0.11). This aligns with the qualitative feedback we
+received.
+Participants occasionally raised concerns about inconsistency. P2
+noted, “I don’t know what visual I should expect. Sometimes it doesn’t
+match my expectation and it took me a while to notice. ” Similarly,
+P15 said, “I like the blue highlight and I want to see it in all steps. ”
+Two participants (P7 and P10) missed the red bounding box on the
+3D printer knob due to low contrast between the visual and the
+background (Figure 3.5). P11 suggested, “I like the dynamic particle
+effects more than the red box because it’s easier to notice. Maybe the
+bounding box can also blink. ”
+These findings highlight the importance of visual consistency
+and salience in building trust and ease of use. While participants
+were generally positive about the system’s performance, they em-
+phasized the need for more consistent and noticeable visual design
+across different steps.
+6.2.2 Completion Time and Error Rate. Participants using our sys-
+tem made fewer errors overall, with error rates decreasing from
+17.14% to 10.42% in the cleaning printer scanning area task and
+from 9.8% to 7.7% in the resetting 3D printer task. Completion times
+were comparable across conditions, with users of our system taking
+slightly longer (2:42 vs. 2:32 and 3:33 vs. 3:32), suggesting a modest
+tradeoff between speed and improved task accuracy.
+Step-level analysis revealed that participants using our system
+often spent more time observing visual guidance animations—such
+as the wiping animation shown in Figure 1.3. At the same time, they
+made fewer errors compared to the baseline condition. For example,
+in the lifting ADF step in Figure 1.2, baseline participants sometimes
+touched the paper tray, whereas users of our system were more
+successful in interpreting the need to lift the entire component and
+correctly approach the handle. The next section will cover more
+information about the visual guidance effectiveness.
+6.2.3 Effectiveness of Visual Guidance Types. Participants rated the
+effectiveness of each visual guidance type on a 5-point Likert scale.
+Figure 10 summarizes the average ratings.
+Movement (M = 4.27, SD = 0.70) guidance was the most favored,
+particularly for illustrating large object manipulations. Participants
+noted that it conveyed not just the location of an interaction, but
+also the direction and manner of movement—capabilities that the
+baseline arrow lacked. However, Movement visuals were less effec-
+tive when the system occasionally misidentified the target position
+in moving the 3D printer bed.
+Widgets (M = 3.94, SD = 1.12) were praised for being clear and
+interactive. Participants liked their responsiveness and suggested
+they could be even enhanced by auto-advancing to the next step
+when an action is completed, or by linking with smart devices.
+Compared to the arrow, P3 mentioned "I really appreciate the timer
+especially when it is more than 10 seconds in the 3D printer task. "
+Tool (M = 3.81, SD = 0.83) guidance was appreciated for helping
+participants identify the correct tool and understand how to use
+it. The 3D model helped most participants identify the correct tool
+in their environment. However, if the model did not look exactly
+the same, novice users still needed assistance to confirm they had
+selected the right tool. They also requested more precise placement
+cues. P13 mentioned “I would like to see the tip of the scraper
+near the edge of the printed object to demonstrate the action. ” To
+improve alignment with real-world tasks, P1 and P11 also suggested
+10
+--- PAGE 11 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+combining the tool animation with the blue segmentation to mark
+interaction zones.
+Hand Gesture (M = 3.73, SD = 0.70) cues were particularly helpful
+for users with little prior experience, as they visually demonstrated
+physical hand actions. However, some participants took time to
+recognize the intended meaning of the gestures. In particular, the
+“hook” gesture in the printer task was occasionally misinterpreted
+as a pointing gesture, leading participants to focus on the inter-
+action area rather than the motion itself, which caused delays in
+understanding how to perform the action. For example, P16 spent
+time pressing and sliding the lever before realizing the hook motion
+was required to unlock it. He reflected “I didn’t realize the hand
+represents the gesture I should use, but once I noticed it, I should
+be able to follow the guidance easily. ”
+Highlight (M = 3.54, SD = 1.05) was the least effective among
+five visual types. While several participants felt the static bounding
+box was comparable to the baseline yellow arrow, many responded
+favorably to dynamic particle effects. P10 and P15 specifically noted
+that animated particles not only helped them more easily locate the
+target area but also evoked a sense of familiarity and enjoyment,
+reminding them of visual cues in video games.
+6.2.4 Impressed by In-the-wild Performance. Participants were gen-
+erally impressed by the system’s performance in real-world sce-
+narios. Figure 9 shows several examples from our in-the-wild user
+study, where users applied the system across a wide range of tasks:
+safety and emergency procedures, household appliances, creative
+and artistic tasks, software interfaces, and musical instruments. The
+system’s ability to generate relevant, context-aware guidance across
+such diverse domains demonstrated its versatility and robustness.
+7 INSTRUCTOR INTERVIEW
+In addition to evaluating Guided Reality with end users performing
+everyday physical tasks, we conducted semi-structured interviews
+with instructors who regularly provide hands-on training with ma-
+chinery. The objectives of these interviews were to collect feedback
+from an instructor’s perspective, explore how the system could
+be integrated into existing teaching workflows and identify areas
+for enhancement. We recruited four instructors (I1–I4) through
+personal connections, whose teaching topics ranged from maker
+space tools & machines, microscopy, car maintenance and the use of
+RISO duplicators for artistic production (Figure 11). Their teaching
+experience spans from 1 to 20 years, with an average of 8 years. De-
+pending on the equipment and learner needs, their training formats
+include both group workshops and one-on-one sessions.
+7.1 Methods
+The interviews were conducted in person at the instructors’ regular
+training spaces. We started by asking about their current instruc-
+tional practices, including the training subject, teaching format,
+duration of the session, and the types of questions that learners
+typically ask before, during and after the session. This introductory
+phase lasted approximately 15 minutes.
+Next, we introduced Guided Reality with a live demonstration
+and invited the instructors to simulate a training session by guiding
+one of the researchers. During this hands-on phase, instructors
+were encouraged to input relevant questions into the system as
+Instructor Subject Format Experience
+I1 Maker Space Group Workshop 20
+I2 Microscope One-on-One 9
+I3 Car Maintenance One-on-One 1
+I4 RISO Duplicator Group Workshop 2
+Table 3: Overview of instructor backgrounds, including train-
+ing topic, teaching format, and years of experience.
+they arose from either the researcher or previous experience, and
+observe the visual guidance generated in response. They were free
+to explore and interact with as many examples as they wanted. This
+exploration phase was limited to 20 minutes.
+Finally, we conducted a semi-structured interview lasting 15
+minutes to reflect on their experience with the system. Through
+open-ended questions, we gathered feedback on usability, perceived
+value, and how Guided Reality could be integrated into their existing
+teaching practices.
+7.2 Results
+7.2.1 Personalized Learning. Instructors I1 and I4 both conducted
+their training sessions as group workshops. They noted that the
+system could provide students with a more personalized learning
+experience tailored to their purposes after the group session. For
+instance, I4 shared, "Some students want to explore a mix of colors,
+so they need to change the color drum. We don’t usually cover this in
+the group workshop, so they may use this tool to learn. "
+7.2.2 Troubleshooting. I4 highlighted the value of the system for
+troubleshooting, stating, "In the past, I had to jump between the part
+diagram page and the error code page to understand how to fix it. This
+tool highlights the components on the actual machine. I see this as a
+valuable tool for my students and myself when troubleshooting error
+codes." I1 added that students often struggle with debugging circuits
+and commented, "This tool would be great if it can tell students this
+wire is connected wrong. "
+7.2.3 Reminding Students of Standard Procedures. While I4 noted
+that the system might be less applicable for artistic tasks—where
+understanding principles and experimentation are key—both I1 and
+I2 viewed it as a useful tool for reinforcing standard procedures. I2
+shared that they had printed a paper with five steps for turning on
+a microscope, yet students still occasionally missed a step. "Maybe
+they can follow along with this system. The system is like a reminder, "
+I2 explained. However, since the system is generative, it does not
+guarantee consistency. Both instructors expressed interest in being
+able to manually input text instructions, seeing the system as a
+potential authoring tool.
+7.2.4 Bi-directional Interaction to Refine the Guidance. Instructors
+emphasized the need for bi-directional interaction, where both the
+user and the system can ask questions to refine and adapt task
+guidance in real time. I3 highlighted that learners may encounter
+ambiguous steps mid-task and need to ask for clarification—for
+11
+--- PAGE 12 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+Figure 11: Examples of tasks demonstrated during expert interviews
+example, a step like “remove the cabin from its hinge ” actually in-
+volves detaching a damper arm and squeezing both sides of the
+cabin, which is not obvious from the initial instruction. In the other
+direction, I2 pointed out that the system sometimes requires ad-
+ditional input from the user to generate accurate guidance. For
+instance, when a student asks, “How do I load the sample into this
+microscope?”, the system must first determine which immersion
+technique the user wants to use, as this choice significantly alters
+the procedure.
+8 LIMITATIONS AND FUTURE WORK
+8.1 Integration with Head-Mounted Displays
+While the current implementation of Guided Reality runs on a
+mobile AR interface, we recognize that head-mounted displays
+offer advantages, especially for two-handed tasks. The iPad provides
+mobility and accessibility, but we observed that users often shift
+attention between the screen and the physical workspace, which
+can disrupt task flow. We plan to port the system to the Meta Quest
+in the near future. Rather than replacing mobile AR, our goal is to
+expand platform support and leverage the strengths of both devices
+across diverse use cases.
+8.2 Generative Models for Functional 3D
+Guidance
+To move toward fully generative guidance, we explored 3D model
+generation using tools like Meshy [7]. While these models can serve
+visual purposes, they often lack a grounded understanding of func-
+tional orientation and interaction context. For instance, current
+generative models may produce plausible geometries but fail to
+orient the model as expected even when prompted explicitly. Future
+work could investigate hybrid approaches that combine generative
+geometry with explicit spatial constraints or rotate the model after-
+wards with an understanding of its initial pose. Similarly, recent
+advances such as Text2HOI [17], which generate 3D hand-object
+interactions from textual descriptions and mesh data, present a
+promising direction for expanding gesture diversity and realism in
+future iterations of the system. However, we expect that further
+refinement will be necessary to ensure the generated outputs are
+not only visually convincing but also functionally accurate and
+contextually grounded as with prior work such as CARING-AI [43].
+8.3 Guidance for Out-of-View Components
+The current system assumes that all relevant components are visible
+within the camera view when visual guidance generation pipeline
+is triggered. However, in real-world settings, key components (e.g.,
+a power button located on the back of a machine) may lie outside
+the user’s field of view. As future work, we plan to implement con-
+tinuous sampling of the camera feed to track component positions
+and anchor them persistently in space. Additionally, we are inter-
+ested in enabling the system to output and interpret relative spatial
+terms to guide users to reposition themselves and locate hidden
+components, such as the power button on the back of the machine.
+9 CONCLUSION
+We presented Guided Reality, a fully automated system that gen-
+erates visually enriched, spatially situated AR guidance by inte-
+grating LLMs and vision models. Our approach advances prior AR
+task guidance systems by introducing a novel strategy for selecting
+and embedding five distinct types of visual augmentations, each
+grounded in a systematic analysis of user manuals. Our user study
+revealed that users found the system usable and effective, especially
+praising the movement and dynamic widget types for their clarity
+and relevance. In-the-wild testing further highlighted the system’s
+robustness and adaptability across real-world contexts. Interviews
+with instructors emphasized its potential not only as a just-in-time
+training tool but also as a platform for supporting personalized
+learning, troubleshooting, and reinforcing standard procedures.
+ACKNOWLEDGMENTS
+This research was partially funded by the JST PRESTO Grant Num-
+ber JPMJPR23I5.
+12
+--- PAGE 13 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+REFERENCES
+[1] 2025. 3 Ways to Remove a Drill Bit - wikiHow. https://www.wikihow.com/
+Remove-a-Drill-Bit Accessed: 2025-07-14.
+[2] 2025. bizhub C650i/C550i/C450i QUICK GUIDE.pdf. https://www.dsbls.com/
+docs/bizhub-c650i-c550i-c450i-quick-guide-en-dsbls.pdf Accessed: 2025-07-14.
+[3] 2025. Business Applications | Microsoft Dynamics 365. https://www.microsoft.
+com/en-us/dynamics-365 Accessed: 2025-03-15.
+[4] 2025. Canon : imagePROGRAF Manuals : PRO-200 series : Replacing Ink
+Tanks. https://ij.manual.canon/ij/webmanual/Manual/All/PRO-200%20series/
+EN/BG/bg-038.html Accessed: 2025-07-14.
+[5] 2025. Essenza Mini. https://www.nespresso.com/shared_res/manuals/essenza-
+mini/2017/UM_NESPRESSO_ESSENZA_MINI_Z1_C_PROD_WEB_2017_02_20.
+pdf Accessed: 2025-07-14.
+[6] 2025. GAF858 User Manual v1.1.pdf. https://www.gourmia.com/pdf/GAF858%
+20User%20Manual%20v1.1.pdf Accessed: 2025-07-14.
+[7] 2025. Generate 3D Models from Text - Text to 3D. https://www.meshy.ai/features/
+text-to-3d. Accessed: 2025-03-16.
+[8] 2025. Mazda CX-5 Owner’s Manual. https://owners-manual.mazda.com/gen/
+en/cx-5/cx-5_8ft1ee17b/contents/08020300.html Accessed: 2025-07-14.
+[9] 2025. Operation Manual.pdf. https://download.brother.com/welcome/
+doch000266/bm35002600ug01en.pdf Accessed: 2025-07-14.
+[10] 2025. Remote Control Operating Instructions.pdf. https://d3gqasl9vmjfd8.
+cloudfront.net/1d9ab98a-ff7d-406a-bc88-a57d8c0f8228.pdf Accessed: 2025-07-
+14.
+[11] 2025. RISO RZ390UI USER MANUAL Pdf Download | ManualsLib. https://www.
+manualslib.com/manual/1070499/Riso-Rz390ui.html#product-RZ220UI Accessed:
+2025-07-14.
+[12] Huidong Bai, Prasanth Sasikumar, Jing Yang, and Mark Billinghurst. 2020. A
+user study on mixed reality remote collaboration with eye gaze and hand gesture
+sharing. In Proceedings of the 2020 CHI conference on human factors in computing
+systems. 1–13.
+[13] Alexander Barquero, Rodrigo Luis Calvo, Daniel Alexander Delgado, Isaac Wang,
+Lisa Anthony, and Jaime Ruiz. 2024. Understanding User Needs for Task Guidance
+Systems Through the Lens of Cooking. In Proceedings of the 2024 ACM Designing
+Interactive Systems Conference. 2006–2018.
+[14] Dan Bohus, Sean Andrist, Nick Saw, Ann Paradiso, Ishani Chakraborty, and
+Mahdi Rad. 2024. Sigma: An open-source interactive system for mixed-reality
+task assistance research–extended abstract. In 2024 IEEE Conference on Virtual
+Reality and 3D User Interfaces Abstracts and Workshops (VRW) . IEEE, 889–890.
+[15] Yuanzhi Cao, Anna Fuste, and Valentin Heun. 2022. Mobiletutar: A lightweight
+augmented reality tutorial system using spatially situated human segmentation
+videos. In CHI Conference on Human Factors in Computing Systems Extended
+Abstracts. 1–8.
+[16] Yuanzhi Cao, Xun Qian, Tianyi Wang, Rachel Lee, Ke Huo, and Karthik Ramani.
+2020. An exploratory study of augmented reality presence for tutoring machine
+tasks. In Proceedings of the 2020 CHI conference on human factors in computing
+systems. 1–13.
+[17] Junuk Cha, Jihyeon Kim, Jae Shin Yoon, and Seungryul Baek. 2024. Text2hoi:
+Text-guided 3d motion generation for hand-object interaction. In Proceedings of
+the IEEE/CVF Conference on Computer Vision and Pattern Recognition . 1577–1585.
+[18] Chen Chen, Cuong Nguyen, Jane Hoffswell, Jennifer Healey, Trung Bui, and
+Nadir Weibel. 2023. PaperToPlace: Transforming Instruction Documents into
+Spatialized and Context-Aware Mixed Reality Experiences. In Proceedings of the
+36th Annual ACM Symposium on User Interface Software and Technology . 1–21.
+[19] Subramanian Chidambaram, Hank Huang, Fengming He, Xun Qian, Ana M
+Villanueva, Thomas S Redick, Wolfgang Stuerzlinger, and Karthik Ramani. 2021.
+Processar: An augmented reality-based tool to create in-situ procedural 2d/3d
+ar instructions. In Proceedings of the 2021 ACM Designing Interactive Systems
+Conference. 234–249.
+[20] Subramanian Chidambaram, Sai Swarup Reddy, Matthew Rumple, Ananya Ipsita,
+Ana Villanueva, Thomas Redick, Wolfgang Stuerzlinger, and Karthik Ramani.
+2022. EditAR: A Digital Twin Authoring Environment for Creation of AR/VR
+and Video Instructions from a Single Demonstration. In 2022 IEEE International
+Symposium on Mixed and Augmented Reality (ISMAR) . IEEE, 326–335.
+[21] Mark R Cutkosky et al. 1989. On grasp choice, grasp models, and the design of
+hands for manufacturing tasks. IEEE Transactions on robotics and automation 5, 3
+(1989), 269–279.
+[22] Mustafa Doga Dogan, Eric J Gonzalez, Karan Ahuja, Ruofei Du, Andrea Colaço,
+Johnny Lee, Mar Gonzalez-Franco, and David Kim. 2024. Augmented Object
+Intelligence with XR-Objects. In Proceedings of the 37th Annual ACM Symposium
+on User Interface Software and Technology . 1–15.
+[23] Mehrad Faridan, Bheesha Kumari, and Ryo Suzuki. 2023. Chameleoncontrol:
+Teleoperating real human surrogates through mixed reality gestural guidance for
+remote hands-on classrooms. In Proceedings of the 2023 CHI conference on human
+factors in computing systems . 1–13.
+[24] Markus Funk, Thomas Kosch, and Albrecht Schmidt. 2016. Interactive worker
+assistance: comparing the effects of in-situ projection, head-mounted displays,
+tablet, and paper instructions. In Proceedings of the 2016 ACM international joint
+conference on pervasive and ubiquitous computing . 934–939.
+[25] Aditya Gunturu, Shivesh Jadon, Nandi Zhang, Morteza Faraji, Jarin Thundathil,
+Tafreed Ahmad, Wesley Willett, and Ryo Suzuki. 2024. RealitySummary: Explor-
+ing On-Demand Mixed Reality Text Summarization and Question Answering
+using Large Language Models. arXiv preprint arXiv:2405.18620 (2024).
+[26] Peter Haltner, Rowland Goddy-Worlu, James Forren, Claire Nicholas, and Derek
+Reilly. 2023. A Comparative Evaluation of AR Embodiments vs. Videos and
+Figures for Learning Bead Weaving. In 2023 IEEE International Symposium on
+Mixed and Augmented Reality (ISMAR) . IEEE, 1191–1200.
+[27] Gaoping Huang, Xun Qian, Tianyi Wang, Fagun Patel, Maitreya Sreeram, Yuanzhi
+Cao, Karthik Ramani, and Alexander J Quinn. 2021. Adaptutar: An adaptive
+tutoring system for machine tasks in augmented reality. In Proceedings of the
+2021 CHI Conference on Human Factors in Computing Systems . 1–15.
+[28] Heewoo Jun and Alex Nichol. 2023. Shap-e: Generating conditional 3d implicit
+functions. arXiv preprint arXiv:2305.02463 (2023).
+[29] Panayu Keelawat and Ryo Suzuki. 2024. Transforming Procedural Instructions
+into In-Situ Augmented Reality Guides with InstructAR. In Adjunct Proceedings
+of the 37th Annual ACM Symposium on User Interface Software and Technology .
+1–3.
+[30] Seungwon Kim, Gun Lee, Weidong Huang, Hayun Kim, Woontack Woo, and
+Mark Billinghurst. 2019. Evaluating the combination of visual communication
+cues for HMD-based mixed reality remote collaboration. In Proceedings of the
+2019 CHI conference on human factors in computing systems . 1–13.
+[31] Junhan Kong, Dena Sabha, Jeffrey P Bigham, Amy Pavel, and Anhong Guo. 2021.
+TutorialLens: authoring Interactive augmented reality tutorials through narration
+and demonstration. In Proceedings of the 2021 ACM Symposium on Spatial User
+Interaction. 1–11.
+[32] Jaewook Lee, Jun Wang, Elizabeth Brown, Liam Chu, Sebastian S Rodriguez, and
+Jon E Froehlich. 2024. GazePointAR: A context-aware multimodal voice assistant
+for pronoun disambiguation in wearable augmented reality. In Proceedings of the
+2024 CHI Conference on Human Factors in Computing Systems . 1–20.
+[33] James R Lewis. 2018. The system usability scale: past, present, and future. Inter-
+national Journal of Human–Computer Interaction 34, 7 (2018), 577–590.
+[34] Ziyi Liu, Zhengzhe Zhu, Enze Jiang, Feichi Huang, Ana M Villanueva, Xun Qian,
+Tianyi Wang, and Karthik Ramani. 2023. Instrumentar: Auto-generation of
+augmented reality tutorials for operating digital instruments through recording
+embodied demonstration. In Proceedings of the 2023 CHI Conference on Human
+Factors in Computing Systems . 1–17.
+[35] Peter Mohr, David Mandl, Markus Tatzgern, Eduardo Veas, Dieter Schmalstieg,
+and Denis Kalkofen. 2017. Retargeting video tutorials showing tools with surface
+contact to augmented reality. InProceedings of the 2017 CHI Conference on Human
+Factors in Computing Systems . 6547–6558.
+[36] F Obermair, J Althaler, U Seiler, P Zeilinger, A Lechner, L Pfaffeneder, M Richter,
+and Josef Wolfartsberger. 2020. Maintenance with augmented reality remote
+support in comparison to paper-based instructions: Experiment and analysis. In
+2020 IEEE 7th International Conference on Industrial Engineering and Applications
+(ICIEA). IEEE, 942–947.
+[37] Leon Pietschmann, Thomas Bohné, and Maria Tsapali. 2022. Extended reality
+visual guidance for industrial environments: A scoping review. In 2022 IEEE 3rd
+International Conference on Human-Machine Systems (ICHMS) . IEEE, 1–6.
+[38] Leon Pietschmann, Paul Zürcher, Erik Bubik, Zhutian Chen, Hanspeter Pfister,
+and Thomas Bohné. 2023. Quantifying the Impact of XR Visual Guidance on
+User Performance Using a Large-Scale Virtual Assembly Experiment. In 2023
+IEEE Visualization and Visual Analytics (VIS) . IEEE, 211–215.
+[39] Jarkko Polvi, Takafumi Taketomi, Atsunori Moteki, Toshiyuki Yoshitake,
+Toshiyuki Fukuoka, Goshiro Yamamoto, Christian Sandor, and Hirokazu Kato.
+2017. Handheld guides in inspection tasks: Augmented reality versus picture.
+IEEE transactions on visualization and computer graphics 24, 7 (2017), 2118–2128.
+[40] Xun Qian, Fengming He, Xiyun Hu, Tianyi Wang, Ananya Ipsita, and Karthik
+Ramani. 2022. Scalar: Authoring semantically adaptive augmented reality expe-
+riences in virtual reality. In Proceedings of the 2022 CHI Conference on Human
+Factors in Computing Systems . 1–18.
+[41] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang Hu, Chaitanya Ryali,
+Tengyu Ma, Haitham Khedr, Roman Rädle, Chloe Rolland, Laura Gustafson,
+et al. 2024. Sam 2: Segment anything in images and videos. arXiv preprint
+arXiv:2408.00714 (2024).
+[42] Joseph Redmon, Santosh Divvala, Ross Girshick, and Ali Farhadi. 2016. You
+only look once: Unified, real-time object detection. In Proceedings of the IEEE
+conference on computer vision and pattern recognition . 779–788.
+[43] Jingyu Shi, Rahul Jain, Seungguen Chi, Hyungjun Doh, Hyunggun Chi, Alexan-
+der J Quinn, and Karthik Ramani. 2025. CARING-AI: Towards Authoring Context-
+aware Augmented Reality INstruction through Generative Artificial Intelligence.
+arXiv preprint arXiv:2501.16557 (2025).
+[44] Marco Speicher, Christoph Rosenberg, Donald Degraen, Florian Daiber, and Anto-
+nio Krúger. 2019. Exploring visual guidance in 360-degree videos. In Proceedings
+of the 2019 ACM International Conference on Interactive Experiences for TV and
+Online Video. 1–12.
+13
+--- PAGE 14 ---
+UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea Zhao, et al.
+[45] Sruti Srinidhi, Edward Lu, and Anthony Rowe. 2024. XaiR: An XR Platform
+that Integrates Large Language Models with the Physical World. In 2024 IEEE
+International Symposium on Mixed and Augmented Reality (ISMAR) . IEEE, 759–
+767.
+[46] Daniel Stover and Doug Bowman. 2024. TAGGAR: General-Purpose Task Guid-
+ance from Natural Language in Augmented Reality using Vision-Language Mod-
+els. In Proceedings of the 2024 ACM Symposium on Spatial User Interaction . 1–12.
+[47] Balasaravanan Thoravi Kumaravel, Fraser Anderson, George Fitzmaurice, Bjoern
+Hartmann, and Tovi Grossman. 2019. Loki: Facilitating remote instruction of
+physical tasks using bi-directional mixed-reality telepresence. In Proceedings
+of the 32nd Annual ACM Symposium on User Interface Software and Technology .
+161–174.
+[48] Jingying Wang, Jingjing Zhang, Juana Nicoll Capizzano, Matthew Sigakis, Xu
+Wang, and Vitaliy Popov. 2025. eXplainMR: Generating Real-time Textual and
+Visual eXplanations to Facilitate UltraSonography Learning in MR.arXiv preprint
+arXiv:2502.18640 (2025).
+[49] Tianyi Wang, Xun Qian, Fengming He, Xiyun Hu, Yuanzhi Cao, and Karthik
+Ramani. 2021. Gesturar: An authoring system for creating freehand interactive
+augmented reality applications. In The 34th Annual ACM Symposium on User
+Interface Software and Technology. 552–567.
+[50] Tianyi Wang, Xun Qian, Fengming He, Xiyun Hu, Ke Huo, Yuanzhi Cao, and
+Karthik Ramani. 2020. CAPturAR: An augmented reality tool for authoring
+human-involved context-aware applications. In Proceedings of the 33rd Annual
+ACM Symposium on User Interface Software and Technology . 328–341.
+[51] Muzhe Wu, Haocheng Ren, Gregory Croisdale, Anhong Guo, and Xu Wang. 2025.
+Rubikon: Intelligent Tutoring for Rubik’s Cube Learning Through AR-enabled
+Physical Task Reconfiguration. arXiv preprint arXiv:2503.12619 (2025).
+[52] Masahiro Yamaguchi, Shohei Mori, Peter Mohr, Markus Tatzgern, Ana Stanescu,
+Hideo Saito, and Denis Kalkofen. 2020. Video-annotated augmented reality
+assembly tutorials. In Proceedings of the 33rd annual ACM symposium on user
+interface software and technology . 1010–1022.
+[53] Bowen Yuan, Hyunwoo Cho, Gun Lee, and Mark Billinghurst. 2024. Augmented
+Reality Spatial Guidance Cues for Flexible Multi-Objective Task Environments. In
+The 19th ACM SIGGRAPH International Conference on Virtual-Reality Continuum
+and its Applications in Industry . 1–9.
+[54] Nandi Zhang, Yukang Yan, and Ryo Suzuki. 2025. From Following to Understand-
+ing: Investigating the Role of Reflective Prompts in AR-Guided Tasks to Promote
+Task Understanding. arXiv preprint arXiv:2501.13258 (2025).
+A APPENDIX
+A.1 Structure Task Plan Prompt
+You will be given an image showing the user’s current view and a
+question about completing a physical task. Act as an assistant that
+outputs a list of step-by-step instructions for the user to follow. For
+each step, you will also select the most appropriate visualization
+type (from five provided options) and include any related visual
+details. The output must be in JSON format.
+The top-level JSON field should be "instructions", whose
+value is a list of steps. Each step is a JSON object with the following
+fields:
+• "instruction": A short, precise text description of the step.
+• "key_components": A list identifying the relevant compo-
+nents. The first item must be the object the user will interact
+with, described as: component property + component name .
+Properties can include relative position, color, or visible text
+to help distinguish it from similar components in the image.
+More detail may be required depending on the chosen visual
+type.
+• "visual_type": An integer indicating the best-fitting visu-
+alization type out of 5 visual types for this step. First check if
+the instruction is just waiting. If so, select type 5. Otherwise,
+if it uses an external tool, use type 4. If done by bare hand,
+check for a specific gesture to select type 3, then check for
+movement to select type 2. If none apply, default to type 1.
+The five visual types are described below:
+Type 1: Highlighting the key area
+The objective is to help users locate the key component. A sample
+use case is pressing a button. Example JSON:
+{
+"instruction": "press start button on the rice
+cooker",
+"visual_type": 1,
+"key_components": [
+"The orange Start button"
+]
+}
+Type 2: Indicating key component movement
+The objective is to show the component’s movement using start
+and end points. A sample use case is returning the basket to the air
+fryer or moving a chess piece. The first item in key_components is
+the component to move; the second specifies the movement type:
+either translation or rotation. Example JSON:
+{
+"instruction": "Return the basket to the air fryer
+to resume cooking",
+"visual_type": 2,
+"key_components": [
+"Air fryer basket", "translation"
+]
+}
+Type 3: Hand gesture
+The objective is to show the specific hand gestures required to
+complete a step. The information needed includes thekey_component
+to be manipulated and the type of gesture used to operate the ma-
+chine. Choose from the valid gestures include: poke, hook, palm
+press, grip, cylindrical grasp, and pinch. Example JSON:
+{
+"instruction": "Pull the filament out",
+"visual_type": 3,
+"key_components": [
+"filament on top of nozzle", "pinch"
+]
+}
+Type 4: External tool with movement indication The objective is
+to show what tool is required and the movement the user should
+perform with it. Sample use cases include tightening a screw with a
+screwdriver or mixing ingredients with a whisk. Thekey_components
+field includes three items: the component or area to interact with,
+the tool’s movement (choose from "up and down", "left and right",
+"rotate", "clockwise", or "counterclockwise"), and the name of the
+tool. Example JSON:
+{
+"instruction": "Mix the ingredients with a whisk",
+"visual_type": 4,
+"key_components": [
+"Mixing bowl", "rotate", "whisk"
+]
+}
+Type 5: Show a dynamic widget
+A use case is when the user needs to wait for a certain amount
+of time. The key_components field includes two items: the area or
+14
+--- PAGE 15 ---
+Guided Reality: Generating Visually-Enriched AR Task Guidance with LLMs and Vision Models UIST ’25, September 28-October 1, 2025, Busan, Republic of Korea
+component to wait for, and the wait time inmm:ss format. Example
+JSON:
+{
+"instruction": "Let the food stand for 30s",
+"visual_type": 5,
+"key_components": [
+"Mixing bowl", "00:30"
+]
+}
+A.2 2D Bounding Box Prompt
+I want to identify where thekey_component is in the image. Output
+both the object name and position using this JSON format:
+{{name: key_component_name, pos: [y_min, x_min, y_max,
+x_max]}}.
+A.3 Translational Movement Prompt
+I want to identify where the key_component is in the image. Please
+also identify where this key_component will end up after the in-
+struction instruction. Output the object name, original position
+and end target position using this JSON format:
+{{name: key_component_name, pos: [y_min, x_min, y_max,
+x_max], target_pos: [xEnd, yEnd]}} .
+A.4 Rotation Information Prompt
+Given an instructioninstruction, please identify how thekey_component
+rotates in the second image. Refer to the first image to set up the
+spatial axis, with𝑥 pointing rightward in the photo,𝑦 pointing phys-
+ically upward, and 𝑧 pointing toward you. Identify the rotational
+axis (𝑥, 𝑦, or 𝑧). Always look from the positive side and determine
+the rotation direction (clockwise, CW, or counterclockwise, CCW).
+Output the information using this JSON format:
+{{rotation: [axis, direction]}}
+15

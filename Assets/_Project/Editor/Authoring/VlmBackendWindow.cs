@@ -192,7 +192,7 @@ namespace HomeCare.Authoring
                 bool changingRoute = health != null && ((string)health["provider"] != provider ||
                     (string)health["model"] != VlmBackendSettings.Model(config, provider) ||
                     ((bool?)health["cpu_only"] == true) != _cpuOnly);
-                if (health != null && ((int?)health["bridge_version"] != 2 ||
+                if (health != null && ((int?)health["bridge_version"] != 3 ||
                     ((provider == "molmo2" || (string)health["provider"] == "molmo2") && changingRoute)))
                 {
                     if (provider == "gemini" && string.IsNullOrWhiteSpace(key))
@@ -348,7 +348,7 @@ namespace HomeCare.Authoring
                 var info = new ProcessStartInfo(executable, "serve") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
                 info.EnvironmentVariables["OLLAMA_HOST"] = new Uri((string)config["ollama_url"]).Authority;
                 info.EnvironmentVariables["OLLAMA_NO_CLOUD"] = "1";
-                info.EnvironmentVariables["OLLAMA_NUM_PARALLEL"] = "1";
+                info.EnvironmentVariables["OLLAMA_NUM_PARALLEL"] = Environment.GetEnvironmentVariable("OLLAMA_NUM_PARALLEL") ?? "2";
                 info.EnvironmentVariables.Remove("GEMINI_API_KEY");
                 string models = Path.Combine(VlmBackendSettings.Root, "LocalVlm/models");
                 if (Directory.Exists(models)) info.EnvironmentVariables["OLLAMA_MODELS"] = models;

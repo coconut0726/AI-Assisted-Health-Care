@@ -192,11 +192,18 @@ namespace HomeCare.AR
             if (hands != null && settings != null && frame.MatchesScene)
             {
                 var crops = new List<HandRoiImage>(2);
+                (int, int, int, int)? left = null, right = null;
                 foreach (var hand in hands.Hands)
                 {
                     if (!hand.IsTracked || (hand.IsSimulated && !settings.allowSimulatedHands)) continue;
                     if (!HandRoiGeometry.TryGetPixelRect(hand.JointPositions, frame.Projection,
                             source.width, source.height, settings, out var rect)) continue;
+                    if (settings.JointCrop != null)
+                    {
+                        var bounds = (rect.xMin, rect.yMin, rect.xMax, rect.yMax);
+                        if (hand.Side == HandSide.Left) left = bounds; else right = bounds;
+                        continue;
+                    }
                     var size = HandRoiGeometry.OutputSize(rect, settings.maxOutputSize);
                     crops.Add(new HandRoiImage
                     {
@@ -204,6 +211,18 @@ namespace HomeCare.AR
                         IsSimulated = hand.IsSimulated, JointSampledAtRealtime = hand.SampledAtRealtime,
                         Jpeg = EncodeRegion(source, rect, size.x, size.y, settings.jpegQuality),
                     });
+                }
+                if (settings.JointCrop != null)
+                {
+                    var bounds = settings.JointCrop.Next(source.width, source.height, left, right);
+                    if (bounds.HasValue)
+                    {
+                        var b = bounds.Value;
+                        var rect = new RectInt(b.left, b.bottom, b.right - b.left, b.top - b.bottom);
+                        var size = HandRoiGeometry.OutputSize(rect, settings.maxOutputSize);
+                        frame.VisibleHands = left.HasValue && right.HasValue ? "both" : left.HasValue ? "left" : "right";
+                        frame.JointHandJpeg = EncodeRegion(source, rect, size.x, size.y, settings.jpegQuality);
+                    }
                 }
                 frame.HandRois = crops.ToArray();
             }
@@ -260,6 +279,8 @@ namespace HomeCare.AR
         public double CapturedAtRealtime;
         public CameraFrameProjection Projection;
         public HandRoiSettings RoiSettings;
+        public byte[] JointHandJpeg;
+        public string VisibleHands;
         public HandRoiImage[] HandRois = Array.Empty<HandRoiImage>();
         /// <summary>World pose of the camera when the image was taken.</summary>
         public Pose CameraPose;

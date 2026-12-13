@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 import { NURSE, OTHER_PATIENTS, PATIENT } from '@/data/demo';
 import { actionNeedsReview, allActions } from '@/model/plan';
+import { pendingReview, questionRows } from '@/model/visualQuestions';
 import { usePlan } from '@/store/PlanStore';
 import { Banner, Body, Card, Icon, Nav, Pill, Screen, T } from '@/ui/components';
 import { color } from '@/ui/theme';
@@ -9,7 +10,8 @@ import { color } from '@/ui/theme';
 // N1 Patients
 export default function Patients() {
   const { current } = usePlan();
-  const needsReview = current ? allActions(current.plan).some(actionNeedsReview) : false;
+  const needsReview = current ? allActions(current.plan).some(actionNeedsReview) ||
+    questionRows(current.plan).some(({ target }) => pendingReview(target)) : false;
   return (
     <Screen>
       <Nav title="My Patients" sub={`${NURSE.unit} · ${NURSE.name}`} large back />

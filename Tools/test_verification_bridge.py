@@ -236,6 +236,48 @@ class BackendSwitchTests(unittest.TestCase):
         self.assertEqual(self.request("/shutdown", {})[0], 403)
         self.assertEqual(self.request("/health")[1]["provider"], "ollama")
 
+    def test_probe_exercises_real_bridge_without_model_or_images(self):
+        import benchmark_dual_query as probe
+        from unittest.mock import patch
+        def factory(config):
+            def reply(body, key):
+                request = json.loads(body)
+                self.assertIn(sum(x["type"] == "image" for x in request["input"]), [1, 4, 5])
+                return json.dumps({"status": "completed", "steps": [{"content": [{"text": '{"status":"yes"}'}]}]}).encode()
+            return reply
+        self.router.ollama_factory = factory
+        with patch.object(probe.shutil, "which", return_value=None):
+            report = probe.benchmark(self.server.server_port, b"a", [b"b"] * 4, 2, .05)
+        self.assertEqual(report["parallel"]["round"]["success"], 2)
+        self.assertEqual(report["scheduled"]["lane_latency"]["temporal"]["success"], 1)
+        self.assertNotIn("input", report)
+
+    def test_lane_pair_overlaps_but_duplicate_legacy_and_management_are_exclusive(self):
+        a, b = ({"X-HomeCare-Lane": lane} for lane in ("static", "temporal"))
+        self.assertEqual(self.request(headers={"X-HomeCare-Lane": "bogus"})[0], 400)
+        self.release.clear()
+        completed = []
+        worker = threading.Thread(target=lambda: completed.append(self.request(headers=a)[0]), daemon=True)
+        worker.start()
+        self.assertTrue(self.started.wait(2))
+        try:
+            self.assertEqual(self.request(headers=a)[0], 429)
+            self.assertEqual(self.request()[0], 429)
+            self.assertEqual(self.configure("ollama")[0], 409)
+            self.assertEqual(self.request("/shutdown", {}, authorized=True)[0], 409)
+            # Independent handshakes so the temporal response can finish first.
+            self.router.ollama_factory = lambda _config: lambda _body, _key: b'{"model":"test"}'
+            self.assertEqual(self.request(headers=b)[0], 200)
+            health = self.request("/health")[1]
+            self.assertTrue(health["busy"])
+            self.assertEqual(health["active_lanes"], ["static"])
+            self.assertEqual(self.configure("ollama")[0], 409)
+        finally:
+            self.release.set()
+            worker.join(3)
+        self.assertEqual(completed, [200])
+        self.assertEqual(self.request("/health")[1]["active_lanes"], [])
+
     def test_active_inference_blocks_switch_and_shutdown(self):
         self.release.clear()
         worker = threading.Thread(target=self.request, daemon=True)

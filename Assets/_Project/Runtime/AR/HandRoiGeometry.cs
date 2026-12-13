@@ -19,6 +19,7 @@ namespace HomeCare.AR
         [Tooltip("Allow the Editor mouse stand-in to make a crop. Keep off for real hand measurements.")]
         public bool allowSimulatedHands;
 
+        [NonSerialized] internal JointHandCrop JointCrop;
         public HandRoiSettings Snapshot() => (HandRoiSettings)MemberwiseClone();
     }
 

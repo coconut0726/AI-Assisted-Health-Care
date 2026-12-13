@@ -21,8 +21,12 @@ namespace HomeCare.Authoring
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
+                    if (ActionProcedureJson.Object(json).Descendants().OfType<JProperty>().Any(p => p.Name.StartsWith("vqa_", StringComparison.OrdinalIgnoreCase)))
+                        throw new ArgumentException("Visual questions belong to requirements generation, outside the task graph.");
                     var graph = ActionProcedureJson.Parse(json, false);
                     if (graph.instruction != instruction) throw new ArgumentException("The model changed the original instruction.");
+                    if (graph.steps.SelectMany(s => s.actions).Any(a => a.process_reviews.Length > 0 || a.attempt_conditions.Length > 0))
+                        throw new ArgumentException("Process reviews and attempt conditions belong to requirements generation, not the task graph.");
                     if (graph.steps.Any(s => s.dependencies.Length != 0))
                         throw new ArgumentException("All Step dependencies must be []; keep only source-supported Action edges.");
                     graph.task_goal = goal; return graph;
@@ -40,7 +44,8 @@ namespace HomeCare.Authoring
         {
             var snapshot = ActionProcedureJson.Parse(ActionProcedureJson.Serialize(graph), false);
             var batches = new List<string>();
-            var ids = snapshot.steps.SelectMany(s => s.actions).Select(a => a.action_id).ToArray();
+            var actions = snapshot.steps.SelectMany(s => s.actions).ToArray();
+            var ids = actions.Select(a => a.action_id).ToArray();
             for (int i = 0; i <= ids.Length; i++)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -53,7 +58,8 @@ namespace HomeCare.Authoring
                     {
                         action_id = (string)a["action_id"],
                         conditions = a["preconditions"].Concat(a["postconditions"]).Select(q => (string)q["condition"])
-                            .Concat(a["error_criteria"].Select(e => (string)e["compliance_condition"])).ToArray()
+                            .Concat(a["error_criteria"].Select(e => (string)e["compliance_condition"])).ToArray(),
+                        process_reviews = a["process_reviews"]
                     }).ToArray() : null };
                 var request = JObject.FromObject(input);
                 for (int attempt = 0; ; attempt++)
@@ -75,7 +81,13 @@ namespace HomeCare.Authoring
                                 throw new ArgumentException("The model cited expert knowledge not present in the supplied nurse prior.");
                         if (response.Descendants().OfType<JProperty>().Any(p => p.Name.StartsWith("evidence", StringComparison.OrdinalIgnoreCase)))
                             throw new ArgumentException("The model added an observation specification to the no-specification format.");
+                        ActionProcedureJson.ValidateGeneratedQuestions(response);
+                        ActionProcedureJson.ValidateAssistanceDrafts(response, snapshot.instruction, nursePrior);
                         if (global) ActionProcedureJson.Merge(snapshot, batches.Concat(new[] { json }));
+                        else
+                        {
+                            ActionProcedureJson.ReadProcessReviews(updates[0], snapshot.instruction);
+                        }
                         batches.Add(json); break;
                     }
                     catch (Exception error) when (attempt < 2 && (error is ArgumentException || error is Newtonsoft.Json.JsonException))
@@ -87,6 +99,64 @@ namespace HomeCare.Authoring
                 }
             }
             return ActionProcedureJson.Merge(snapshot, batches);
+        }
+
+        public static IEnumerable<(VisualQuestion item, string kind)> VisualChecks(ProcedureAction action)
+        {
+            foreach (var q in action.preconditions) yield return (q, "precondition");
+            foreach (var q in action.postconditions) yield return (q, "postcondition");
+            foreach (var q in action.error_criteria) yield return (q, "error_compliance");
+            foreach (var q in action.attempt_conditions) yield return (q, q.kind);
+            foreach (var q in action.process_reviews.Where(r => r.mode == ProcessReview.ViolationOnly)) yield return (q, q.mode);
+        }
+
+        // Work on a copy so even a malformed last batch cannot partially rewrite the open plan.
+        public static async Task<ActionProcedure> FillMissingQuestions(Func<string, string, string, Task<string>> complete,
+            ActionProcedure plan, Action<string> progress, CancellationToken cancellation)
+        {
+            var copy = ActionProcedureJson.Parse(ActionProcedureJson.Serialize(plan));
+            async Task Fill(string context, IEnumerable<(VisualQuestion item, string kind)> checks)
+            {
+                var targets = checks.Where(x => string.IsNullOrEmpty(x.item.vqa_question))
+                    .Select((x, i) => new { id = "Q" + (i + 1), x.kind, check = x.item }).ToArray();
+                if (targets.Length == 0) return;
+                var byId = targets.ToDictionary(x => x.id, x => x.check);
+                var request = JObject.FromObject(new { context, checks = targets });
+                var schema = ActionProcedureJson.QuestionSchema(byId.Keys.ToArray());
+                for (int attempt = 0; ; attempt++)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    progress?.Invoke($"Drafting {targets.Length} visual questions · {context}");
+                    var json = await complete(RequirementsPrompts.FillVisualQuestions, request.ToString(), schema);
+                    cancellation.ThrowIfCancellationRequested();
+                    try
+                    {
+                        var response = ActionProcedureJson.Object(json);
+                        if (response.Count != 1 || !(response["questions"] is JArray rows) || rows.Count != targets.Length)
+                            throw new ArgumentException("Return exactly one question for each requested ID.");
+                        var answers = new Dictionary<string, string>();
+                        foreach (var row in rows)
+                        {
+                            if (!(row is JObject item) || item.Count != 2 || item["id"]?.Type != JTokenType.String ||
+                                !byId.ContainsKey((string)item["id"]) || item["vqa_question"]?.Type != JTokenType.String ||
+                                !ActionProcedureJson.IsSingleQuestion((string)item["vqa_question"]))
+                                throw new ArgumentException("Supply only the given id and one vqa_question ending in ? for each check.");
+                            answers.Add((string)item["id"], (string)item["vqa_question"]);
+                        }
+                        foreach (var pair in answers) byId[pair.Key].vqa_question = pair.Value.Trim();
+                        return;
+                    }
+                    catch (Exception error) when (attempt < 2 && (error is ArgumentException || error is Newtonsoft.Json.JsonException))
+                    {
+                        request["previous_response"] = json;
+                        request["review_feedback"] = error.Message;
+                    }
+                }
+            }
+            foreach (var a in copy.steps.SelectMany(s => s.actions))
+                await Fill(a.instruction, VisualChecks(a));
+            await Fill("Shared execution rules", copy.procedure_error_criteria.Select(q => ((VisualQuestion)q, "error_compliance")));
+            return copy;
         }
     }
 

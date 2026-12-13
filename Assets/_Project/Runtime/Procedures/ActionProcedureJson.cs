@@ -19,8 +19,14 @@ namespace HomeCare.Procedures.Actions
         {
             var root = Object(json);
             foreach (var property in root.Descendants().OfType<JProperty>())
+            {
+                if (property.Name == "error_assistance") ValidateAssistanceFields(property.Value, false);
                 if (property.Name.StartsWith("evidence", StringComparison.OrdinalIgnoreCase) || property.Name == "execution_constraints")
                     throw new ArgumentException("This action-flow format does not contain " + property.Name + ".");
+                if ((property.Name == "vqa_question" && property.Value.Type != JTokenType.String) ||
+                    (property.Name == "vqa_reviewed" && property.Value.Type != JTokenType.Boolean))
+                    throw new ArgumentException("Expected a text VQA question and a boolean review flag.");
+            }
             var procedure = root.ToObject<ActionProcedure>();
             Validate(procedure, requireRequirements);
             return procedure;
@@ -63,8 +69,11 @@ namespace HomeCare.Procedures.Actions
                         if (q == null) throw new ArgumentException("Null requirement.");
                         Id(q.requirement_id, predicates); requirementsById.Add(q.requirement_id);
                         Need(q.condition, "condition"); Provenance(q.source, q.source_reference, q.requires_expert_review, p.instruction);
+                        ValidateQuestion(q, q.requirement_id);
                     }
                     foreach (var e in a.error_criteria) CheckError(e, p, predicates, false, actions.Keys);
+                    ValidateAttemptConditions(a, a.attempt_conditions, a.preconditions.Concat(a.postconditions).Select(q => q.condition));
+                    ValidateProcessReviews(a.process_reviews, p.instruction, a.action_id);
                 }
             }
             if (p.procedure_error_criteria == null) throw new ArgumentException("Null procedure_error_criteria.");
@@ -91,6 +100,126 @@ namespace HomeCare.Procedures.Actions
             foreach (var id in actions.Keys) Visit(id, edges, visiting, done);
         }
 
+        public static bool IsSingleQuestion(string text)
+        {
+            var q = text?.Trim();
+            return !string.IsNullOrEmpty(q) && q.Any(char.IsLetterOrDigit) &&
+                q.IndexOfAny(new[] { '?', '？', '\n', '\r' }) == q.Length - 1 && (q.EndsWith("?") || q.EndsWith("？"));
+        }
+
+        static void ValidateAssistanceFields(JToken token, bool generated)
+        {
+            var fields = new[] { "error", "correction", "recovery_type", "source_reference" };
+            if (!(token is JObject draft) || fields.Any(k => draft[k]?.Type != JTokenType.String) ||
+                draft.Properties().Any(x => !fields.Contains(x.Name) && (generated || x.Name != "reviewed" || x.Value.Type != JTokenType.Boolean)) ||
+                !ErrorAssistance.Modes.Contains((string)draft["recovery_type"]))
+                throw new ArgumentException("Invalid error_assistance fields, approval or recovery_type.");
+        }
+
+        public static bool CanApprove(ErrorAssistance d) => d != null && !string.IsNullOrWhiteSpace(d.error) &&
+            !string.IsNullOrWhiteSpace(d.correction) && !string.IsNullOrWhiteSpace(d.source_reference);
+
+        public static void ValidateAssistanceDrafts(JObject batch, string instruction, string nursePrior)
+        {
+            foreach (var action in batch["action_updates"])
+                if (action["attempt_conditions"] != null && (!(action["attempt_conditions"] is JArray cues) || cues.Count != 0))
+                    throw new ArgumentException("Do not generate start or end conditions.");
+            foreach (var row in batch.Descendants().OfType<JObject>().Where(o => o["vqa_question"] != null))
+            {
+                ValidateAssistanceFields(row["error_assistance"], true);
+                var draft = row["error_assistance"].ToObject<ErrorAssistance>();
+                string quote = draft.source_reference;
+                if (quote.Length > 0 && (string.IsNullOrWhiteSpace(quote) || (!instruction.Contains(quote) && !(nursePrior ?? "").Contains(quote))))
+                    throw new ArgumentException("Correction source must quote the instruction or supplied nurse note.");
+                if ((draft.correction.Length > 0 || draft.recovery_type != "human_confirmation") && !CanApprove(draft))
+                    throw new ArgumentException("Unsupported guidance must use human_confirmation and an empty correction.");
+            }
+        }
+
+        static void ValidateQuestion(VisualQuestion item, string id)
+        {
+            var d = item.error_assistance;
+            if (d != null && (item is AttemptCondition || item is ProcessReview process && process.mode == ProcessReview.Manual ||
+                !ErrorAssistance.Modes.Contains(d.recovery_type) || d.reviewed && !CanApprove(d)))
+                throw new ArgumentException(id + " invalid guidance or missing approved correction and source.");
+            if (string.IsNullOrEmpty(item.vqa_question) && !item.vqa_reviewed) return;
+            if (item is ProcessReview review && review.mode == ProcessReview.Manual)
+                throw new ArgumentException(id + " human confirmation cannot have a VQA question.");
+            if (!IsSingleQuestion(item.vqa_question))
+                throw new ArgumentException(id + " needs one visual question ending in ? or ？.");
+        }
+
+        // New authoring responses must be complete. Existing saved plans may omit VQA entirely.
+        public static void ValidateGeneratedQuestions(JObject batch)
+        {
+            if (batch.Descendants().OfType<JProperty>().Any(p =>
+                p.Name.Equals("reviewed", StringComparison.OrdinalIgnoreCase) ||
+                (p.Name.Equals("error_assistance", StringComparison.OrdinalIgnoreCase) && p.Name != "error_assistance")))
+                throw new ArgumentException("A model cannot approve error_assistance or other review fields.");
+            if (batch.Descendants().OfType<JProperty>().Any(p => p.Name.Equals("vqa_reviewed", StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Only a human may set vqa_reviewed. Omit it from generated JSON.");
+            void Check(JToken owner, string field)
+            {
+                if (!(owner[field] is JArray rows)) throw new ArgumentException("Missing " + field + " array.");
+                foreach (var row in rows)
+                {
+                    if (!(row is JObject item) || item["vqa_question"]?.Type != JTokenType.String)
+                        throw new ArgumentException(field + " entries need a string vqa_question.");
+                    var question = (string)item["vqa_question"];
+                    bool manual = field == "process_reviews" && (string)item["mode"] == ProcessReview.Manual;
+                    if (manual ? question != "" : !IsSingleQuestion(question))
+                        throw new ArgumentException(field + " needs one visual question per item ending in ?, or an empty string for manual_confirmation.");
+                }
+            }
+            foreach (var action in batch["action_updates"])
+                foreach (var name in new[] { "preconditions", "postconditions", "error_criteria", "process_reviews" })
+                    Check(action, name);
+            Check(batch, "procedure_error_criteria");
+        }
+
+        static void ValidateAttemptConditions(ProcedureAction action, AttemptCondition[] items, IEnumerable<string> states)
+        {
+            var id = action.action_id;
+            if (items == null) throw new ArgumentException(id + " needs an attempt_conditions array.");
+            if (items.Length == 0) return;
+            var kinds = new HashSet<string>();
+            var changes = new HashSet<(string, string)>();
+            var checks = new HashSet<string>(states.Select(ClaimKey));
+            foreach (var item in items)
+            {
+                if (item == null || (item.kind != AttemptCondition.Initiation && item.kind != AttemptCondition.End) || !kinds.Add(item.kind))
+                    throw new ArgumentException(id + " allows at most one initiation and one end condition.");
+                if (item.source != "explicit_instruction" && item.source != "expert_prior")
+                    throw new ArgumentException(id + " needs a quote from this Action or a supplied nurse note.");
+                Provenance(item.source, item.source_reference, false, action.original_text);
+                Need(item.earlier, id + " " + item.kind + " earlier observation");
+                Need(item.later, id + " " + item.kind + " later observation");
+                ValidateQuestion(item, id + " " + item.kind);
+                string earlier = ClaimKey(item.earlier), later = ClaimKey(item.later);
+                if (earlier.Length == 0 || later.Length == 0 || earlier == later || !changes.Add((earlier, later)))
+                    throw new ArgumentException(id + " needs distinct earlier and later observations for each transition.");
+                if (checks.Contains(later))
+                    throw new ArgumentException(id + " " + item.kind + " must describe a change in interaction, not repeat a precondition or postcondition.");
+            }
+        }
+
+        public static void ValidateProcessReviews(ProcessReview[] reviews, string instruction, string actionId)
+        {
+            if (reviews == null) throw new ArgumentException(actionId + " needs a process_reviews array.");
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in reviews)
+            {
+                if (item == null || (item.mode != ProcessReview.ViolationOnly && item.mode != ProcessReview.Manual))
+                    throw new ArgumentException(actionId + " has an invalid process review mode.");
+                Need(item.description, actionId + " process review description");
+                ValidateQuestion(item, actionId + " " + item.mode);
+                if (!seen.Add(item.description.Trim())) throw new ArgumentException(actionId + " duplicates a process review.");
+                if (item.source != "explicit_instruction" && item.source != "expert_prior")
+                    throw new ArgumentException(actionId + " needs an instruction or supplied nurse quote for each process review.");
+                Provenance(item.source, item.source_reference, false, instruction);
+            }
+        }
+
         static void Visit(string id, Dictionary<string, HashSet<string>> edges, HashSet<string> visiting, HashSet<string> done)
         {
             if (done.Contains(id)) return;
@@ -103,6 +232,7 @@ namespace HomeCare.Procedures.Actions
         {
             if (e == null) throw new ArgumentException("Null error criterion.");
             Id(e.criterion_id, ids); Need(e.violation_condition, "violation_condition"); Need(e.compliance_condition, "compliance_condition");
+            ValidateQuestion(e, e.criterion_id);
             if (!ErrorTypes.Contains(e.error_type)) throw new ArgumentException("Order/Missing are checked by the session, not generated VQA rules: " + e.error_type);
             Provenance(e.source, e.source_reference, e.requires_expert_review, p.instruction);
             if (e.related_requirement_ids == null || e.relevant_action_ids == null) throw new ArgumentException("Null criterion references.");
@@ -138,7 +268,7 @@ namespace HomeCare.Procedures.Actions
         {
             var root = JObject.FromObject(p); root.Remove("schema_version"); root.Remove("task_goal"); root.Remove("procedure_error_criteria");
             foreach (var action in root["steps"].SelectMany(s => s["actions"]))
-                foreach (var key in new[] { "preconditions", "postconditions", "error_criteria", "manual_completion_required" }) ((JObject)action).Remove(key);
+                foreach (var key in new[] { "preconditions", "postconditions", "error_criteria", "manual_completion_required", "process_reviews", "attempt_conditions" }) ((JObject)action).Remove(key);
             return root;
         }
 
@@ -152,11 +282,14 @@ namespace HomeCare.Procedures.Actions
             foreach (var json in batches)
             {
                 var batch = Object(json);
+                ValidateGeneratedQuestions(batch);
+                foreach (var draft in batch.Descendants().OfType<JProperty>().Where(x => x.Name == "error_assistance"))
+                    ValidateAssistanceFields(draft.Value, true);
                 foreach (var token in (JArray)batch["action_updates"])
                 {
                     string id = (string)token["action_id"];
                     if (id == null || !byId.ContainsKey(id) || !seen.Add(id)) throw new ArgumentException("Unknown or duplicate Action update: " + id);
-                    if (((JObject)token).Properties().Any(x => !new[] { "action_id", "manual_completion_required", "preconditions", "postconditions", "error_criteria", "review_notes" }.Contains(x.Name)))
+                    if (((JObject)token).Properties().Any(x => !new[] { "action_id", "manual_completion_required", "preconditions", "postconditions", "error_criteria", "process_reviews", "attempt_conditions", "review_notes" }.Contains(x.Name)))
                         throw new ArgumentException("An update tried to change the task graph.");
                     if (token["manual_completion_required"]?.Type != JTokenType.Boolean)
                         throw new ArgumentException(id + " needs an explicit manual_completion_required flag.");
@@ -165,6 +298,10 @@ namespace HomeCare.Procedures.Actions
                     byId[id].preconditions = normalized["preconditions"].ToObject<ActionRequirement[]>();
                     byId[id].postconditions = normalized["postconditions"].ToObject<ActionRequirement[]>();
                     byId[id].error_criteria = normalized["error_criteria"].ToObject<ActionErrorCriterion[]>();
+                    byId[id].process_reviews = ReadProcessReviews(token, copy.instruction);
+                    // New batches omit timing. Preserve previously authored cues on existing plans.
+                    if (token["attempt_conditions"] is JArray legacy && legacy.Count > 0)
+                        byId[id].attempt_conditions = ReadAttemptConditions(token, byId[id]);
                     if (token["review_notes"] is JArray localNotes)
                         notes.AddRange(localNotes.Values<string>().Select(n => id + ": " + n));
                 }
@@ -184,6 +321,40 @@ namespace HomeCare.Procedures.Actions
                 }).ToArray();
             }
             copy.procedure_error_criteria = globals.ToArray(); copy.review_notes = notes.Distinct().ToArray(); Validate(copy); return copy;
+        }
+
+        // Validate locally so a bad quote is repaired in its own request, before the global pass.
+        public static AttemptCondition[] ReadAttemptConditions(JToken update, ProcedureAction action)
+        {
+            if (!(update["attempt_conditions"] is JArray rows))
+                throw new ArgumentException(action.action_id + " must supply attempt_conditions, using [] when none apply.");
+            foreach (var row in rows)
+                if (!(row is JObject item) || item.Properties().Any(p => p.Value.Type != JTokenType.String ||
+                    (p.Name != "kind" && p.Name != "earlier" && p.Name != "later" && p.Name != "source" && p.Name != "source_reference" && p.Name != "vqa_question")))
+                    throw new ArgumentException(action.action_id + " has unexpected attempt fields. Only a human can mark them reviewed.");
+            var items = rows.ToObject<AttemptCondition[]>();
+            if (!(update["preconditions"] is JArray pre) || !(update["postconditions"] is JArray post))
+                throw new ArgumentException(action.action_id + " needs preconditions and postconditions arrays.");
+            ValidateAttemptConditions(action, items, pre.Concat(post).Select(q => (string)q["condition"] ?? ""));
+            return items;
+        }
+
+        public static ProcessReview[] ReadProcessReviews(JToken update, string instruction)
+        {
+            string id = (string)update["action_id"];
+            if (!(update["process_reviews"] is JArray rows))
+                throw new ArgumentException(id + " must supply process_reviews, using [] when none apply.");
+            foreach (var row in rows)
+                if (!(row is JObject item) || item.Properties().Where(p => p.Name != "error_assistance").Any(p => p.Value.Type != JTokenType.String ||
+                    (p.Name != "mode" && p.Name != "description" && p.Name != "source" && p.Name != "source_reference" && p.Name != "vqa_question")))
+                    throw new ArgumentException(id + " has unexpected process fields. Only a human can mark them reviewed.");
+            var reviews = rows.ToObject<ProcessReview[]>();
+            foreach (var r in reviews.Where(r => r.mode == ProcessReview.Manual)) r.error_assistance = null;
+            ValidateProcessReviews(reviews, instruction, id);
+            if (update["manual_completion_required"]?.Type == JTokenType.Boolean && (bool)update["manual_completion_required"] &&
+                !reviews.Any(r => r.mode == ProcessReview.Manual))
+                throw new ArgumentException(id + " needs a manual_confirmation entry describing what a person must confirm.");
+            return reviews;
         }
 
         // Each request sees one Action, so model-local IDs such as R1 need an Action namespace.
@@ -223,16 +394,18 @@ namespace HomeCare.Procedures.Actions
             var props = new JObject(); for (int i = 0; i < pairs.Length; i += 2) props[(string)pairs[i]] = (JToken)pairs[i + 1];
             return new JObject { ["type"] = "object", ["properties"] = props, ["required"] = new JArray(props.Properties().Select(x => x.Name)), ["additionalProperties"] = false };
         }
-        static JObject Requirement() => Obj("requirement_id", Text(), "condition", Text(), "source", Choice("explicit_instruction", "graph_dependency", "expert_prior", "inferred"),
+        static JObject Requirement() => Obj("requirement_id", Text(), "condition", Text(), "vqa_question", Text(), "error_assistance", Assistance(), "source", Choice("explicit_instruction", "graph_dependency", "expert_prior", "inferred"),
             "source_reference", Text(), "requires_expert_review", Bool());
         static JObject Error(bool global)
         {
             var schema = Obj("criterion_id", Text(), "error_type", Choice(ErrorTypes), "violation_condition", Text(), "compliance_condition", Text(),
-                "applicability_condition", Text(), "related_requirement_ids", Strings(), "source", Choice("explicit_instruction", "graph_dependency", "expert_prior", "inferred"),
+                "applicability_condition", Text(), "vqa_question", Text(), "error_assistance", Assistance(), "related_requirement_ids", Strings(), "source", Choice("explicit_instruction", "graph_dependency", "expert_prior", "inferred"),
                 "source_reference", Text(), "requires_expert_review", Bool());
             if (global) { schema["properties"]["relevant_action_ids"] = Strings(); ((JArray)schema["required"]).Add("relevant_action_ids"); }
             return schema;
         }
+        static JObject Assistance() => Obj("error", Text(), "correction", Text(),
+            "recovery_type", Choice(ErrorAssistance.Modes), "source_reference", Text());
         public static string GraphSchema => Obj("procedure_title", Text(), "instruction", Text(), "steps", List(Obj(
             "step_id", Text(), "step_name", Text(), "step_description", Text(), "dependencies", NoStepDependencies(), "actions", List(Obj(
                 "action_id", Text(), "instruction", Text(), "original_text", Text(), "dependencies", Strings(),
@@ -240,8 +413,17 @@ namespace HomeCare.Procedures.Actions
                 "actor", Strings(), "tools", Strings(), "materials", Strings(), "contact_media", Strings(), "targets", Strings(), "associated_constraints", Strings())))),
             "context_notes", Strings(), "review_notes", Strings()).ToString(Formatting.None);
         public static string EnrichmentSchema => Obj("action_updates", List(Obj("action_id", Text(), "manual_completion_required", Bool(), "preconditions", List(Requirement()),
-            "postconditions", List(Requirement()), "error_criteria", List(Error(false)), "review_notes", Strings())),
+            "postconditions", List(Requirement()), "error_criteria", List(Error(false)),
+            "process_reviews", List(Obj("mode", Choice(ProcessReview.ViolationOnly, ProcessReview.Manual), "description", Text(), "vqa_question", Text(), "error_assistance", Assistance(),
+                "source", Choice("explicit_instruction", "expert_prior"), "source_reference", Text())), "review_notes", Strings())),
             "procedure_error_criteria", List(Error(true)), "review_notes", Strings()).ToString(Formatting.None);
+
+        public static string QuestionSchema(string[] ids)
+        {
+            var rows = List(Obj("id", Choice(ids), "vqa_question", Text()));
+            rows["minItems"] = rows["maxItems"] = ids.Length;
+            return Obj("questions", rows).ToString(Formatting.None);
+        }
 
         public static string EnrichmentSchemaFor(string[] requestedIds, bool includeGlobal)
         {
@@ -254,11 +436,31 @@ namespace HomeCare.Procedures.Actions
             return schema.ToString(Formatting.None);
         }
 
-        public static string ReplySchema(ActionVerificationTicket ticket) => Obj("request_id", Choice(ticket.RequestId), "step_id", Choice(ticket.StepId),
-            "action_id", Choice(ticket.ActionId), "phase", Choice(ticket.Phase), "action_applicability", Choice("applies", "not_applicable", "unknown"),
-            "results", List(Obj("requirement_id", ticket.Checks.Length == 0 ? Text() : Choice(ticket.Checks.Select(c => c.requirement_id).ToArray()),
-                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable"))),
-            "supply_boxes", SupplyBoxesSchema(ticket)).ToString(Formatting.None);
+        public static string ReplySchema(ActionVerificationTicket ticket)
+        {
+            var requirements = ticket.Checks.Where(c => !c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
+            var events = ticket.Checks.Where(c => c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
+            var results = List(Obj("requirement_id", requirements.Length == 0 ? Text() : Choice(requirements),
+                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable")));
+            var schema = Obj("request_id", Choice(ticket.RequestId), "step_id", Choice(ticket.StepId),
+                "action_id", Choice(ticket.ActionId), "phase", Choice(ticket.Phase), "action_applicability", Choice("applies", "not_applicable", "unknown"),
+                "results", results);
+            if (ActionSupplyChecks.Supplies(ticket).Length > 0)
+            {
+                schema["properties"]["supply_boxes"] = SupplyBoxesSchema(ticket);
+                ((JArray)schema["required"]).Add("supply_boxes");
+            }
+            if (events.Length > 0)
+            {
+                if (requirements.Length == 0) results["maxItems"] = 0;
+                var observations = List(Obj("requirement_id", Choice(events), "frame_ids", FrameIdsSchema(ticket), "reason", Text(),
+                    "status", Choice(ActionRequirementSession.Observed, ActionRequirementSession.NotObserved, ActionRequirementSession.Unknown)));
+                observations["minItems"] = observations["maxItems"] = events.Length;
+                schema["properties"]["violation_observations"] = observations;
+                ((JArray)schema["required"]).Add("violation_observations");
+            }
+            return schema.ToString(Formatting.None);
+        }
 
         static JObject FrameIdsSchema(ActionVerificationTicket ticket)
         {

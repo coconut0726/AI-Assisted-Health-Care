@@ -1,0 +1,299 @@
+{
+  "schema_version": "action_requirements_v1",
+  "procedure_title": "Minor burn dressing change",
+  "task_goal": "Minor burn dressing change",
+  "instruction": "Wash your hands with soap and water, then put on clean gloves. Gently remove the old dressing. If it sticks, soak it with clean water before lifting it. Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters. Use a cotton swab to apply a thin layer of burn ointment to the burn. Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll. Secure the gauze with medical tape, keeping the tape off the burned skin. Call your nurse if the burn becomes more red or swollen, starts to smell or leak pus, or if you develop a fever.",
+  "steps": [
+    {
+      "step_id": "s1",
+      "step_name": "Clean hands and gloves",
+      "step_description": "Wash your hands with soap and water, then put on clean gloves.",
+      "dependencies": [],
+      "actions": [
+        {
+          "action_id": "A1",
+          "instruction": "Wash your hands with soap and water, then put on clean gloves.",
+          "original_text": "Wash your hands with soap and water, then put on clean gloves.",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Soap",
+            "Clean water",
+            "Gloves"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s1_r1",
+              "condition": "Both hands are wearing gloves.",
+              "vqa_question": "Are both of the user's hands wearing gloves?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "put on clean gloves",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    },
+    {
+      "step_id": "s2",
+      "step_name": "Remove the old dressing",
+      "step_description": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
+      "dependencies": [
+        "s1"
+      ],
+      "actions": [
+        {
+          "action_id": "A2",
+          "instruction": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
+          "original_text": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
+          "dependencies": [
+            "A1"
+          ],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Clean water"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s2_r1",
+              "condition": "The old dressing has been removed and the burn is uncovered.",
+              "vqa_question": "Is the burn area uncovered, with no old dressing left on it?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "Gently remove the old dressing.",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    },
+    {
+      "step_id": "s3",
+      "step_name": "Rinse and pat dry",
+      "step_description": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
+      "dependencies": [
+        "s2"
+      ],
+      "actions": [
+        {
+          "action_id": "A3",
+          "instruction": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
+          "original_text": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
+          "dependencies": [
+            "A2"
+          ],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [
+            "Clean towel"
+          ],
+          "materials": [
+            "Clean water"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s3_r1",
+              "condition": "The skin around the burn is dry, with no pooled water on it.",
+              "vqa_question": "Is the skin around the burn dry, with no visible pooled or dripping water?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "pat the skin dry with a clean towel",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    },
+    {
+      "step_id": "s4",
+      "step_name": "Apply ointment",
+      "step_description": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
+      "dependencies": [
+        "s3"
+      ],
+      "actions": [
+        {
+          "action_id": "A4",
+          "instruction": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
+          "original_text": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
+          "dependencies": [
+            "A3"
+          ],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [
+            "Cotton swab"
+          ],
+          "materials": [
+            "Burn ointment"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s4_r1",
+              "condition": "A thin layer of ointment is visible on the burn.",
+              "vqa_question": "Is a thin layer of ointment visible covering the burn?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "apply a thin layer of burn ointment to the burn",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    },
+    {
+      "step_id": "s5",
+      "step_name": "Cover and wrap",
+      "step_description": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
+      "dependencies": [
+        "s4"
+      ],
+      "actions": [
+        {
+          "action_id": "A5",
+          "instruction": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
+          "original_text": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
+          "dependencies": [
+            "A4"
+          ],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Non-stick pad",
+            "Gauze roll"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s5_r1",
+              "condition": "A non-stick pad covers the burn.",
+              "vqa_question": "Is the burn covered by a pad?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "Cover the burn with a non-stick pad",
+              "requires_expert_review": false
+            },
+            {
+              "requirement_id": "s5_r2",
+              "condition": "Gauze is wrapped around the area, over the pad.",
+              "vqa_question": "Is gauze wrapped around the area so that it holds the pad in place?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "wrap it loosely with a gauze roll",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    },
+    {
+      "step_id": "s6",
+      "step_name": "Secure with tape",
+      "step_description": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
+      "dependencies": [
+        "s5"
+      ],
+      "actions": [
+        {
+          "action_id": "A6",
+          "instruction": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
+          "original_text": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
+          "dependencies": [
+            "A5"
+          ],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Medical tape"
+          ],
+          "contact_media": [],
+          "targets": [],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "s6_r1",
+              "condition": "The end of the gauze is held down with medical tape.",
+              "vqa_question": "Is the end of the gauze held down with tape?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "Secure the gauze with medical tape",
+              "requires_expert_review": false
+            },
+            {
+              "requirement_id": "s6_r2",
+              "condition": "The tape is on the gauze or healthy skin, not on the burned skin.",
+              "vqa_question": "Is all visible tape placed on the gauze or on unburned skin, and not on the burned skin?",
+              "vqa_reviewed": false,
+              "source": "explicit_instruction",
+              "source_reference": "keeping the tape off the burned skin",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": []
+        }
+      ]
+    }
+  ],
+  "procedure_error_criteria": [],
+  "context_notes": [],
+  "review_notes": [
+    "Simulation copy of VRGuidanceDemo. Each result check covers only the visible outcome stated in its condition."
+  ],
+  "completion_note": "Call your nurse if the burn becomes more red or swollen, starts to smell or leak pus, or if you develop a fever."
+}

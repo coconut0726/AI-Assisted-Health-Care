@@ -55,14 +55,53 @@ namespace HomeCare.Authoring
 
         public static void MarkEdited(ActionRequirement q, string owner)
         {
+            q.vqa_reviewed = false; q.ResetAssistance();
             if (q.source != AuthorSource) q.source_reference = EditReference(owner, q.source_reference);
             q.source = AuthorSource;
         }
 
         public static void MarkEdited(ActionErrorCriterion q, string owner)
         {
+            q.vqa_reviewed = false; q.ResetAssistance();
             if (q.source != AuthorSource) q.source_reference = EditReference(owner, q.source_reference);
             q.source = AuthorSource;
+        }
+
+        public static void EditQuestion(VisualQuestion item, string text)
+        {
+            item.vqa_question = text;
+            item.vqa_reviewed = false;
+        }
+
+        // An advanced JSON edit must not carry the old approval onto a changed claim.
+        public static void ResetChangedQuestions(ActionProcedure before, ActionProcedure after)
+        {
+            IEnumerable<(VisualQuestion item, string question, string guidance)> Rows(ActionProcedure plan)
+            {
+                foreach (var a in Actions(plan))
+                    foreach (var (item, kind) in ActionRequirementAuthoring.VisualChecks(a))
+                        yield return Signatures(item, a.action_id, a.instruction, a.applicability_condition, kind);
+                foreach (var rule in plan.procedure_error_criteria)
+                    yield return Signatures(rule, "global", "", "", "error_compliance");
+            }
+            (VisualQuestion, string, string) Signatures(VisualQuestion item, string id, string instruction, string when, string kind)
+            {
+                var row = Newtonsoft.Json.Linq.JObject.FromObject(item);
+                row.Remove("vqa_reviewed"); row.Remove("reviewed");
+                row.Remove("vqa_question"); row.Remove("error_assistance");
+                string claim = ActionProcedureJson.Serialize(new { id, instruction, when, kind, row });
+                var d = item.error_assistance;
+                string guidance = d == null ? "" : ActionProcedureJson.Serialize(new { d.error, d.correction, d.source_reference, d.recovery_type });
+                return (item, claim + item.vqa_question, claim + guidance);
+            }
+            var old = Rows(before).ToArray();
+            var questions = new HashSet<string>(old.Select(x => x.question));
+            var guidance = new HashSet<string>(old.Select(x => x.guidance));
+            foreach (var row in Rows(after))
+            {
+                if (!questions.Contains(row.question)) row.item.vqa_reviewed = false;
+                if (!guidance.Contains(row.guidance)) row.item.ResetAssistance();
+            }
         }
 
         static string EditReference(string owner, string previous) => "Author edit for " + owner +

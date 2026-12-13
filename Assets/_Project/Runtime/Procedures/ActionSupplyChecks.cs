@@ -4,9 +4,21 @@ using System.Linq;
 
 namespace HomeCare.Procedures.Actions
 {
-    /// <summary>Presence checks derived from the plan's tools/materials, without changing the authored plan.</summary>
+    /// <summary>Build a whole-plan inventory. Older combined sessions can still request per-action checks.</summary>
     public static class ActionSupplyChecks
     {
+        public static string[] Inventory(ActionProcedure plan) =>
+            plan.steps.SelectMany(step => step.actions).SelectMany(a => a.tools.Concat(a.materials))
+                .Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        public static IEnumerable<string[]> InventoryBatches(string[] names, int limit)
+        {
+            if (limit < 1) throw new ArgumentOutOfRangeException(nameof(limit));
+            for (int first = 0; first < names.Length; first += limit)
+                yield return names.Skip(first).Take(limit).ToArray();
+        }
+
         public static ActiveActionCheck[] Create(ProcedureAction action, ISet<string> reservedIds)
         {
             var names = action.tools.Concat(action.materials).Where(s => !string.IsNullOrWhiteSpace(s))

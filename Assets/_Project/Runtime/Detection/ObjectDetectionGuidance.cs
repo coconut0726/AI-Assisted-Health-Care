@@ -70,7 +70,7 @@ namespace HomeCare.Guidance
         public SpatialLifter CaptureGeometry(CapturedFrame frame) => SpatialLifter.Capture(frame, _environment,
             Mathf.Max(2, depthGrid.x), Mathf.Max(2, depthGrid.y), defaultDistance);
 
-        /// <summary>Reuse the V2 world markers for boxes supplied by the Action-level verifier.</summary>
+        /// <summary>Place the start-screen inventory markers from a single scene and its depth samples.</summary>
         public void ShowBoxes(IEnumerable<DetectedObject> objects, SpatialLifter lifter)
         {
             if (_root == null || lifter == null) throw new InvalidOperationException("Object guidance and captured geometry are required.");

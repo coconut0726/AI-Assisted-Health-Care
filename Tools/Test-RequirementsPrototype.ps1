@@ -14,6 +14,7 @@ $sourcePaths = @(
     'Assets/_Project/Runtime/Procedures/ActionRequirementSession.cs',
     'Assets/_Project/Runtime/Procedures/ActionSupplyChecks.cs',
     'Assets/_Project/Runtime/Procedures/ActionObjectGuidance.cs',
+    'Assets/_Project/Runtime/AR/JointHandCrop.cs',
     'Assets/_Project/Runtime/Procedures/ActionFrameWindow.cs',
     'Assets/_Project/Runtime/Procedures/ActionVerificationProtocol.cs',
     'Assets/_Project/Editor/Authoring/ActionFlowChecks.cs',

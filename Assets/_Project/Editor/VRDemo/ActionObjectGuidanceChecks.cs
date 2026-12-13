@@ -97,6 +97,23 @@ namespace AHC.VR.EditorTools
             { ["type"] = "model_output", ["content"] = new JArray(new JObject { ["type"] = "text", ["text"] = invalidText }) }) };
             var invalidParsed = DetectionProtocol.Parse(envelope.ToString(), strictBoxes: true);
             check(!invalidParsed.objects[0].found, "out-of-range boxes are rejected before coordinate clamping");
+            var inventoryNames = new[] { "Gloves", "Clean towel", "Cotton swab", "Soap" };
+            var inventory = JObject.Parse(DetectionProtocol.CreateInventoryRequest("Burn Care", inventoryNames, new byte[] { 1 }));
+            var inventoryInput = JObject.Parse((string)inventory["input"][0]["text"]);
+            check(inventoryInput["current_step"].Type == JTokenType.Null && inventory["input"].Count(i => (string)i["type"] == "image") == 1 &&
+                inventoryInput["items_named_in_step"].Values<string>().SequenceEqual(inventoryNames),
+                "supply search takes one scene before any action");
+            check(inventory["response_format"]["schema"]["properties"]["objects"]["items"]["properties"]["query"]["enum"]
+                .Values<string>().SequenceEqual(inventoryNames), "global scan query names stay within the active batch");
+            var repeated = new[] { "gloves", "Soap", "Soap", "other" };
+            envelope["steps"][0]["content"][0]["text"] = ActionProcedureJson.Serialize(new {
+                objects = repeated.Select(query => new { query, found = true, box_2d = new[] { 50, 80, 100, 190 } }).ToArray()
+            });
+            var validInventory = DetectionProtocol.InventoryMatches(DetectionProtocol.Parse(envelope.ToString(), strictBoxes: true), inventoryNames).ToArray();
+            check(validInventory.Length == 1 && validInventory[0].query == "Gloves" && validInventory[0].label == "Gloves",
+                "duplicates, omitted items and unrequested names never become inventory markers");
+            check(!DetectionProtocol.InventoryMatches(invalidParsed, new[] { invalidParsed.objects[0].query }).Any(),
+                "invalid coordinates remain unconfirmed during preparation");
             var legacyRequest = JObject.Parse(DetectionProtocol.CreateRequest(null, step, "find an item", cue.Names, new byte[] { 1 }, "project-backend"));
             check((string)legacyRequest["system_instruction"] == DetectionProtocol.Prompt &&
                 legacyRequest["response_format"]["schema"]["properties"]["objects"]["items"]["properties"]["query"]["enum"] == null,

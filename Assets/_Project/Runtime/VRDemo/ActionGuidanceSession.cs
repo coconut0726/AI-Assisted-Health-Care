@@ -20,23 +20,31 @@ namespace AHC.VR
         public string bridgeEndpoint = "http://127.0.0.1:8765/verify";
         [Tooltip("Require the bridge to be routed to Qwen/Ollama; an accidental cloud selection is rejected before forwarding.")]
         public bool localOnly = true;
+        [Tooltip("Selected at Begin for the entire run. Atomic VQA uses reviewed questions where available.")]
+        public ActionVerificationMode verificationMode = ActionVerificationMode.Condition;
+        ActionVerificationMode _runMode;
+        public ActionVerificationMode PromptMode => Started ? _runMode : verificationMode;
+        public string LastPromptUse { get; private set; }
         public bool autoVerify = true;
         [Min(0.1f)] public float verificationInterval = 1f;
         [Tooltip("Advance once ALL current checks, dependencies and any required human confirmation pass. Also advances explicitly inapplicable Actions.")]
         public bool autoAdvance;
         [Tooltip("Automatically skip a conditional Action once it is explicitly not applicable and progression is allowed. Unknown never skips.")]
         public bool autoSkipNotApplicable;
-        [Header("Recent frames for execution rules")]
+        [Header("V3 hand interaction verification")]
+        [Min(0.1f)] public float roiSampleInterval = 0.5f;
+        [Min(0.1f)] public float temporalQueryInterval = 2f;
+        [Header("Legacy reviewed timing plans")]
         [Min(0.2f)] public float ruleFrameInterval = 1f;
         [Range(2, 10)] public int maxRuleFrames = 6;
         [Min(160)] public int ruleFrameMaxWidth = 640;
-        [Header("Objects and spatial guidance")]
-        [Tooltip("Locate named items/targets once after preparation. Find items refreshes their positions manually. This adds one VLM request per Action.")]
-        public bool autoLocateItems = true;
+        [Header("Preparation")]
+        [Tooltip("Scan all named tools and materials once on the start screen. Begin dismisses the scan.")]
+        public bool scanSuppliesOnOpen = true;
         public Material lineMaterial;
         [Header("Care plan from the cloud")]
         [Tooltip("Load the latest plan the nurse saved on the phone. The procedure JSON above is used until it arrives, and when the server and the offline copy are both unavailable.")]
-        public bool loadFromCloud = true;
+        public bool loadFromCloud;
         public string cloudUrl = "https://care-plan-751280443418.us-east1.run.app";
         public string patientId = "james";
         public ActionRequirementSession Session { get; private set; }
@@ -54,7 +62,16 @@ namespace AHC.VR
         public string SupplyGuidanceStatus { get; private set; }
         public bool Started { get; private set; }
         public bool Paused { get; private set; }
-        public bool InFlight { get; private set; }
+        public bool InFlight => _locatingItems || _staticSending || _temporalSending;
+        bool _staticSending, _temporalSending;
+        readonly VerificationPollingSchedule _temporalPolling = new();
+        JointHandCrop _jointCrop;
+        double _lastRoiSample = double.NegativeInfinity, _reportedGap = double.NaN;
+        bool _trackingMissing, _flushWhenReady;
+        double TemporalInterval => float.IsNaN(temporalQueryInterval) || float.IsInfinity(temporalQueryInterval)
+            ? 2 : Math.Max(0.1, temporalQueryInterval);
+        double RoiInterval => float.IsNaN(roiSampleInterval) || float.IsInfinity(roiSampleInterval)
+            ? 0.5 : Math.Max(0.1, roiSampleInterval);
         public event Action Changed;
         readonly VerificationPollingSchedule _polling = new();
         CancellationTokenSource _cancellation;
@@ -63,7 +80,9 @@ namespace AHC.VR
         ObjectDetectionGuidance _supplyGuidance;
         object[] _supplyLocations = Array.Empty<object>();
         readonly List<object> _supplyObservations = new();
-        string _locatedAction;
+        public string[] Inventory { get; private set; } = Array.Empty<string>();
+        bool _scanPending;
+        public bool Scanning => _locatingItems;
         bool _locatingItems;
         readonly ActionFrameWindow _ruleFrames = new();
         readonly SemaphoreSlim _cameraLock = new(1, 1);
@@ -74,13 +93,11 @@ namespace AHC.VR
         string _ruleCaptureError;
         int _frameSequence;
         public string RuleWindowStatus => !NeedsRuleWindow ? null : _ruleCaptureError != null ? "Recent-view capture is unavailable."
-            : _ruleFrames.Count < 2 ? "Collecting recent views for the execution-rule check."
-            : "Execution-rule observations span " + _ruleFrames.SpanSeconds.ToString("0.0") + " s.";
-        bool NeedsRuleWindow => Session != null && !Session.Completed && Session.Phase == ActionCheckPhase.Completion &&
-            Session.Applicability == "applies" && Session.CurrentChecks.Any(q => q.category == "error_compliance");
-        public bool CanFindItems => Started && !Paused && !_applicationPaused && !InFlight && Session != null && !Session.Completed &&
-            Session.Phase == ActionCheckPhase.Completion && Session.Applicability == "applies" &&
-            !Session.HasLatchedViolation && Session.DependenciesMet();
+            : _ruleFrames.Count < 2 ? "Collecting recent views of this action."
+            : "Recent observations span " + _ruleFrames.SpanSeconds.ToString("0.0") + " s.";
+        bool NeedsRuleWindow => Session?.NeedsRecentFrames == true;
+        public bool CanFindItems => !Started && !CloudLoading && !_applicationPaused && !InFlight &&
+            isActiveAndEnabled && Session != null && Inventory.Length > 0;
 
         void Awake()
         {
@@ -93,13 +110,23 @@ namespace AHC.VR
             Load(procedureJson);
             if (loadFromCloud) ReloadFromCloud();
         }
-        void OnDisable() { Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session?.RefreshAfterPause(); _polling.Stop(); Save(); }
+        void OnDisable()
+        {
+            if (_locatingItems) _scanPending = scanSuppliesOnOpen;
+            Cancel(); ResetRuleFrames(); _polling.Stop(); Save(); ClearSupplyGuidance();
+            if (Started) Session?.RefreshAfterPause();
+        }
         void OnDestroy() { _cancellation?.Cancel(); _cancellation?.Dispose(); _historyCancellation?.Cancel(); _historyCancellation?.Dispose(); }
         void OnApplicationPause(bool paused)
         {
             _applicationPaused = paused;
-            if (!Started || Session == null || Session.Completed) return;
-            Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); _polling.Stop();
+            if (!Started)
+            {
+                if (paused && _locatingItems) { Cancel(); ClearSupplyGuidance(); _scanPending = scanSuppliesOnOpen; }
+                return;
+            }
+            if (Session == null || Session.Completed) return;
+            Cancel(); ResetRuleFrames(); _polling.Stop();
             if (paused) { Session.RefreshAfterPause(); Status = "Application paused; current checks will be refreshed on return."; Save(); }
             else { Status = PhaseHint(); _polling.Start(Time.realtimeSinceStartupAsDouble, Interval); }
             Changed?.Invoke();
@@ -107,6 +134,7 @@ namespace AHC.VR
         public void Load(TextAsset asset)
         {
             procedureJson = asset;
+            CloudLoading = false; CloudError = null;
             _cloudRequest++; // a pending cloud reply must not replace a case picked by hand
             LoadText(asset == null ? null : asset.text, asset == null ? null : "Bundled: " + asset.name);
         }
@@ -115,12 +143,15 @@ namespace AHC.VR
         {
             Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Started = false; Paused = false; _polling.Stop();
             _supplyObservations.Clear(); _verificationWindows.Clear();
+            Inventory = Array.Empty<string>(); _scanPending = false;
             Session = null; LoadError = null; ReportPath = null; SkippedActionNotice = null; PlanSource = source;
+            LastPromptUse = LastProvider = null;
             try
             {
                 if (json == null) throw new ArgumentException("Assign an Action-flow procedure JSON.");
-                Session = new ActionRequirementSession(ActionProcedureJson.Parse(json));
-                Status = "Ready. Begin the procedure to start phase-aware checks.";
+                Session = new ActionRequirementSession(ActionProcedureJson.Parse(json), splitVerification: true);
+                PrepareInventory();
+                Status = "Ready. Begin starts the procedure.";
             }
             catch (Exception e) { LoadError = e.Message; Status = "Could not load the Action procedure: " + e.Message; }
             Changed?.Invoke();
@@ -132,6 +163,8 @@ namespace AHC.VR
         public async void ReloadFromCloud()
         {
             if (Started) return;
+            Cancel(); ClearSupplyGuidance();
+            _scanPending = scanSuppliesOnOpen;
             int request = ++_cloudRequest;
             CloudLoading = true; CloudError = null; Changed?.Invoke();
             try
@@ -152,45 +185,67 @@ namespace AHC.VR
                 if (request == _cloudRequest && this != null) { CloudLoading = false; Changed?.Invoke(); }
             }
         }
+        public void SelectVerificationMode(ActionVerificationMode mode)
+        {
+            if (Started) return;
+            verificationMode = mode;
+            Changed?.Invoke();
+        }
         public void Begin()
         {
-            if (Session == null) return;
+            if (Session == null || Started || _applicationPaused) return;
+            _cloudRequest++; CloudLoading = false;
+            _scanPending = false;
+            Cancel(); _supplyGuidance.Clear(); SupplyGuidanceStatus = null;
+            _runMode = verificationMode;
             Started = true; Paused = false;
             ReportPath = Path.Combine(Application.persistentDataPath, "ActionFlowReports", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_" + Session.RunId + ".json");
             _polling.Start(Time.realtimeSinceStartupAsDouble, Interval);
             Status = PhaseHint(); Save(); Changed?.Invoke();
         }
         float Interval => float.IsNaN(verificationInterval) || float.IsInfinity(verificationInterval) ? 1f : Mathf.Max(0.1f, verificationInterval);
-        bool HasImageChecks => Session != null && !Session.Completed &&
-            (Session.Phase == ActionCheckPhase.Applicability || Session.CurrentChecks.Length != 0);
+        bool HasImageChecks => Session != null && !Session.Completed && !Session.HasLatchedViolation &&
+            (Session.CheckingApplicability || Session.CurrentChecks.Length != 0);
         void Update()
         {
+            if (!Started)
+            {
+                if (_scanPending && CanFindItems) FindItems();
+                return;
+            }
+            if (Started && !Paused && !_applicationPaused && Session != null &&
+                Session.ExpireStaticCandidate(Time.realtimeSinceStartupAsDouble))
+            {
+                Status = PhaseHint();
+                Changed?.Invoke();
+            }
             if (Started && !Paused && !_applicationPaused && !InFlight && Session?.ShouldAutoAdvance(autoAdvance, autoSkipNotApplicable) == true)
             {
                 Next();
                 return;
             }
             UpdateRuleSampling();
-            if (autoLocateItems && CanFindItems && !Session.CanAdvance && _locatedAction != Session.RunId + ":" + Session.CurrentAction.action_id &&
-                new ActionObjectGuidance(Session.CurrentAction).HasNamedObjects)
-            {
-                FindItems();
-                return;
-            }
             if (!Started || Paused || _applicationPaused || !HasImageChecks || !autoVerify || Session.Applicability == ActionRequirementSession.NotApplicable)
             { _polling.Stop(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (!_polling.Running) _polling.Start(now, Interval);
-            if (_polling.TryConsumeTick(now, Interval, !InFlight)) VerifyNow();
+            if (Session.SplitMonitoring) DispatchLanes(now, false);
+            else if (_polling.TakeWhenFree(now, Interval, InFlight)) VerifyNow();
         }
 
         void EnsureRuleScope()
         {
             if (!Started || Paused || _applicationPaused || !NeedsRuleWindow)
             { if (_ruleFrames.ScopeId != null) ResetRuleFrames(); return; }
-            string prefix = Session.RunId + "/" + Session.CurrentAction.action_id + "/";
-            if (_ruleFrames.ScopeId != null && _ruleFrames.ScopeId.StartsWith(prefix, StringComparison.Ordinal)) return;
-            ResetRuleFrames(); _ruleFrames.Reset(prefix + Guid.NewGuid().ToString("N"));
+            if (_ruleFrames.ScopeId == Session.FrameScope) return;
+            ResetRuleFrames(); _ruleFrames.Reset(Session.FrameScope);
+            if (Session.SplitMonitoring)
+            {
+                var now = Time.realtimeSinceStartupAsDouble;
+                _jointCrop = new JointHandCrop();
+                _nextRuleFrameAt = now + RoiInterval;
+                _temporalPolling.Start(now, TemporalInterval);
+            }
             _historyCancellation = CancellationTokenSource.CreateLinkedTokenSource(destroyCancellationToken);
         }
 
@@ -198,15 +253,25 @@ namespace AHC.VR
         {
             _historyCancellation?.Cancel(); _historyCancellation?.Dispose(); _historyCancellation = null;
             _ruleFrames.Reset(null); _nextRuleFrameAt = 0; _ruleCaptureError = null;
+            _temporalPolling.Stop();
+            _jointCrop = null; _lastRoiSample = double.NegativeInfinity; _reportedGap = double.NaN;
+            _trackingMissing = _flushWhenReady = false;
         }
 
         void UpdateRuleSampling()
         {
             EnsureRuleScope();
             double now = Time.realtimeSinceStartupAsDouble;
-            if (_ruleFrames.ScopeId == null || _samplingHistory || now < _nextRuleFrameAt) return;
+            if (_ruleFrames.ScopeId == null || _samplingHistory || now < _nextRuleFrameAt ||
+                (Session.SplitMonitoring && Session.CanAdvance)) return;
             double interval = float.IsNaN(ruleFrameInterval) || float.IsInfinity(ruleFrameInterval) ? 1 : Math.Max(0.2, ruleFrameInterval);
-            _nextRuleFrameAt = now + interval;
+            if (_jointCrop != null)
+            {
+                // Anchor capture slots to avoid long-term Update jitter and skip missed slots.
+                _nextRuleFrameAt += RoiInterval;
+                if (_nextRuleFrameAt <= now) _nextRuleFrameAt = now + RoiInterval;
+            }
+            else _nextRuleFrameAt = now + interval;
             CaptureRuleFrame(_ruleFrames.ScopeId, _historyCancellation.Token);
         }
 
@@ -215,186 +280,289 @@ namespace AHC.VR
             _samplingHistory = true;
             try
             {
-                var frame = await CaptureSessionFrame(cancellation, history: true);
+                var crop = _jointCrop;
+                var frame = await CaptureSessionFrame(cancellation, history: true, crop: crop);
                 cancellation.ThrowIfCancellationRequested();
                 if (scope != _ruleFrames.ScopeId || !NeedsRuleWindow) return;
-                _ruleFrames.Add(Observation(frame, scope)); _ruleCaptureError = null;
+                if (crop != null)
+                {
+                    _lastRoiSample = frame.CapturedAtRealtime;
+                    if (frame.JointHandJpeg == null)
+                    {
+                        if (!_trackingMissing) Session.RecordWindowGap("Missing hand tracking or no bounded interaction crop.");
+                        _trackingMissing = true;
+                        _ruleCaptureError = "No visible hands and target.";
+                        return;
+                    }
+                    _trackingMissing = false;
+                }
+                _ruleFrames.Add(Observation(frame, scope, crop != null)); _ruleCaptureError = null;
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception e)
             {
                 if (scope == _ruleFrames.ScopeId && _ruleCaptureError != e.Message)
-                { _ruleCaptureError = e.Message; Debug.LogWarning("[ActionFlow] Recent-frame capture: " + e.Message, this); }
+                {
+                    Session.RecordWindowGap("Camera sample unavailable.");
+                    _ruleCaptureError = e.Message;
+                    Debug.LogWarning("[ActionFlow] Recent-frame capture: " + e.Message, this);
+                }
             }
             finally { _samplingHistory = false; if (this != null) Changed?.Invoke(); }
         }
 
-        async Task<CapturedFrame> CaptureSessionFrame(CancellationToken cancellation, bool history = false)
+        async Task<CapturedFrame> CaptureSessionFrame(CancellationToken cancellation, bool history = false, JointHandCrop crop = null)
         {
             await _cameraLock.WaitAsync(cancellation);
             try
             {
+                if (crop != null)
+                {
+                    if (RoiCapture == null || !RoiCapture.isActiveAndEnabled)
+                        throw new InvalidOperationException("Hand ROI capture is unavailable.");
+                    return await RoiCapture.CaptureAsync(cancellation, includeFullImage: false, jointCrop: crop);
+                }
                 int width = history ? Mathf.Clamp(ruleFrameMaxWidth, 160, 1280) : 0;
                 return RoiCapture != null && RoiCapture.isActiveAndEnabled
-                    ? await RoiCapture.CaptureAsync(cancellation, includeFullImage: true, fullImageMaxWidth: width, includeHandRois: !history)
+                    ? await RoiCapture.CaptureAsync(cancellation, includeFullImage: true, fullImageMaxWidth: width, includeHandRois: false)
                     : await CameraSource.CaptureFrameAsync(cancellation, width);
             }
             finally { _cameraLock.Release(); }
         }
 
-        ActionObservationFrame Observation(CapturedFrame frame, string scope) => new()
+        ActionObservationFrame Observation(CapturedFrame frame, string scope, bool crop = false) => new()
         { FrameId = "f" + Interlocked.Increment(ref _frameSequence), ScopeId = scope, CapturedAtUtc = frame.CapturedAtUtc,
-            CapturedAtRealtime = frame.CapturedAtRealtime, Jpeg = frame.Jpeg };
+            CapturedAtRealtime = frame.CapturedAtRealtime, Jpeg = crop ? frame.JointHandJpeg : frame.Jpeg,
+            VisibleHands = crop ? frame.VisibleHands : null };
 
-        public async void VerifyNow()
+        public void VerifyNow()
         {
             if (!Started || Paused || _applicationPaused || InFlight || !HasImageChecks || Session.Applicability == ActionRequirementSession.NotApplicable) return;
+            EnsureRuleScope();
+            if (Session.SplitMonitoring) DispatchLanes(Time.realtimeSinceStartupAsDouble, true);
+            else Verify(VerificationLane.Combined);
+        }
+
+        void DispatchLanes(double now, bool force)
+        {
+            if (!Session.SplitMonitoring || (!force && Session.CanAdvance)) return;
+            if (!_polling.Running) _polling.Start(now, Interval);
+            if (Session.HasTemporalChecks && !_temporalSending && !Session.TemporalBusy && !_samplingHistory)
+            {
+                bool final = Session.NeedsTemporalDrain && _lastRoiSample >= Session.CandidateTime.Value && !_flushWhenReady;
+                if (_lastRoiSample > Session.TemporalThrough && _temporalPolling.TakeWhenFree(now, TemporalInterval, false, force || final))
+                {
+                    var pending = _ruleFrames.Unchecked(now, Session.TemporalThrough, out bool expired);
+                    if (expired && Session.TemporalThrough != _reportedGap)
+                    {
+                        Session.RecordWindowGap("Hand samples expired before a temporal request could consume them.");
+                        _reportedGap = Session.TemporalThrough;
+                    }
+                    _flushWhenReady = final;
+                    if (pending.Length > 0) Verify(VerificationLane.Temporal, pending);
+                    else
+                    {
+                        Session.MissingHandWindow(_lastRoiSample);
+                        Status = Session.CanAdvance ? ReadyHint() : PhaseHint();
+                        Changed?.Invoke();
+                    }
+                }
+            }
+            // Pin a positive candidate for its final ROI response. A moving cursor would
+            // otherwise starve completion when static responses arrive more frequently.
+            if (Session.SplitMonitoring && Session.HasStaticChecks && !Session.NeedsTemporalDrain && (force || !Session.CanAdvance) &&
+                _polling.TakeWhenFree(now, Interval, _staticSending || Session.StaticBusy, force))
+                Verify(VerificationLane.Static);
+        }
+
+        async void Verify(VerificationLane lane, ActionObservationFrame[] samples = null)
+        {
             var session = Session; int generation = _generation;
             _cancellation ??= new CancellationTokenSource();
             var cancellation = _cancellation.Token;
-            var ticket = session.BeginVerification();
-            InFlight = true; Status = "Checking " + ticket.Phase + "…"; Changed?.Invoke();
+            bool temporal = lane == VerificationLane.Temporal;
+            var ticket = session.BeginVerification(PromptMode, lane);
+            if (temporal) _temporalSending = true;
+            else _staticSending = true;
+            Status = session.RecheckingResult ? "Rechecking the result in a new view…" : "Checking " + ticket.Phase + "…";
+            Changed?.Invoke();
             try
             {
-                // The verifier still receives the full image; hand crops are available separately for HOI.
                 EnsureRuleScope();
-                var frame = await CaptureSessionFrame(cancellation);
+                var frame = temporal ? null : await CaptureSessionFrame(cancellation);
                 cancellation.ThrowIfCancellationRequested();
-                var supplies = ActionSupplyChecks.Supplies(ticket);
-                // Sample against this frame's camera pose before waiting for model inference.
-                var geometry = supplies.Length > 0 ? _supplyGuidance.CaptureGeometry(frame) : null;
-                bool hasRules = ticket.Checks.Any(q => q.category == "error_compliance");
-                string scope = hasRules ? _ruleFrames.ScopeId : session.RunId + "/" + ticket.ActionId + "/current";
-                var current = Observation(frame, scope);
-                if (hasRules) _ruleFrames.Add(current);
-                var window = hasRules ? _ruleFrames.Snapshot(current.CapturedAtRealtime, Mathf.Clamp(maxRuleFrames, 2, 10)) : Array.Empty<ActionObservationFrame>();
+                var current = temporal ? samples.Last() : Observation(frame, ticket.FrameScope);
+                var window = samples ?? Array.Empty<ActionObservationFrame>();
+                if (!temporal && ticket.Checks.Any(q => q.UsesRecentFrames))
+                {
+                    _ruleFrames.Add(current);
+                    window = _ruleFrames.Snapshot(current.CapturedAtRealtime, Mathf.Clamp(maxRuleFrames, 2, 10), session.ObserveFrom);
+                }
                 string request = ActionVerificationProtocol.CreateRequest(session, ticket, current, window);
-                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, cancellation, localOnly ? "local" : null);
+                double sentAt = Time.realtimeSinceStartupAsDouble;
+                string channel = temporal ? "temporal" : lane == VerificationLane.Static ? "static" : null;
+                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, cancellation,
+                    localOnly ? "local" : null, lane: channel);
+                double roundTripMs = (Time.realtimeSinceStartupAsDouble - sentAt) * 1000;
                 cancellation.ThrowIfCancellationRequested();
                 if (generation != _generation || session != Session || !isActiveAndEnabled) return;
                 var reply = ActionVerificationProtocol.Parse(envelope);
+                double received = Time.realtimeSinceStartupAsDouble;
+                if (lane == VerificationLane.Static && received - ticket.CurrentFrameTime > ActionFrameWindow.DurationSeconds)
+                    throw new InvalidOperationException("Result view expired. Capturing a fresh image.");
+                session.ExpireStaticCandidate(received);
                 if (session.Accept(ticket, reply))
                 {
-                    _verificationWindows.Add(new { request_id = ticket.RequestId, action_id = ticket.ActionId, phase = ticket.Phase,
+                    if (temporal && session.TemporalThrough == ticket.CurrentFrameTime) _flushWhenReady = false;
+                    _verificationWindows.Add(new { request_id = ticket.RequestId, action_id = ticket.ActionId, attempt_id = ticket.AttemptId, phase = ticket.Phase,
+                        verification_mode = ticket.PromptMode.ToString(), reply.provider, reply.model,
+                        bridge_round_trip_ms = Math.Round(roundTripMs, 1),
+                        vqa_ids = ticket.Checks.Where(q => ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
+                        condition_ids = ticket.Checks.Where(q => !ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
+                        observed_statuses = ticket.Observations.ToDictionary(pair => pair.Key, pair => pair.Value.status),
+                        timing_recovery = ticket.TimingRecovery,
+                        recheck_ids = ticket.RecheckIds,
+                        correction_observations = ticket.Phase == nameof(ActionCheckPhase.NeedsCorrection)
+                            ? ticket.Observations.Values.ToArray() : null,
+                        timing_observations = ticket.Checks.Where(q => q.IsTiming || q.IsRecoveryProbe).Select(q => new {
+                            q.category, observation = session.Result(q.requirement_id) }).ToArray(),
+                        violation_observations = ticket.Checks.Where(q => q.IsViolationOnly).Select(q => new {
+                            q.condition, observation = ticket.Observations[q.requirement_id] }).ToArray(),
                         current_frame_id = current.FrameId, frames = window.Concat(new[] { current }).GroupBy(f => f.FrameId).Select(g => g.First())
                             .Select(f => new { frame_id = f.FrameId, captured_at_utc = f.CapturedAtUtc }).ToArray() });
-                    if (supplies.Length > 0)
-                    {
-                        ClearSupplyGuidance();
-                        if (reply.supply_boxes.Length > 0 && session.RequiredSupplies.All(q => session.Result(q.requirement_id)?.status == ActionRequirementSession.Yes))
-                        {
-                            var names = supplies.ToDictionary(q => q.requirement_id, q => q.object_query);
-                            _supplyGuidance.ShowActionGuidance(new DetectionResult { visual_type = "highlight",
-                                objects = reply.supply_boxes.Select(b => new DetectedObject { query = names[b.requirement_id],
-                                    label = names[b.requirement_id], found = true, box_2d = b.box_2d, role = "use" }).ToList() },
-                                geometry, new ActionObjectGuidance(session.CurrentAction));
-                            _supplyLocations = _supplyGuidance.Markers.Select(m => (object)new { item = m.Detection.query,
-                                m.Detection.box_2d, captured_at_utc = frame.CapturedAtUtc, depth_source = m.Box.depthSource,
-                                position = new[] { m.AnchorPoint.x, m.AnchorPoint.y, m.AnchorPoint.z } }).ToArray();
-                            bool approximate = _supplyGuidance.Markers.Any(m => m.Box.depthSource == "default_distance");
-                            SupplyGuidanceStatus = supplies.Length + " required item(s) located. " +
-                                (approximate ? "Depth unavailable for some items; their markers use an approximate distance." : "Markers show the captured item positions.");
-                            _supplyObservations.Add(new { run_id = session.RunId, action_id = ticket.ActionId,
-                                captured_at_utc = frame.CapturedAtUtc, provider = reply.provider, model = reply.model, items = _supplyLocations });
-                        }
-                    }
-                    if (session.CanAdvance || session.HasLatchedViolation) _supplyGuidance.HideArrow();
                     LastProvider = (reply.provider ?? "VLM") + " / " + reply.model;
-                    Status = session.HasLatchedViolation ? "A rule violation was recorded. Retry this action; a global violation requires a new run."
-                        : session.Applicability == ActionRequirementSession.NotApplicable ? PhaseHint()
-                        : session.CanAdvance ? "Current checks confirmed. Next is available; monitoring continues until you advance." : PhaseHint();
-                    if (supplies.Length > 0 || session.Applicability == ActionRequirementSession.NotApplicable) Save();
+                    LastPromptUse = ticket.PromptMode != ActionVerificationMode.AtomicVQA ? null :
+                        ticket.Checks.Length == 0 ? "Last check · applicability" :
+                        $"Last check · {ticket.QuestionCount}/{ticket.Checks.Length} used VQA";
+                    Status = session.CanAdvance && session.Applicability != ActionRequirementSession.NotApplicable
+                        ? ReadyHint() : PhaseHint();
+                    if (ticket.Revision != session.Revision || session.Applicability == ActionRequirementSession.NotApplicable) Save();
                 }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception e)
             {
-                if (generation == _generation && session == Session)
+                if (generation == _generation && session == Session && !session.HasLatchedViolation)
                 {
                     session.Fail(ticket, e.Message);
-                    if (ActionSupplyChecks.Supplies(ticket).Length > 0) ClearSupplyGuidance();
                     Status = "Check unavailable: " + e.Message + (localOnly ? " Select a local model in AHC > VLM Backend." : "");
                     Debug.LogWarning("[ActionFlow] " + Status, this);
                 }
             }
-            finally { InFlight = false; if (this != null) Changed?.Invoke(); }
+            finally
+            {
+                if (generation == _generation)
+                {
+                    if (temporal) _temporalSending = false;
+                    else _staticSending = false;
+                }
+                if (this != null) Changed?.Invoke();
+            }
         }
 
-        /// <summary>Refresh object cues without changing any execution result or phase.</summary>
+        void PrepareInventory()
+        {
+            Inventory = ActionSupplyChecks.Inventory(Session.Procedure);
+            _scanPending = scanSuppliesOnOpen && Inventory.Length > 0;
+        }
+
+        // All batches use the same image and depth grid. No result enters the action verifier.
         public async void FindItems()
         {
             if (!CanFindItems) return;
-            var session = Session; int generation = _generation;
-            var action = new ActionObjectGuidance(session.CurrentAction);
-            _locatedAction = session.RunId + ":" + action.ActionId; // one automatic attempt; a button can explicitly retry
+            _scanPending = false;
+            ClearSupplyGuidance();
+            var session = Session;
+            int generation = _generation;
             _cancellation ??= new CancellationTokenSource();
             var cancellation = _cancellation.Token;
-            InFlight = true; _locatingItems = true; SupplyGuidanceStatus = "Looking for this action's items and target… Keep the work area in view.";
-            _supplyGuidance.HideArrow();
+            _locatingItems = true;
+            SupplyGuidanceStatus = "Keep all supplies in view. Capturing one scene…";
             Changed?.Invoke();
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-                timeout.CancelAfter(TimeSpan.FromSeconds(_supplyGuidance.requestTimeoutSeconds));
-                var locating = timeout.Token;
-                var frame = await CaptureSessionFrame(locating);
-                locating.ThrowIfCancellationRequested();
+                var frame = await CaptureSessionFrame(cancellation);
+                cancellation.ThrowIfCancellationRequested();
                 var geometry = _supplyGuidance.CaptureGeometry(frame);
-                var step = new ProcedureStep { id = action.ActionId, title = session.CurrentStep.step_name, instruction = action.Instruction };
-                string request = DetectionProtocol.CreateRequest(new ProcedureRequirements { procedure_title = session.Procedure.procedure_title },
-                    step, action.Request, action.Names, frame.Jpeg, "project-backend", actionGuidance: true);
-                string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, locating, localOnly ? "local" : null);
-                locating.ThrowIfCancellationRequested();
-                if (generation != _generation || session != Session || !isActiveAndEnabled) return;
-                var result = _supplyGuidance.ShowActionGuidance(DetectionProtocol.Parse(envelope, strictBoxes: true), geometry, action);
-                if (session.CanAdvance || session.HasLatchedViolation) _supplyGuidance.HideArrow();
-                _supplyLocations = _supplyGuidance.Markers.Select(m => (object)new { item = m.Detection.query, role = m.Detection.role,
+                var matches = new List<DetectedObject>();
+                int examined = 0;
+                foreach (var names in ActionSupplyChecks.InventoryBatches(Inventory, DetectionProtocol.MaxObjects))
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    SupplyGuidanceStatus = $"Checking supplies {examined + 1}–{examined + names.Length} of {Inventory.Length}…";
+                    Changed?.Invoke();
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(_supplyGuidance.requestTimeoutSeconds));
+                    string request = DetectionProtocol.CreateInventoryRequest(session.Procedure.procedure_title, names, frame.Jpeg);
+                    string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, timeout.Token, localOnly ? "local" : null);
+                    cancellation.ThrowIfCancellationRequested();
+                    if (generation != _generation || Started || session != Session || !isActiveAndEnabled) return;
+                    var found = DetectionProtocol.InventoryMatches(DetectionProtocol.Parse(envelope, strictBoxes: true), names).ToArray();
+                    matches.AddRange(found);
+                    examined += names.Length;
+                    var provenance = ActionProcedureJson.Object(envelope);
+                    _supplyObservations.Add(new { run_id = session.RunId, kind = "preparation_inventory",
+                        captured_at_utc = frame.CapturedAtUtc, provider = (string)provenance["provider"], model = (string)provenance["model"],
+                        requested = names, items = found.Select(o => new { item = o.query, o.box_2d }).ToArray() });
+                }
+                _supplyGuidance.ShowBoxes(matches, geometry);
+                _supplyLocations = _supplyGuidance.Markers.Select(m => (object)new { item = m.Detection.query,
                     m.Detection.box_2d, captured_at_utc = frame.CapturedAtUtc, depth_source = m.Box.depthSource,
                     position = new[] { m.AnchorPoint.x, m.AnchorPoint.y, m.AnchorPoint.z } }).ToArray();
-                var provenance = ActionProcedureJson.Object(envelope);
-                _supplyObservations.Add(new { run_id = session.RunId, action_id = action.ActionId, kind = "spatial_guidance",
-                    captured_at_utc = frame.CapturedAtUtc, provider = (string)provenance["provider"], model = (string)provenance["model"],
-                    items = _supplyLocations, visual_type = result.visual_type, hint = result.hint, arrow_visible = _supplyGuidance.ArrowVisible });
-                bool approximate = _supplyGuidance.Markers.Any(m => m.Box.depthSource == "default_distance");
-                bool partial = action.Names.Any(name => !result.objects.Any(o => string.Equals(name, o.query, StringComparison.OrdinalIgnoreCase)));
-                SupplyGuidanceStatus = _supplyGuidance.Markers.Count == 0
-                    ? "No named items were clearly located. Keep them in view and select Find items again."
-                    : _supplyGuidance.Markers.Count + " object(s) marked. " + (_supplyGuidance.ArrowVisible ? "The arrow points from the item to its target. " : "") +
-                        (partial ? "Some items or targets are not clearly located. " : "") +
-                        (approximate ? "Some marker distances are approximate. " : "") + "Select Find items to update moved objects.";
-                Save();
+                var unresolved = Inventory.Except(matches.Select(o => o.query)).ToArray();
+                SupplyGuidanceStatus = $"Located {matches.Count} of {Inventory.Length}. " +
+                    (unresolved.Length == 0 ? "" : "Unconfirmed: " + string.Join(", ", unresolved) + ". ") +
+                    "Check the items yourself. Positions are approximate.";
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception e)
             {
-                if (generation == _generation && session == Session)
-                {
-                    SupplyGuidanceStatus = "Could not update object cues. Select Find items to retry. " + e.Message;
-                    Debug.LogWarning("[ActionFlow] Object guidance: " + e.Message, this);
-                }
+                if (generation != _generation || session != Session || Started) return;
+                SupplyGuidanceStatus = "Scan unavailable. Check the camera and bridge, then look again or begin manually.";
+                Debug.LogWarning("[ActionFlow] Preparation scan: " + e.Message, this);
             }
             finally
             {
-                InFlight = false; _locatingItems = false;
-                if (this != null)
-                {
-                    if (generation == _generation && Started && !Paused && !_applicationPaused)
-                        _polling.Start(Time.realtimeSinceStartupAsDouble, Interval);
-                    Changed?.Invoke();
-                }
+                if (generation == _generation) _locatingItems = false;
+                if (this != null) Changed?.Invoke();
             }
         }
-        string PhaseHint() => Session.HasLatchedViolation ? "A rule violation is recorded. Retry the Action; a global violation requires restarting the procedure."
+        string ReadyHint() => Session.HasViolationChecks
+            ? "Required checks confirmed. Next is available. Violation monitoring covers sampled views only."
+            : "Current checks confirmed. Next is available.";
+        string PhaseHint() => Session.HasGlobalViolation ? "This procedure is blocked. Only Restart procedure clears the block for a new run."
+            : Session.HasLatchedViolation ? "This attempt is blocked. Retry Action starts a new attempt and keeps the violation on record."
             : Session.Applicability == ActionRequirementSession.NotApplicable ? autoAdvance || autoSkipNotApplicable
                 ? "This Action does not apply. Skipping it automatically."
                 : "This Action does not apply. Select Skip Action to continue."
-            : Session.Phase == ActionCheckPhase.Applicability ? "Confirm whether this Action's condition applies. Unknown does not mean skip."
+            : Session.CheckingApplicability ? "Checking the action condition and preparation in the same view."
+            : Session.NeedsTemporalDrain ? "Result visible. Waiting for the remaining hand observations."
             : Session.Phase == ActionCheckPhase.Preconditions ? "Before starting the Action: waiting for its preconditions."
+            : Session.TimingRecovery && Session.Phase == ActionCheckPhase.Ready
+                ? "Start unclear. Checking for active work and possible errors. If you already began, select I started."
+            : Session.TimingRecovery && Session.ResultVisibleDuringRecovery
+                ? "Result visible. Still checking for a stop. If you stopped, select I stopped."
+            : Session.TimingRecovery ? "End unclear. Keep your hands and target in view. If you stopped, select I stopped."
+            : Session.Phase == ActionCheckPhase.Ready ? "Watching for the start. If the camera missed it, select I started."
+            : Session.Phase == ActionCheckPhase.InProgress && !Session.CheckingResult ? "Watching for the end. If the camera missed it, select I stopped."
+            : Session.RecheckingResult && Session.DisplayChecks.Any(q =>
+                Session.AssistanceFor(q.requirement_id) != null && Session.CanConfirmRequirement(q.requirement_id))
+                ? "New view unclear. Show the result again or confirm only what you can verify yourself."
+            : Session.RecheckingResult ? autoVerify
+                ? "Keep the result in view for automatic rechecking. Select Still working if the attempt is ongoing."
+                : "Show the result and select Recheck. Select Still working if the attempt is ongoing."
+            : Session.NeedsRuleConfirmation
+                ? "An execution rule was unclear during the attempt. Confirm it only if you witnessed it, or retry."
             : Session.CurrentAction.manual_completion_required ? "This Action has no reliable single-image completion check. Perform it and use Confirm Action completed."
-            : "Perform the Action. Current visible results and spatial rules are checked together. Unknown does not pass.";
+            : Session.AfterEnd ? "Checking the result in a new view. Select Still working if the attempt has not ended."
+            : Session.CheckingResult && Session.DisplayChecks.FirstOrDefault(q => q.category == "postcondition" &&
+                Session.Result(q.requirement_id)?.status == ActionRequirementSession.No) is ActiveActionCheck pending
+                ? "Result still pending · " + pending.condition
+            : Session.HasViolationChecks ? "Monitoring the visible result and watching for reviewed events in recent views."
+            : "Perform the Action. Keep the result and any hand activity in view.";
         void Cancel()
         {
-            if (_locatingItems) SupplyGuidanceStatus = "Object search stopped. Select Find items to update the locations.";
+            _staticSending = _temporalSending = _locatingItems = false;
             _generation++; _cancellation?.Cancel(); _cancellation?.Dispose(); _cancellation = new CancellationTokenSource();
             Session?.Invalidate();
         }
@@ -402,21 +570,19 @@ namespace AHC.VR
         {
             if (_supplyGuidance != null) _supplyGuidance.Clear();
             SupplyGuidanceStatus = null; _supplyLocations = Array.Empty<object>();
-            _locatedAction = null;
         }
         public void Confirm(string id, bool notApplicable = false)
         {
-            Cancel(); Session.Confirm(id, notApplicable);
-            if (Session.CanAdvance || Session.HasLatchedViolation) _supplyGuidance.HideArrow();
-            Status = PhaseHint(); Save(); Changed?.Invoke();
+            if (Paused || _applicationPaused || Session == null || !Session.CanConfirmRequirement(id)) return;
+            Cancel(); Session.Confirm(id, notApplicable, Time.realtimeSinceStartupAsDouble);
+            Status = Session.CanAdvance ? ReadyHint() : PhaseHint(); Save(); Changed?.Invoke();
         }
         public void ConfirmApplicability(bool applies)
         { Cancel(); Session.ConfirmApplicability(applies); Status = PhaseHint(); Save(); Changed?.Invoke(); }
         public void ConfirmActionCompletion()
         {
-            if (Paused || _applicationPaused || Session == null) return;
-            Cancel(); Session.ConfirmActionCompletion();
-            if (Session.CanAdvance) _supplyGuidance.HideArrow();
+            if (Paused || _applicationPaused || Session == null || Session.HasLatchedViolation || Session.PendingViolationCheck) return;
+            Cancel(); Session.ConfirmActionCompletion(Time.realtimeSinceStartupAsDouble);
             Status = Session.CanAdvance ? "Action completed by operator confirmation. Next is available." : PhaseHint();
             Save(); Changed?.Invoke();
         }
@@ -424,23 +590,31 @@ namespace AHC.VR
         {
             if (Session == null || !Session.CanAdvance || Paused) return;
             var skipped = Session.Applicability == ActionRequirementSession.NotApplicable ? Session.CurrentAction : null;
-            Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session.Advance();
+            Cancel(); ResetRuleFrames(); Session.Advance();
             SkippedActionNotice = skipped == null ? null : $"Skipped {skipped.action_id}: {skipped.instruction} — its condition does not apply.";
             Status = Session.Completed ? "All Actions finished. Session saved." : PhaseHint();
             _polling.Start(Time.realtimeSinceStartupAsDouble, Interval); Save(); Changed?.Invoke();
         }
         public void Retry()
-        { Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session.RetryCurrentAction(); SkippedActionNotice = null; Status = PhaseHint(); Save(); Changed?.Invoke(); }
+        { Cancel(); ResetRuleFrames(); Session.RetryCurrentAction(); SkippedActionNotice = null; Status = PhaseHint(); Save(); Changed?.Invoke(); }
+        public void ResumeAttempt()
+        {
+            if (Paused || _applicationPaused || Session?.CanResumeAttempt != true) return;
+            Cancel(); ResetRuleFrames(); Session.ResumeAttempt(); Status = PhaseHint(); Save(); Changed?.Invoke();
+        }
         public void SelectConditionalAction(string id)
-        { Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session.SelectConditionalAction(id); SkippedActionNotice = null; Status = PhaseHint(); Save(); Changed?.Invoke(); }
+        { Cancel(); ResetRuleFrames(); Session.SelectConditionalAction(id); SkippedActionNotice = null; Status = PhaseHint(); Save(); Changed?.Invoke(); }
         public void Restart()
         {
-            Save(); Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session.Restart(); Started = false; Paused = false; ReportPath = null; SkippedActionNotice = null; _polling.Stop(); Status = "New run ready."; Changed?.Invoke();
+            Save(); Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Session.Restart(); Started = false; Paused = false;
+            LastPromptUse = LastProvider = null;
+            ReportPath = null; SkippedActionNotice = null; _polling.Stop(); Status = "New run ready.";
             _supplyObservations.Clear(); _verificationWindows.Clear();
+            PrepareInventory(); Changed?.Invoke();
             if (loadFromCloud && PlanSource != null && PlanSource.StartsWith("Cloud")) ReloadFromCloud(); // pick up the nurse's latest edits
         }
         public void TogglePause()
-        { Cancel(); ResetRuleFrames(); ClearSupplyGuidance(); Paused = !Paused; if (Paused) Session.RefreshAfterPause(); _polling.Stop(); Status = Paused ? "Paused." : PhaseHint(); Changed?.Invoke(); }
+        { Cancel(); ResetRuleFrames(); Paused = !Paused; if (Paused) Session.RefreshAfterPause(); _polling.Stop(); Status = Paused ? "Paused." : PhaseHint(); Changed?.Invoke(); }
         public void ToggleAutoAdvance() { autoAdvance = !autoAdvance; Changed?.Invoke(); }
         public void Save()
         {
@@ -449,13 +623,16 @@ namespace AHC.VR
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(ReportPath));
                 File.WriteAllText(ReportPath, ActionProcedureJson.Serialize(new { procedure = Session.Procedure, plan_source = PlanSource,
-                    run_id = Session.RunId, phase = Session.Phase.ToString(), current_action_id = Session.CurrentAction.action_id,
+                    verification_mode = PromptMode.ToString(),
+                    run_id = Session.RunId, attempt_id = Session.AttemptId, phase = Session.Phase.ToString(), current_action_id = Session.CurrentAction.action_id,
                     manual_completion_confirmed = Session.ActionCompletionConfirmed,
                     provider = LastProvider, history = Session.History.Where(h => h.run_id == Session.RunId).ToArray(),
-                    required_supplies = Session.RequiredSupplies, supply_locations = _supplyLocations,
+                    inventory = Inventory, required_supplies = Session.RequiredSupplies, supply_locations = _supplyLocations,
                     supply_observations = _supplyObservations.ToArray(),
                     verification_windows = _verificationWindows.ToArray(), auto_advance = autoAdvance,
-                    current_results = Session.CurrentChecks.Select(q => new { q.requirement_id, q.category, q.condition,
+                    active_assistance = Session.AssistanceChecks.Select(q => new { q.requirement_id, q.category, q.condition, q.is_global,
+                            trigger = Session.AssistanceFor(q.requirement_id) }).ToArray(),
+                    current_results = Session.DisplayChecks.Select(q => new { q.requirement_id, q.category, q.condition,
                         result = Session.Result(q.requirement_id), human_confirmed = Session.IsHumanConfirmed(q.requirement_id) }).ToArray() }));
             }
             catch (IOException e) { Debug.LogWarning("[ActionFlow] Could not save session: " + e.Message, this); }

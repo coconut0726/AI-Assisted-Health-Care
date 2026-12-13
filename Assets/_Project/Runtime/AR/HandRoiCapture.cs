@@ -39,7 +39,7 @@ namespace HomeCare.AR
 
         /// <summary>Serializes camera requests. A future HOI caller can set includeFullImage=false to encode only the crops.</summary>
         public async Task<CapturedFrame> CaptureAsync(CancellationToken cancellation, bool includeFullImage = true,
-            int fullImageMaxWidth = 0, bool includeHandRois = true)
+            int fullImageMaxWidth = 0, bool includeHandRois = true, JointHandCrop jointCrop = null)
         {
             if (!isActiveAndEnabled || _lifetime == null) throw new InvalidOperationException("Hand ROI capture is disabled.");
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _lifetime.Token, destroyCancellationToken);
@@ -48,11 +48,13 @@ namespace HomeCare.AR
             IsCapturing = true;
             try
             {
+                var options = includeHandRois ? (settings ?? new HandRoiSettings()).Snapshot() : null;
+                if (options != null) options.JointCrop = jointCrop;
                 var frame = await GetComponent<AfterStepCamera>().CaptureFrameAsync(linked.Token,
                     includeHandRois ? GetComponent<HandTracking>() : null,
-                    includeHandRois ? (settings ?? new HandRoiSettings()).Snapshot() : null, includeFullImage, fullImageMaxWidth);
+                    options, includeFullImage, fullImageMaxWidth);
                 linked.Token.ThrowIfCancellationRequested();
-                if (includeHandRois) { LastFrame = frame; LastError = null; }
+                if (includeHandRois && jointCrop == null) { LastFrame = frame; LastError = null; }
                 return frame;
             }
             finally { IsCapturing = false; }

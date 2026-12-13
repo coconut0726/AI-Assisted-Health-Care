@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
 import { CONDITION_COLOR } from '@/features/CarePlan';
 import { PlanStatus } from '@/features/status';
 import {
+  editAttemptView,
   findAction,
   newCriterion,
   newId,
@@ -12,7 +13,8 @@ import {
   reviewedCriterion,
   reviewedRequirement,
 } from '@/model/plan';
-import type { ActionErrorCriterion, ActionProcedure, ActionRequirement, ProcedureAction } from '@/model/types';
+import type { ActionErrorCriterion, ActionProcedure, ActionRequirement, AttemptCondition, ProcedureAction, ProcessReview } from '@/model/types';
+import { resetQuestionReview } from '@/model/visualQuestions';
 import { usePlan } from '@/store/PlanStore';
 import { ActionBar, Banner, Body, Button, goBack, Label, LinkText, Nav, Screen, T } from '@/ui/components';
 import { confirm, notify } from '@/ui/dialogs';
@@ -50,11 +52,26 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
   const [pre, setPre] = useState<Item<ActionRequirement>[]>(() => action.preconditions.map((q) => ({ key: key(), orig: q, text: q.condition })));
   const [post, setPost] = useState<Item<ActionRequirement>[]>(() => action.postconditions.map((q) => ({ key: key(), orig: q, text: q.condition })));
   const [err, setErr] = useState<Item<ActionErrorCriterion>[]>(() => action.error_criteria.map((e) => ({ key: key(), orig: e, text: e.compliance_condition })));
+  const [reviews, setReviews] = useState(() => (action.process_reviews ?? []).map((item) => ({ key: key(), item })));
+  const [attempts, setAttempts] = useState<AttemptCondition[]>(action.attempt_conditions ?? []);
   const [manual, setManual] = useState(action.manual_completion_required);
   const [onlyIf, setOnlyIf] = useState<string | null>(action.applicability_condition.trim() ? action.applicability_condition : null);
   const [saving, setSaving] = useState(false);
 
   const quote = useMemo(() => action.original_text.trim(), [action.original_text]);
+
+  const changeReview = (id: string, patch: Partial<Pick<ProcessReview, 'description' | 'mode' | 'reviewed'>>) => {
+    setReviews((rows) => rows.map((row) => {
+      if (row.key !== id) return row;
+      const item = { ...row.item, reviewed: false, ...patch };
+      if (item.mode === 'manual_confirmation') {
+        delete item.error_assistance;
+        delete item.vqa_question;
+        delete item.vqa_reviewed;
+      }
+      return { ...row, item: patch.description === undefined ? item : resetQuestionReview(item) };
+    }));
+  };
 
   const setManualChecked = (on: boolean) => {
     if (!on) {
@@ -108,6 +125,21 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
         .filter((i) => i.text)
         .map((i) => (i.orig ? reviewedCriterion(i.orig, i.text) : newCriterion(id(`${action.action_id}_E`), i.text))),
     };
+    if (action.process_reviews || reviews.length) {
+      next.process_reviews = reviews.map(({ item }) => ({ ...item, description: item.description.trim() }));
+    }
+    if (attempts.length) {
+      next.attempt_conditions = attempts.map((item) => ({ ...item, earlier: item.earlier.trim(), later: item.later.trim() }));
+    } else {
+      delete next.attempt_conditions;
+    }
+    if (next.instruction !== action.instruction || next.applicability_condition !== action.applicability_condition) {
+      next.preconditions = next.preconditions.map(resetQuestionReview);
+      next.postconditions = next.postconditions.map(resetQuestionReview);
+      next.error_criteria = next.error_criteria.map(resetQuestionReview);
+      if (next.attempt_conditions) next.attempt_conditions = next.attempt_conditions.map(resetQuestionReview);
+      if (next.process_reviews) next.process_reviews = next.process_reviews.map(resetQuestionReview);
+    }
     const s = draft.steps[stepIndex];
     s.actions = s.actions.map((a) => (a.action_id === action.action_id ? next : a));
     return draft;
@@ -145,7 +177,11 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
 
           <View style={styles.field}>
             <Label>What to do</Label>
-            <Input value={instruction} onChangeText={setInstruction} placeholder="What the caregiver does" />
+            <Input value={instruction} onChangeText={(text) => {
+              setInstruction(text);
+              setAttempts((items) => items.map((item) => ({ ...item, reviewed: false })));
+              setReviews((rows) => rows.map((row) => ({ ...row, item: { ...row.item, reviewed: false } })));
+            }} placeholder="What the caregiver does" />
           </View>
 
           <ItemList
@@ -156,6 +192,8 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
             addLabel="+ Add a check before"
             placeholder="Something that must be true first"
           />
+
+          {!!action.attempt_conditions?.length && <AttemptTiming items={attempts} setItems={setAttempts} source={action.original_text} />}
 
           {manual ? (
             <View style={styles.field}>
@@ -182,6 +220,45 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
             addLabel="+ Add a watch-out"
             placeholder="What must not go wrong"
           />
+
+          <View style={styles.field}>
+            <Label>Process review</Label>
+            {reviews.length > 0 && (
+              <Note tone="info">Reviewed visible violations enable headset alerts and block progression when observed. Human confirmation notes stay in the plan.</Note>
+            )}
+            {reviews.map(({ key: id, item }) => {
+              const visible = item.mode === 'violation_only';
+              return (
+                <View key={id} style={styles.review}>
+                  <T size={13} c={color.muted}>
+                    {item.source === 'expert_prior' ? 'Nurse note' : 'Instruction'} · “{item.source_reference}”
+                  </T>
+                  <Label c={visible ? CONDITION_COLOR.watch : color.lav}>
+                    {visible ? 'Visible violation only' : 'Needs human confirmation'}
+                  </Label>
+                  <Input
+                    value={item.description}
+                    placeholder={visible ? 'What would visibly go wrong?' : 'What must a person confirm?'}
+                    onChangeText={(description) => changeReview(id, { description })}
+                    onRemove={() => setReviews(reviews.filter((row) => row.key !== id))}
+                  />
+                  <LinkText onPress={() => changeReview(id, { mode: visible ? 'manual_confirmation' : 'violation_only' })}>
+                    {visible ? 'Change to human confirmation' : 'Change to visible violation only'}
+                  </LinkText>
+                  <View style={styles.reviewStatus}>
+                    <T size={13} style={{ flex: 1 }}>{visible ? 'Reviewed · enable violation detection' : 'I reviewed this confirmation note'}</T>
+                    <Switch value={!!item.reviewed} onChange={(reviewed) => changeReview(id, { reviewed })}
+                      label={visible ? 'Reviewed and enabled violation detection' : 'Reviewed confirmation note'} />
+                  </View>
+                </View>
+              );
+            })}
+            <LinkText onPress={() => setReviews([...reviews, { key: key(), item: {
+              mode: 'manual_confirmation', description: '', source: 'explicit_instruction', source_reference: action.original_text, reviewed: false,
+            } }])}>
+              + Add process review from this action
+            </LinkText>
+          </View>
 
           <View style={styles.toggle}>
             <View style={{ flex: 1, gap: 2 }}>
@@ -212,6 +289,55 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
         </ActionBar>
       </KeyboardAvoidingView>
     </Screen>
+  );
+}
+
+function AttemptTiming({ items, setItems, source }: {
+  items: AttemptCondition[];
+  setItems: (items: AttemptCondition[]) => void;
+  source: string;
+}) {
+  return (
+    <View style={styles.field}>
+      <Label>Attempt timing (optional)</Label>
+      {items.length > 0 && (
+        <Note tone="info">Review a cue to enable it on the headset. A separate result check is still required after the attempt stops.</Note>
+      )}
+      {(['initiation', 'end'] as const).map((kind) => {
+        const cue = items.find((item) => item.kind === kind);
+        const title = kind === 'initiation' ? 'Initiation' : 'End';
+        if (!cue) return (
+          <LinkText key={kind} onPress={() => setItems([...items, {
+            kind, earlier: '', later: '', source: 'explicit_instruction', source_reference: source, reviewed: false,
+          }])}>
+            {kind === 'initiation' ? '+ Add initiation condition' : '+ Add end condition'}
+          </LinkText>
+        );
+        const update = (value: AttemptCondition) => setItems(items.map((item) => item.kind === kind ? value : item));
+        return (
+          <View key={kind} style={styles.review}>
+            <View style={styles.reviewStatus}>
+              <Label>{title}</Label>
+              <LinkText onPress={() => setItems(items.filter((item) => item.kind !== kind))}>Remove</LinkText>
+            </View>
+            <T size={14}>{kind === 'initiation' ? 'What shows the person has begun this action?' : 'What shows the person has stopped this attempt?'}</T>
+            <T size={13} c={color.muted}>
+              {cue.source === 'expert_prior' ? 'Nurse note' : 'Instruction'} · “{cue.source_reference}”
+            </T>
+            <Label>Earlier view</Label>
+            <Input value={cue.earlier} onChangeText={(text) => update(editAttemptView(cue, 'earlier', text))}
+              accessibilityLabel={title + ' earlier view'} placeholder="What is visible first?" />
+            <Label>Later view</Label>
+            <Input value={cue.later} onChangeText={(text) => update(editAttemptView(cue, 'later', text))}
+              accessibilityLabel={title + ' later view'} placeholder="What changes in the interaction?" />
+            <View style={styles.reviewStatus}>
+              <T size={13} style={{ flex: 1 }}>I reviewed this change between views</T>
+              <Switch value={!!cue.reviewed} onChange={(reviewed) => update({ ...cue, reviewed })} label={'Reviewed ' + kind + ' condition'} />
+            </View>
+          </View>
+        );
+      })}
+    </View>
   );
 }
 
@@ -264,5 +390,7 @@ function ItemList<O extends { requires_expert_review: boolean }>({
 const styles = StyleSheet.create({
   source: { backgroundColor: color.seg, borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10, gap: 4 },
   field: { gap: 6 },
+  review: { backgroundColor: color.surface, borderRadius: 16, padding: 12, gap: 10 },
+  reviewStatus: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: color.surface, borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
 });

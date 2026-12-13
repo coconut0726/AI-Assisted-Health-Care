@@ -174,7 +174,7 @@ if ($Provider -eq 'ollama') {
 import os, pathlib, subprocess, sys
 executable, cwd, host, models, logs = sys.argv[1:]
 environment = dict(os.environ, OLLAMA_HOST=host, OLLAMA_MODELS=models,
-                   OLLAMA_NO_CLOUD='1', OLLAMA_NUM_PARALLEL='1')
+                   OLLAMA_NO_CLOUD='1', OLLAMA_NUM_PARALLEL=os.environ.get('OLLAMA_NUM_PARALLEL', '2'))
 environment.pop('GEMINI_API_KEY', None)
 with open(pathlib.Path(logs) / 'ollama.out.log', 'ab') as output, open(pathlib.Path(logs) / 'ollama.err.log', 'ab') as errors:
     process = subprocess.Popen([executable, 'serve'], cwd=cwd, env=environment,

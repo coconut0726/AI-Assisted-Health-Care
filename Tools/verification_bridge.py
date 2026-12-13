@@ -164,6 +164,8 @@ class BackendRouter:
         self.ollama_factory = ollama_factory
         self.molmo_factory = molmo_factory
         self._molmo = None
+        # HF generate and lazy model initialization share mutable model/processor state.
+        self._molmo_lock = threading.Lock()
         self._route = ("ollama", {}, api_key)
         self.configure(provider or config.get("provider", "ollama"), config, require_key=False)
 
@@ -198,9 +200,10 @@ class BackendRouter:
         if snapshot["provider"] == "ollama":
             return self.ollama_factory(snapshot["config"])(body, "")
         if snapshot["provider"] == "molmo2":
-            if self._molmo is None:
-                self._molmo = self.molmo_factory(snapshot["config"])
-            return self._molmo(body, "")
+            with self._molmo_lock:
+                if self._molmo is None:
+                    self._molmo = self.molmo_factory(snapshot["config"])
+                return self._molmo(body, "")
         payload = json.loads(body)
         if snapshot["model"]:
             payload["model"] = snapshot["model"]
@@ -214,9 +217,26 @@ class BackendRouter:
 
 def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="gemini", model=None,
                   backend=None, control_token=None, instance_id=None):
-    active_request = threading.BoundedSemaphore(1)
-    busy = threading.Event()
+    # Unlabelled clients and management operations remain exclusive. Admission, provider
+    # changes and shutdown are mutually exclusive even when two workers finish out of order.
+    gate = threading.Lock()
+    active = set()
     stopping = threading.Event()
+
+    def reserve(lane):
+        with gate:
+            if stopping.is_set() or lane in active or "exclusive" in active or (lane == "exclusive" and active):
+                return False
+            active.add(lane)
+            return True
+
+    def release(lane):
+        with gate:
+            active.remove(lane)
+
+    def active_lanes():
+        with gate:
+            return sorted(active)
 
     def route_snapshot():
         return backend.snapshot() if backend else {"provider": provider, "model": model, "api_key": api_key}
@@ -245,11 +265,14 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
         def do_GET(self):
             if self.path == "/health":
                 route = route_snapshot()
+                lanes = active_lanes()
                 self.reply(200, {"ok": True, "provider": route["provider"], "model": route["model"],
-                                 "bridge_version": 2,
+                                 "bridge_version": 3,
                                  "cpu_only": route["provider"] in LOCAL_PROVIDERS and route.get("config", {}).get("num_gpu") == 0,
                                  "key_configured": bool(route["api_key"]) if route["provider"] == "gemini" else False,
-                                 "gemini_key_configured": bool(route["api_key"]), "busy": busy.is_set(),
+                                 "gemini_key_configured": bool(route["api_key"]), "busy": bool(lanes),
+                                 "verification_lanes": ["static", "temporal"], "active_lanes": lanes,
+                                 "serialized_generation": route["provider"] == "molmo2",
                                  "instance_id": instance_id, "managed": bool(control_token and backend)})
             else:
                 self.reply(404, {"error": "Not found"})
@@ -271,11 +294,14 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             if stopping.is_set():
                 self.reply(503, {"error": "Bridge is stopping"})
                 return
-            if not active_request.acquire(blocking=False):
+            lane = self.headers.get("X-HomeCare-Lane", "exclusive")
+            if lane not in ("static", "temporal", "exclusive"):
+                self.reply(400, {"error": "Unknown verification lane"})
+                return
+            if not reserve(lane):
                 self.reply(429, {"error": "A verification is already in progress"})
                 return
             try:
-                busy.set()
                 route = route_snapshot()
                 request_provider = route["provider"]
                 expected_provider = self.headers.get("X-HomeCare-Provider")
@@ -322,8 +348,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             except (OSError, urllib.error.URLError):
                 self.reply(502, {"error": request_provider + " could not be reached or timed out"})
             finally:
-                busy.clear()
-                active_request.release()
+                release(lane)
 
         def manage(self):
             # A per-instance token in the project's ignored UserSettings directory lets
@@ -336,7 +361,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             if stopping.is_set():
                 self.reply(503, {"error": "Bridge is stopping; try again after it closes"})
                 return
-            if not active_request.acquire(blocking=False):
+            if not reserve("exclusive"):
                 self.reply(409, {"error": "Wait for the current request to finish before switching"})
                 return
             try:
@@ -355,7 +380,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             except (ValueError, UnicodeError, AttributeError) as error:
                 self.reply(400, {"error": str(error)})
             finally:
-                active_request.release()
+                release("exclusive")
 
     return ThreadingHTTPServer((host, port), Handler)
 

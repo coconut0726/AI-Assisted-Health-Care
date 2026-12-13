@@ -16,6 +16,15 @@ namespace HomeCare.Procedures
 
         public void Stop() => Running = false;
 
+        // Independent lanes skip busy ticks but can take a fresh capture immediately after
+        // an overrun. Never advance a deadline while waiting for the other GPU work.
+        public bool TakeWhenFree(double now, double interval, bool busy, bool force = false)
+        {
+            if (!Running || busy || (!force && now < NextDue)) return false;
+            NextDue = now + CheckedInterval(interval);
+            return true;
+        }
+
         public bool TryConsumeTick(double now, double interval, bool canVerify)
         {
             if (!Running || now < NextDue) return false;

@@ -8,7 +8,20 @@ export type RequirementSource = 'explicit_instruction' | 'graph_dependency' | 'e
 
 export type ErrorType = 'wrong_object' | 'spatial_error' | 'technique_error' | 'measurement_error' | 'timing_parameter_error';
 
-export interface ActionRequirement {
+/** Question wording has no effect on the current headset or the underlying check's review. */
+export interface VisualQuestion {
+  error_assistance?: {
+    error: string;
+    correction: string;
+    recovery_type: 'correct_and_recheck' | 'retry_action' | 'human_confirmation';
+    source_reference: string;
+    reviewed?: boolean;
+  };
+  vqa_question?: string;
+  vqa_reviewed?: boolean;
+}
+
+export interface ActionRequirement extends VisualQuestion {
   requirement_id: string;
   condition: string;
   source: RequirementSource;
@@ -16,7 +29,7 @@ export interface ActionRequirement {
   requires_expert_review: boolean;
 }
 
-export interface ActionErrorCriterion {
+export interface ActionErrorCriterion extends VisualQuestion {
   criterion_id: string;
   /** Empty while the server's AI has not filled it in yet (nurse-added "Watch out" items). */
   error_type: ErrorType | '';
@@ -36,6 +49,25 @@ export interface ConditionalActionDependency {
   condition: string;
 }
 
+/** Optional cue for the start or end of an attempt. Review status applies to the wording. */
+export interface AttemptCondition extends VisualQuestion {
+  kind: 'initiation' | 'end';
+  earlier: string;
+  later: string;
+  source: 'explicit_instruction' | 'expert_prior';
+  source_reference: string;
+  reviewed: boolean;
+}
+
+/** Reviewed violation_only items can block an attempt. They never certify completion. */
+export interface ProcessReview extends VisualQuestion {
+  mode: 'violation_only' | 'manual_confirmation';
+  description: string;
+  source: 'explicit_instruction' | 'expert_prior';
+  source_reference: string;
+  reviewed: boolean;
+}
+
 export interface ProcedureAction {
   action_id: string;
   instruction: string;
@@ -53,6 +85,8 @@ export interface ProcedureAction {
   preconditions: ActionRequirement[];
   postconditions: ActionRequirement[];
   error_criteria: ActionErrorCriterion[];
+  attempt_conditions?: AttemptCondition[];
+  process_reviews?: ProcessReview[];
   /** Mobile: this action is the "Call the nurse if" card on Safety Rules. Set by the server. */
   notify_nurse?: boolean;
 }

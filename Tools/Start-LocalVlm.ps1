@@ -47,6 +47,9 @@ $health = $null
 try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2 } catch {}
 $modelName = if ($Provider -eq 'gemini') { [string]$config.gemini_model } elseif ($Provider -eq 'molmo2') { [string]$config.molmo2_model } else { [string]$config.model }
 if ($health) {
+    if ($health.bridge_version -ne 3) {
+        throw 'The running bridge does not support this version of dual verification. Restart it in AHC > VLM Backend.'
+    }
     $cpuOnly = $config.PSObject.Properties.Name -contains 'num_gpu' -and $config.num_gpu -eq 0
     if ($health.provider -ne $Provider -or $health.model -ne $modelName -or
         ($Provider -ne 'gemini' -and [bool]$health.cpu_only -ne $cpuOnly)) {

@@ -58,6 +58,14 @@ export function ActionCard({ action, onPress }: { action: ProcedureAction; onPre
   const tags: { label: string; tone: 'lav' | 'neutral' }[] = [];
   if (action.applicability_condition.trim()) tags.push({ label: `Only if ${action.applicability_condition.trim()}`, tone: 'lav' });
   if (action.manual_completion_required) tags.push({ label: 'Caregiver confirms', tone: 'neutral' });
+  if (onPress && action.attempt_conditions?.length) {
+    const pending = action.attempt_conditions.some((item) => !item.reviewed);
+    tags.push({ label: pending ? 'Review attempt timing' : 'Timing reviewed', tone: pending ? 'lav' : 'neutral' });
+  }
+  if (onPress && action.process_reviews?.length) {
+    const pending = action.process_reviews.filter((item) => !item.reviewed).length;
+    tags.push({ label: pending ? `${pending} pending process review` : 'Process reviewed', tone: pending ? 'lav' : 'neutral' });
+  }
   const body = (
     <>
       <View style={styles.row}>

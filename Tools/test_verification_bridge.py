@@ -220,6 +220,21 @@ class BackendSwitchTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini", "X-HomeCare-Model": "gemini-test"})[0], 200)
 
+    def test_detection_can_ask_for_gemini_while_checks_stay_local(self):
+        self.router.configure("ollama", self.config, "fake-session-key", require_key=False)
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "gemini"})[0], 200)
+        self.assertEqual(self.calls[-1][0], "gemini")
+        self.assertEqual(self.calls[-1][1]["model"], "gemini-test")
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "ollama"})[0], 200)
+        self.assertEqual(self.calls[-1][0], "ollama")
+        self.assertEqual(self.request()[0], 200)
+        self.assertEqual(self.calls[-1][0], "ollama")
+
+    def test_detection_gemini_request_without_a_key_fails_clearly(self):
+        status, answer = self.request(headers={"X-HomeCare-Provider": "gemini"})
+        self.assertEqual(status, 503)
+        self.assertFalse(any(call[0] == "gemini" for call in self.calls))
+
     def test_health_does_not_disclose_api_or_control_keys(self):
         self.configure("gemini", "fake-session-key")
         _, health = self.request("/health")

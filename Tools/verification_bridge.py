@@ -127,6 +127,16 @@ def make_ollama_forward(config, open_url=urllib.request.urlopen):
     return forward
 
 
+def log_timing(status, wall, timings, provider=None):
+    """One line per check: how long the model took. No prompts, images or answers."""
+    parts = [time.strftime("%H:%M:%S"), f"[verify] {provider or '-'} status={status}", f"wall={wall:.2f}s"]
+    if isinstance(timings, dict):
+        for key in ("total_duration", "load_duration", "prompt_eval_duration", "eval_duration"):
+            if isinstance(timings.get(key), (int, float)):
+                parts.append(f"{key.replace('_duration', '')}={timings[key] / 1e9:.2f}s")
+    print(" ".join(parts), flush=True)
+
+
 def forward_to_gemini(body, api_key):
     request = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
         "Content-Type": "application/json", "x-goog-api-key": api_key,
@@ -165,6 +175,11 @@ class BackendRouter:
         return {"provider": provider, "config": config, "api_key": key,
                 "model": config.get("model") if provider == "ollama" else config.get("gemini_model")}
 
+    def gemini_snapshot(self):
+        """Gemini for one request on an otherwise local route: item detection asks for it explicitly."""
+        _, config, key = self._route
+        return {"provider": "gemini", "config": config, "api_key": key, "model": config.get("gemini_model")}
+
     def forward(self, body, snapshot):
         if snapshot["provider"] == "ollama":
             return self.ollama_factory(snapshot["config"])(body, "")
@@ -198,6 +213,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             pass
 
         def reply(self, status, payload):
+            self._status = status
             body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
             try:
                 self.send_response(status)
@@ -240,10 +256,22 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             if not active_request.acquire(blocking=False):
                 self.reply(429, {"error": "A verification is already in progress"})
                 return
+            started = time.monotonic()
+            self._status = None
+            self._timings = None
+            self._provider = None
             try:
                 busy.set()
                 route = route_snapshot()
+                # Item detection asks for Gemini by name; the Action checks stay on the local route.
+                if (backend is not None and route["provider"] == "ollama" and
+                        self.headers.get("X-HomeCare-Provider") == "gemini"):
+                    route = backend.gemini_snapshot()
+                    if not route["model"]:
+                        self.reply(503, {"error": "Set gemini_model in Tools/local-vlm.json"})
+                        return
                 request_provider = route["provider"]
+                self._provider = request_provider + "/" + str(route["model"])
                 if ((self.headers.get("X-HomeCare-Provider") and self.headers["X-HomeCare-Provider"] != request_provider) or
                         (self.headers.get("X-HomeCare-Model") and self.headers["X-HomeCare-Model"] != route["model"])):
                     self.reply(409, {"error": "Backend changed before this request started. Check the selected backend and try again."})
@@ -267,6 +295,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
                 parsed = json.loads(answer)
                 if not isinstance(parsed, dict):
                     raise ValueError("Invalid provider response")
+                self._timings = parsed.get("local_timings")
                 self.reply(200, answer)
             except (ValueError, UnicodeError):
                 self.reply(400, {"error": "Malformed request: expected structured text/images; local video is unsupported"})
@@ -287,6 +316,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             finally:
                 busy.clear()
                 active_request.release()
+                log_timing(self._status, time.monotonic() - started, self._timings, self._provider)
 
         def manage(self):
             # A per-instance token in the project's ignored UserSettings directory lets

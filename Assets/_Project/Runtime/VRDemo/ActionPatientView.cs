@@ -53,8 +53,8 @@ namespace AHC.VR
                 k.Append(S.RunId).Append(':').Append(_care.Started).Append(':').Append(_care.PlanSource).Append(':');
                 if (!_care.Started)
                 {
-                    k.Append(_care.CloudLoading).Append(_items.CheckingSupplies).Append(_items.Status);
-                    foreach (var s in _items.SupplyChecks) k.Append(s.Item.displayName).Append(s.Found);
+                    k.Append(_care.CloudLoading).Append(_care.Scanning).Append(_care.SupplyGuidanceStatus);
+                    foreach (var name in _care.Inventory) k.Append(name).Append(Located(name));
                     return k.ToString();
                 }
                 if (S.Completed) return k.Append("done").ToString();
@@ -81,9 +81,7 @@ namespace AHC.VR
             if (key != null && key != _spoken)
             {
                 _spoken = key;
-                _say(Line());
-                // Look for the supplies as soon as the start screen opens (it redraws as results arrive).
-                if (!_care.Started && _items.checkSuppliesOnOpen) _items.CheckSupplies();
+                _say(Line()); // the session scans the supplies itself when the start screen opens
             }
 
             if (OnStep && S.HasLatchedViolation)
@@ -105,7 +103,7 @@ namespace AHC.VR
         string Line()
         {
             if (!_care.Started)
-                return $"Today: {S.Procedure.procedure_title}." + (_items.SupplyChecks.Count > 0 ? " First, check that your supplies are in view." : " Press Start when you are ready.");
+                return $"Today: {S.Procedure.procedure_title}." + (_care.Inventory.Length > 0 ? " First, check that your supplies are in view." : " Press Start when you are ready.");
             if (S.Completed) return "All steps are complete. Well done!";
             var a = S.CurrentAction;
             return S.Phase == ActionCheckPhase.Applicability ? "Does this apply to you? " + a.applicability_condition : a.instruction;
@@ -145,7 +143,7 @@ namespace AHC.VR
         public void Find()
         {
             if (S == null) return;
-            if (!_care.Started) _items.CheckSupplies();
+            if (!_care.Started) _care.FindItems();
             else if (OnStep) _items.FindItems();
         }
 
@@ -185,7 +183,7 @@ namespace AHC.VR
                 string what = find.Groups[1].Value.Trim();
                 if (what is "" or "items" or "supplies" or "everything" or "things" or "it") what = null;
                 if (OnStep) _items.FindItems(what);
-                else if (S != null && !_care.Started) _items.CheckSupplies();
+                else if (S != null && !_care.Started) _care.FindItems();
             }
             else if (OnStep && S.Phase == ActionCheckPhase.Applicability && Has(t, "yes", "it does")) ConfirmApplies(true);
             else if (OnStep && S.Phase == ActionCheckPhase.Applicability && Has(t, "no", "it doesn't", "it does not")) ConfirmApplies(false);
@@ -230,6 +228,10 @@ namespace AHC.VR
             if (_care.loadFromCloud && !_care.CloudLoading) Ui.Button(row.transform, "Try again", true, _care.ReloadFromCloud, null, stretch: true);
         }
 
+        /// <summary>Whether the start-screen scan located this supply; null before a scan has finished.</summary>
+        bool? Located(string name) => _care.LocatedSupplies?.Contains(name, StringComparer.OrdinalIgnoreCase);
+        static string Capital(string s) => string.IsNullOrEmpty(s) ? s : char.ToUpperInvariant(s[0]) + s.Substring(1);
+
         void BuildStart()
         {
             var p = CenterPanel();
@@ -238,23 +240,23 @@ namespace AHC.VR
             string from = _care.Patient != null && !string.IsNullOrWhiteSpace(_care.Patient.NurseName) ? " · from " + _care.Patient.NurseName : "";
             Sub(p.transform, $"{S.Procedure.steps.Length} steps{from}" + (_care.CloudLoading ? " · getting the latest plan…" : ""));
 
-            if (_items.SupplyChecks.Count > 0)
+            if (_care.Inventory.Length > 0)
             {
                 var box = Ui.Image(p.transform, "Supplies", Theme.Surface, Sprites.Rounded(22));
                 Ui.VStack(box.gameObject, new RectOffset(20, 20, 16, 16), 10);
                 Ui.Text(box.transform, "SUPPLIES ON THE TABLE", 13, Theme.Primary, bold: true).characterSpacing = 8;
-                foreach (var s in _items.SupplyChecks)
+                foreach (var name in _care.Inventory)
                 {
-                    var r = Ui.Row(box.transform, s.Item.displayName, 10);
-                    Ui.Text(r.transform, s.Item.displayName, 17, Theme.Text, bold: true);
-                    FoundPill(r.transform, s.Found, _items.CheckingSupplies);
+                    var r = Ui.Row(box.transform, name, 10);
+                    Ui.Text(r.transform, Capital(name), 17, Theme.Text, bold: true);
+                    FoundPill(r.transform, Located(name), _care.Scanning);
                 }
             }
-            if (!string.IsNullOrEmpty(_items.Status)) Sub(p.transform, _items.Status);
+            if (!string.IsNullOrEmpty(_care.SupplyGuidanceStatus)) Sub(p.transform, _care.SupplyGuidanceStatus);
             VoiceRow(p.transform);
             var row = Ui.Row(p.transform, "Actions", 12);
             if (_care.showEntry) ActionEntryFlow.Secondary(row.transform, "Back", () => _home());
-            if (_items.SupplyChecks.Count > 0) Ui.Button(row.transform, _items.CheckingSupplies ? "Looking…" : "Look again", false, Find, "X", stretch: true);
+            if (_care.Inventory.Length > 0) Ui.Button(row.transform, _care.Scanning ? "Looking…" : "Look again", false, Find, "X", stretch: true);
             Ui.Button(row.transform, "Start", true, Begin, "A", stretch: true);
         }
 

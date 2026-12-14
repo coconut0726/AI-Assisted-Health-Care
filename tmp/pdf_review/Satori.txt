@@ -1,0 +1,2269 @@
+
+--- PAGE 1 ---
+Satori: Towards Proactive AR Assistant with
+Belief-Desire-Intention User Modeling
+Chenyi Li*
+chenyili@nyu.edu
+New York University
+New York, USA
+Guande Wu*
+guandewu@nyu.edu
+New York University
+New York, USA
+Gromit Yeuk-Yin Chan
+ychan@adobe.com
+Adobe Research
+San Jose, California, USA
+Dishita G Turakhia
+d.turakhia@nyu.edu
+New York University
+New York, New York, USA
+Sonia Castelo
+s.castelo@nyu.edu
+New York University
+New York, USA
+Dong Li
+dl5214@nyu.edu
+New York University
+New York, USA
+Leslie Welch
+leslie_welch@brown.edu
+Brown University
+Providence, Rhode Island, USA
+Cláudio T. Silva†
+csilva@nyu.edu
+New York University
+New York, USA
+Jing Qian†
+jq2267@nyu.edu
+New York University
+New York, USA
+First-Person View
+Third-Person View
+AR GUI
+GPT-4V
+Belief Kettle: interacted
+Desire
+Pouring the waterIntent
+Intention Wet the brewer
+BDI User Model
+Proactive Guidance
+ the brewer and then pouring the water
+Modality: Image and text
+Brewer
+Kettle
+HoloLens
+Figure 1: Satoriis a mind-reading monkey-shaped creature in Japanese folklore. Our system extends this concept to highlight the
+importance of incorporating the user’s state (i.e., knowledge and intentions) while building proactive AR assistants. The Satori
+system combines the tracked objects, the surrounding environment, task goals, and user actions with a large-language model (LLM)
+model to provide AR assistance to the user’s immediate needs. This kind of proactive AR assistance is achieved by implementing the
+Belief-Desire-and-Intention (BDI) psychological model with advice from two formative studies with a total of 12 experts. Thebelief
+component reflects whether the users know where the task object is, and how to perform certain tasks (e.g., task goals, high-level
+knowledge); the desire component is the actionable goal; and the intention component is the immediate next step needed to complete
+the actionable goal. Our code is available at https://github.com/VIDA-NYU/satori-assistance.
+*Both authors contributed equally to this research.
+†Co-corresponding authors
+Permission to make digital or hard copies of all or part of this work for personal or
+classroom use is granted without fee provided that copies are not made or distributed
+for profit or commercial advantage and that copies bear this notice and the full citation
+on the first page. Copyrights for components of this work owned by others than the
+author(s) must be honored. Abstracting with credit is permitted. To copy otherwise, or
+republish, to post on servers or to redistribute to lists, requires prior specific permission
+and/or a fee. Request permissions from permissions@acm.org.
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Abstract
+Augmented Reality (AR) assistance is increasingly used for support-
+ing users with physical tasks like assembly and cooking. However,
+most systems rely on reactive responses triggered by user input, over-
+looking rich contextual and user-specific information. To address
+© 2025 Copyright held by the owner/author(s). Publication rights licensed to ACM.
+ACM ISBN 979-8-4007-1394-1/25/04
+https://doi.org/10.1145/3706598.3714188
+arXiv:2410.16668v3  [cs.HC]  31 Mar 2025
+--- PAGE 2 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+this, we present Satori, a novel AR system that proactively guides
+users by modeling both – their mental states and environmental con-
+texts. Satori integrates the Belief-Desire-Intention (BDI) framework
+with the state-of-the-art multi-modal large language model (LLM)
+to deliver contextually appropriate guidance. Our system is designed
+based on two formative studies involving twelve experts. We evalu-
+ated the system with a sixteen within-subject study and found that
+Satori matches the performance of designer-created Wizard-of-Oz
+(WoZ) systems, without manual configurations or heuristics, thereby
+improving generalizability, reusability, and expanding the potential
+of AR assistance. Code is available at https://github.com/VIDA-
+NYU/satori-assistance.
+CCS Concepts
+• Human-centered computing → Mixed / augmented reality ;
+User models.
+Keywords
+Augmented reality assistant, proactive virtual assistant, user model-
+ing
+ACM Reference Format:
+Chenyi Li, Guande Wu, Gromit Yeuk-Yin Chan, Dishita G Turakhia, Sonia
+Castelo, Dong Li, Leslie Welch, Cláudio T. Silva, and Jing Qian. 2025.
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User
+Modeling . In CHI Conference on Human Factors in Computing Systems
+(CHI ’25), April 26-May 1, 2025, Yokohama, Japan.ACM, New York, NY ,
+USA, 23 pages. https://doi.org/10.1145/3706598.3714188
+1 Introduction
+Satori ( 悟 り ) , a ghost-like deity from Japan, is fabled to read
+human minds and respond to thoughts before they unfold into action.
+While such supernatural power once belonged strictly to the realm
+of folklore, modern AI technologies are now beginning to emulate
+a similar ability of predicting human intent and actions and even
+providing proactive assistance during task interactions [50]. Such
+proactive virtual or digital assistance, which determines optimal
+content and timing without explicit user commands, is gaining trac-
+tion for its ability to enhance productivity and streamline workflow
+by anticipating user needs from context and past interactions [79].
+However, there is currently limited research on how to best design
+and implement such systems.
+Most current assistance in augmented reality (AR) remains reac-
+tive, responding to user commands or environmental triggers without
+the capacity for active engagement. These systems require that users
+initiate interactions, which is inefficient in AR where users typi-
+cally have limited attention to spare. In response to this, some AR
+assistance incorporate proactive elements; for instance, they may
+provide maintenance guidance based on recognized objects or com-
+ponents [56, 78, 107]. Yet, these systems are often built on fixed rules
+and lack adaptability and reusability. They are limited in responding
+effectively to the user’s surrounding environment or interpreting
+their actions over time. As a result, these systems struggle to guide
+users across multiple, consecutive steps and instead tend to function
+as discrete task-only assistance.
+Designing proactive assistance for AR is particularly challenging
+due to the necessity of understanding the user’s state, short-term
+goals, and surrounding environment. Further, timely assistance is
+crucial due to constraints on user attention. Providing assistance too
+early, too late, or simply too frequently can increase cognitive load
+and negatively impact the user’s experience [3, 108].
+In this paper, we address these gaps by first identifying the in-
+depth benefits, challenges for designing a proactive AR assistance
+by conducting two formative studies, and then exploring the design
+of a system through Satori. The first study with six professional
+AR designers revealed several design challenges such as: 1) lim-
+ited generalizability and reusability of current non-proactive AR
+assistance, 2) difficulties in accurately detecting user intentions, and
+3) the need to balance general advice with task-specific solutions.
+The professionals recognized that using proactive AR assistance
+could potentially improve scalability and efficiency, but also high-
+lighted the technical challenges related to accurately tracking and
+understanding users’ actions.
+Building on the findings from the first study, the second formative
+study engaged six experts—three human-computer interaction (HCI)
+researchers and three psychology researchers—in dyadic interviews
+to explore design strategies for a more proactive AR assistance.
+The design sessions found four key design considerations: 1) un-
+derstanding human actions; 2) recognizing surrounding objects and
+tools; 3) assessing the current task; and 4) anticipating immediate
+next steps. Following experts’ suggestions, these findings were later
+integrated with the well-established belief-desire-intention (BDI)
+model [11, 20, 31, 64], resulting in an AR-specific adaptation that
+guided the development of our system, Satori.
+To adapt the BDI model for AR assistance, Satori needed to ad-
+dress the challenges brought up in the formative studies and account
+for the limitations of the AR headset. Inspired by the theory un-
+derpinning the BDI model, we build Satori using an ensemble of
+egocentric vision models combined with a multimodal large lan-
+guage model (LLM) to determine timing, content, and user action
+in everyday AR assistance. The system is a multi-modal proactive
+assistance wherein the user’s environment, nearby physical objects,
+action history, and task goals are input to predictively determine the
+content and timing of the assistance. Our approach ensures that the
+AR assistance delivers relevant information at appropriate moments,
+enabling a new and more seamless experience for AR users.
+We evaluated Satori over four everyday AR tasks and compared it
+to a Wizard-of-Oz system (i.e., baseline) designed by six professional
+AR designers. We found that Satori’s proactive guidance was as
+effective, useful, and comprehensible as the AR assistance created
+by the designers. User ratings also indicated that Satori’s timing
+prediction performs similarly to the baseline. Additionally, Satori’s
+guidance allowed participants to switch between tasks without the
+need for pre-training or scanning. Our findings suggest that our
+application of the BDI model not only successfully understood users’
+goals and actions but also captured the semantic context of given
+tasks, reducing the need to craft AR assistance for every specific
+scenario and improving its generalizability and reusability.
+To summarize, our contributions include:
+(1) Identifying benefits, challenges, and design requirements for
+creating a proactive AR assistance, derived from two forma-
+tive studies with twelve experts and applied using concepts
+from the BDI model in AR environments.
+--- PAGE 3 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+(2) Design and implementation of Satori, a proactive AR assis-
+tance system applied with BDI’s concepts that combine LLM
+with a series of vision models to infer users’ current tasks and
+actions, providing appropriately timed step-by-step assistance
+with dynamically updated content.
+(3) A 16-user empirical study shows that Satori delivers perfor-
+mance comparable to designer-created AR assistance in terms
+of timing, comprehensibility, usefulness, and efficacy.
+2 Related Work
+Virtual assistants in Augmented and Virtual Reality (AR/VR) can
+well support tasks in assembly and manufacturing [10, 47, 69, 107],
+surgery [26, 88], maintenance [9, 28, 48] and cooking [ 22]. Such
+systems are often task-specific and their principles are not easily
+generalizable across varied domains. One way to improve generaliz-
+ability is via a command-based AR assistant, which can enhance user
+confidence in the system’s real-world awareness [43]. Yet, command-
+based assistance requires the user’s explicit input and thus limits
+usability. Our work builds on previous research related to virtual
+assistants in AR/VR , while addressing user needs without explicit
+commands or domain limitations.
+Predesigned assistance in AR and VR applications typically in-
+volves preset rules for actions or reminders triggered by specific user
+inputs or situations. This kind of rule-based assistance is simple and
+intuitive, providing users with readily available support that can be
+accessed on demand or in time sequences [57]. While implementing
+such assistant systems is straightforward [98], they require extensive
+manual user interaction to describe and confirm the user’s needs.
+For example, Sara et al. demonstrated an AR maintenance assistant
+wherein the technician needed to manually confirm the completion
+of each step and proceed to the next step using touchpad controls or
+voice commands [98].
+Proactive assistance, on the other hand, is designed to actively
+recognize context information and infer user intentions even if they
+are not explicitly provided [ 24, 89, 100]. Such assistance is de-
+signed without human intervention [53, 99, 122], aiming for tasks
+across different domains, such as health care [ 90, 101], naviga-
+tion [84] and laboratory education [103]. It enhances usability [102],
+fosters trust [51], and improves task efficiency [ 120]. During AR
+interactions, proactive assistance often takes the user’s surround-
+ing environment into account, predicts the user’s goals, and offers
+context-aware recommendations, often for the sake of improving
+attention [39, 76, 77, 105]. For example, gaze-moderated systems
+such as iBall demonstrate how gaze data can be integrated into
+visualizations to enhance task engagement and attentiveness [ 18]
+However, existing proactive assistance relies on preset rules such as
+location, time, and events to trigger the assistant’s intervention [77].
+For instance, Ren et al. [95] propose a proactive interaction design
+method for smart product-service systems, using functional sensors
+to gather explicit contextual data (e.g., physical location, light inten-
+sity, environment temperature) to predict implicit user states (e.g.,
+user attention level). Although these methods advance the progress
+of proactive assistance, such signals may not align with the actual
+users’ needs, leading to ineffective and obtrusive assistance [54, 117].
+To address this, we propose using the user’s intention, goals, and the
+interaction context to dynamically determine the assistance’s timing,
+content, and modality.
+Most AR assistance today remain passive because defining user
+intention is difficult. One challenge is that understanding users’
+intention relies not only on explicit cues (e.g., verbal statements
+or signals) but also, significantly, on implicit non-verbal cues and
+body postures [43]. Successfully decomposing and reasoning with
+implicit cues improves the chances of intention labeling. Recent
+advancements in vision-language models offer new opportunities to
+integrate body postures into AR assistance. Therefore, we propose
+a multimodal input mechanism that uses voice and visual cues to
+better understand users’ intentions.
+In the following subsection, we discuss the latest related work
+on the various aspects of designing proactive task guidance in AR,
+such as predicting egocentric actions, understanding user intention,
+building models on the theory of mind and BDI framework, and
+modeling human-AI collaboration.
+2.1 Egocentric Action Prediction
+Egocentric action prediction focuses on forecasting users’ future
+actions or interactions based on first-person video data, leverag-
+ing temporal and multimodal cues. Recent works have explored
+multimodal approaches, such as transformer-based architectures, to
+integrate visual and contextual information for early action predic-
+tion [34]. Similarly, intention-based models have been proposed
+to emulate human-like reasoning in predicting future object inter-
+actions in egocentric settings [73]. Surveys highlight the growing
+importance of egocentric data for understanding human actions and
+intentions due to its unique ability to capture users’ perspectives
+directly [46, 96]. Our system extends these approaches by incorpo-
+rating a dual-modal analysis of visual and semantic cues to provide
+adaptive and real-time action anticipation.
+2.2 Understanding User Intention
+Understanding user intention is paramount for improving users’ in-
+teraction and experience with electronic devices, ranging from smart
+mobile devices to augmented reality (AR) systems. Research in the
+field of information needs has highlighted the importance of inten-
+tion classification and systematic taxonomy in achieving this goal.
+Border proposed a taxonomy of web searches, classifying intentions
+into navigational, informational, and transactional [14]. This ground-
+breaking work laid the foundation for more detailed classifications.
+For instance, Dearman et al. categorized sharing needs and shar-
+ing entries into nine distinct categories, extending the concept of
+information needs to a collaborative level [23]. This classification
+allows developers to design products that better facilitate collabo-
+rative information sharing. Church et al. found that contexts such
+as location, time, social interactions, and user goals influence users’
+information needs. For example, it was found that users generated
+more locational or temporal dependencies when they were on the
+go. Users also require more geographical information when they
+are commuting. This study enabled researchers to design an infor-
+mation search platform, SocialSearchBrowser, to fit users’ unique
+information needs in a context-sensitive way [19]. Additionally, Li
+et al. extended this research by developing a design space of digital
+--- PAGE 4 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+follow-up actions [67]. They classified actions into 17 types and
+identified seven categories of follow-up actions through a qualitative
+analysis of users’ diaries. They also deployed the system on mobile
+AR and conducted a user study to test the capacity of follow-up
+action designs. The study showed that the system could accurately
+predict users’ general actions, provide proactive assistance, and re-
+duce friction [ 67]. Generally, prior studies on information needs,
+particularly on mobile devices, have demonstrated that intention
+taxonomy could inspire the design of information search systems
+with more proactive and contextual assistance.
+2.3 Theory of Mind
+Theory of Mind (ToM) refers to the ability to understand user’s
+mental states, such as beliefs, intentions, and desires, and to use this
+understanding to predict and interpret behavior. The concept, first in-
+troduced by Premack and Woodruff [87], has become a cornerstone
+of cognitive psychology and neuroscience. ToM is recognized as crit-
+ical for social interaction and communication, enabling individuals
+to navigate complex social environments [17, 29]. The development
+of ToM progresses from implicit understanding in infancy to ex-
+plicit reasoning about mental states during early childhood [5, 112].
+This developmental trajectory highlights its reliance on both domain-
+general cognitive processes, such as executive function, and domain-
+specific skills, like language [2]. Recent advancements in artificial
+intelligence have sought to emulate ToM for applications in social AI
+and potentially in AR/VR systems. For instance, Wu et al. introduced
+COKE, a cognitive knowledge graph that formalizes ToM through
+structured cognitive chains, illustrating its potential for enhancing
+machine understanding of human social behavior [116].
+2.4 Belief-Desire-Intention Framework
+The Belief-Desire-Intention (BDI) model [11, 20, 41, 64] is a frame-
+work to simulate human decision-making behaviors in both individ-
+ual [93] and multi-agent settings [44, 62, 83]. The model originates
+from folk psychology and is extensively applied in cognitive model-
+ing, agent-oriented programming, and software development. This
+model comprises three primary components: beliefs, desires, and in-
+tentions [11]. Beliefs represent the information that humans perceive
+about a situation (e.g., It is raining), limited by their perceptions.
+Desires are the goals that individuals aim to achieve given the cur-
+rent situation (e.g., A person prefers not to get wet during a rainy
+day). Intentions are “conduct-controlling pro-attitudes, ones which
+we are disposed to retain without reconsideration, and which play a
+significant role as inputs to [means-end] reasoning” [11]. In other
+words, the user’s behavior moves toward achieving the desire (i.e.,
+goal) by selecting and committing to specific plans of action (e.g.,
+planning to get an umbrella).
+Previous studies have demonstrated the effectiveness of the BDI
+framework in modeling human behavior [ 44, 83]. Therefore, the
+BDI model can help in the building of intelligent agents in various
+applications. For example, in agent-oriented programming, the BDI
+model is pervasively used to model an agent executing programming
+functions. Agent-oriented software engineering utilizes beliefs, ac-
+tions, plans, and intentions to develop programs. The BDI model
+enables more rational and autonomous executions in unpredictable
+environments, such as AgentSpeak(L) [92], 3APL [38], JACK [15],
+JADEX [12], and GOAL [37]. One benefit of using the BDI frame-
+work is that it makes agent behavior intelligible to end users and
+stakeholders. By committing to specific courses of action or inten-
+tions, BDI agents enhance user understanding and the predictability
+of actions [1, 8, 25, 27, 33, 42, 45, 85, 94, 109].
+Though BDI-inspired agents have enabled automatic decisions,
+making decisions in AR requires a different type of intelligent and
+realistic behavior. The environment for AR applications involves
+complex real-world dynamics, such as egocentric video, audio, and
+gestural inputs [6]. The users’ interaction goals, physical actions,
+and surrounding context (e.g., objects, tools, interaction agents)
+further increase the difficulty of providing in-time assistance [70].
+Although the BDI framework has not yet been applied to AR, our
+work draws inspiration from the philosophy and design of prior BDI-
+based systems to enhance AR assistance. With recent advancements
+in LLMs, BDI-driven agents present a promising direction [8], as
+LLMs can naturally serve as interpreters and reasoning machines,
+bridging language and text within the BDI framework.
+2.5 User Modeling in Human-AI Collaboration
+Modelling the user state is a long-standing problem in HCI [4, 75].
+Previous research focuses on the user goal and intent [118], expertise
+modeling to support adaptive computing systems [110], and the study
+of the memory of the user for AR/MR-specific research [36, 104].
+The BDI model, a commonly accepted psychological framework
+[31, 64], becomes crucial in the emergent human-AI collaboration,
+necessitating a better model of the user state [55]. Existing research,
+however, focuses on the user’s intention and goal and seldom ad-
+dresses the user’s knowledge or belief [30, 61, 106, 113, 114]. Fur-
+thermore, there’s a lack of distinction between high-level goals
+(desires) and immediate goals (intents) [49]. Hence, we propose a
+general model for the user state, amalgamating belief, desire, and
+intent.
+3 Formative Study 1: Design with Professional AR
+Designers
+We first conduct a formative study to explore the problem space and
+potential benefits of proactive AR assistance. The study begins with
+a semi-structured interview on participants’ background knowledge,
+followed by designing four different common AR interaction sce-
+narios. A final apparatus combining participants’ design feedback is
+created for later study.
+3.1 Participants
+Using email and snowball sampling, we recruited six professional
+AR designers (three female and three male, age: ¯x = 30). As we
+wanted to collect insights from experienced individuals, all partici-
+pants selected were professional with at least three years of experi-
+ence of working on developing AR applications. Participants were
+paid $30 per hour.
+3.2 Tasks
+The study was conducted in two sessions: a semi-structured interview
+and a design session for four different everyday AR scenarios with
+assistance. Each participant was asked to design two out of the four
+--- PAGE 5 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+scenarios for a balanced scenario distribution. Each scenario was
+designed by three different AR designers.
+In the first session, we collected participants’ prior working ex-
+perience using AR assistants, the challenges they faced in creating
+them, and their assessment of the assistants’ potential benefits and
+applications. Additionally, we discussed the concept of proactive AR
+assistance with participants and collected their insights on potential
+benefits and use scenarios. In the second session, participants were
+asked to design AR assistants for two everyday scenarios out of the
+four. These two scenarios were assigned in a pre-determined order
+to balance the total number of designs. We use WikiHow 1 to obtain
+detailed, step-by-step instructions as the task background infor-
+mation for participants. These instructions ( averagesteps : ¯x = 7)
+provide the framework to make guidance, and participants can elab-
+orate (e.g., adding additional steps) at their will. Aside from the text
+instructions, we recorded videos in first-person view using the origi-
+nal instructions to provide visual reference and interaction context
+for participants. Given instructions, images, and videos depicting
+the scenarios, participants were asked to design: 1) if a piece of guid-
+ance is needed for a particular step; 2) when the guidance should
+appear and for how long; 3) the modality of the guidance; 4) the
+content of the guidance. The above questions focus on the questions
+of “if”, “when”, “how”, and “what” in AR assistance, which is a
+common architecture for guiding users in the literature and current
+practice [70].
+3.3 Procedure
+Since the AR designers reside in different time zones, the experiment
+was conducted remotely via Zoom after obtaining their informed
+consent. Participants were asked to introduce their background, de-
+scribe their daily work, and discuss their projects related to AR
+assistance. We further inquired about their insights into the advan-
+tages and disadvantages of AR assistance, including challenges faced
+during development and challenges faced by end users. Finally, we
+presented the concept of proactive AR assistance and solicited their
+opinions on potential challenges and applications, as well as feasi-
+bility.
+After the semi-structured interviews, participants received dig-
+ital forms containing materials to design AR assistance for their
+assigned tasks, including textual descriptions and contextual images
+and videos. During this phase, participants were introduced to the
+interface and how to use its operations to, for example, create in-
+teraction prompts for a step/sub-step or select what information the
+user should be presented with in what modality. The experimenters
+addressed any questions participants raised via Zoom.
+On average, the study’s first session lasted approximately 28
+minutes ( ¯x = 28), while the second session took around 60 minutes
+( ¯x = 60), totaling around 90 minutes. All participants successfully
+completed the design task. Since every scenario was designed twice
+by two participants, the final AR assistance design was merged
+together by the experimenters based on common modalities and
+union of participant-generated instructions. Inconsistencies were
+resolved through discussion.
+1https://www.wikihow.com/
+3.4 Results
+3.4.1 Benefits in conventional AR assistance.
+AR assistance is beneficial in providing real-time, contextual
+information that improves user awareness. . Such guidance has
+ability to reveal forgotten or overlooked information. For instance,
+P1 emphasized that “I find AR assistance most useful when it helps
+the user realize something they might not know... they might forget
+about an object, or not be aware that this object could be used in this
+situation... then (with AR assistance) they have this eureka moment.
+”
+AR assistance is also typically intuitive for users to follow, which
+reduces interaction cost and supports decision-making. P2 and P3
+highlighted that by overlaying visual cues such as arrows or anima-
+tions directly onto the environment, AR could help users quickly
+comprehend otherwise difficult tasks such as examining electrical
+circuits. P3 stated that “in tasks with spatially sensitive movements...
+AR is a proper medium because users intuitively understand what
+they need to do.” P3 further explained that users who received spa-
+tially directed AR guidance for operating a machine (e.g., turning
+knobs or pressing buttons) found it more intuitive than 2D instruction
+books or manuals. Additionally, P4 brought up that being able to pro-
+vide spatial guidance reduces interaction costs for tasks that require
+frequent operations, simplifying users’ decision-making process.
+3.4.2 Challenges in conventional AR assistance.
+Pre-designed AR assistance are hard to scale to diverse contexts.
+AR designers often create designs based on their assumptions about
+the user’s environment. However, users may interact with objects that
+fall outside these initial assumptions. As P1 noted, “It’s hard to cover
+all the edge cases of what a person might have... I assume they’re
+in an indoor space, but that might not be the case,” highlighting the
+complexity of accommodating varied environments.
+AR assistance lacked an interaction standard. P5 noted that there
+is not a standardized approach in the expansive interaction design
+space, especially when compared to traditional 2D interaction. P3
+expressed that creating 3D visual assets from scratch was usually
+complicated.
+Predicting action timing and user intention remains challenging.
+Both P3 and P4 noted the difficulty in defining an accurate map-
+ping between user actions and AR responses. P4 emphasized that
+misinterpreting user behavior can result in irrelevant or unhelpful
+guidance (e.g., recommending a taxi when the user intends to walk).
+P3 also emphasized the difficulty faced by task experts who do not
+have engineering expertise, stating, “Suppose I am a designer and I
+know nothing about coding, but I still want to make AR assistance
+for users. How should I do that?”
+3.4.3 Benefits of Proactive AR Assistance.
+Proactive AR assistance is automatic without needing user input.
+During the later-part of the interview, participants envisioned poten-
+tial benefits of applying proactive AR assistance on common tasks,
+from both the AR developers’ and users’ point of view. Three partic-
+ipants described an automatic AR assistance asproactive assistance
+--- PAGE 6 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+as P4 pointed out that such assistance anticipates the user’s inten-
+tions and actively provide guidance based on the user’s surrounding
+environment.
+Reduces development time and increases efficiency. Half of par-
+ticipants (P1, P2, and P6) agreed that proactive assistance could
+tremendously reduces development time on similar AR assets, ani-
+mations, and programming logic (e.g., a panel shows up when a user
+touches an object). For instance, P2 remarked, “We will definitely see
+a huge improvement in the efficiency of the content creation through
+this auto-generation process.” P1 said that automatic assist can sim-
+plify the repetitive design process in “ adding labels, recognizing
+objects, and generating guidance”. She continued to offer an exam-
+ple of a cooking app where such automation would be particularly
+useful in identifying ingredients or suggesting cooking steps.
+Improve scalability. Both P1 and P3 highlighted how automatic
+AR assistance could generalize across different domains. According
+to P1, “If we have a pipeline... using computer vision, it would save
+a lot of time... could have a universal pipeline to create guidance.”
+Moreover, P3 pointed out that such assistance may be adapt as author-
+ing tools like spatial programming and program-by-demonstration,
+increasing the accessibility for non-developer users.
+Reducing information overload. Participants (P3, P5) pointed that
+proactive assistance could automatic detects user’s intention during
+AR interaction, presenting live-updated information in-need, thus
+reducing information overload. It may also gain trust from users
+since the proactive assistance might make users believe that the
+system understand their intentions well.
+3.4.4 Challenges of Proactive AR Assistance.
+Cross-domain scalability is difficult. P1 raised concern over the
+feasibility of a universal system that could operate across different
+devices and domains. P3 further added that scalability remains a
+primary hurdle even for the most experienced AR designers because
+domain-specific knowledge is usually required to provide effective
+guidance. “Scalability is the main issue... AR systems must lie in
+a specific domain, and it’s hard to do this for every domain. ” P6
+brought up the fact that proactive assistance must be able to adapt to
+even unforeseen circumstances, which requires a deep understanding
+of the task at hand. Even with the help of LLMs, further training
+and customization of the tasks have been necessary, as LLMs are
+generally not domain-specific.
+Detecting user intention is a primary challenge, as errors lead
+to confusion. Four participants (P2, P4, P5, and P6) emphasized
+the difficulty of accurately detecting users’ intentions in AR. P5
+brought up the limited field of view (FoV) in AR headsets and the
+low accuracy of detection algorithms as two main issues, although
+the former (limited FoV) might be among the causes of the latter
+(low accuracy). P5 commented that “...sometimes, the system might
+trigger guidance when the user doesn’t need it, which could lead
+to confusion...” Similarly, P4 discussed how AR software in the
+industry has struggled to fully apprehend complex user environments
+and actions, causing confusion. This view is also shared by P2,
+who mentioned that proactive assistance might confuse users if it
+lacks self-explanatory features. P2 stated that “ if (the system is)
+fully automatic, you need the system to have some type of feedback.
+Automation without feedback may confuse the user.”
+Adapting the AR instruction to users’ active duties is challeng-
+ing. P6 stressed that a proactive system should automatically adjust
+general advice to task- (and) environment-specific solutions. AR
+systems must remain relevant to the user’s current goal, offering
+guidance that is actionable and appropriate.
+3.4.5 Design results for four common scenarios. All participants
+used user-centered and object-centered strategies to determine when
+assistance should appear. Participants using the user-centered strat-
+egy focused on actions by, for example,showing an instruction when
+the user got stuck on a step or was about to get stuck. They also
+created instructions to indicate the user’s completion of a step or
+unexpected situations. Participants who were conversely focused on
+object-centered strategies designed AR assistance that appeared in
+response to objects of interest. For example, one participant designed
+a reminder to change the mop pad when the old pad is dirty.
+Participants’ designs comprised multiple modalities, such as text,
+visuals, audio, and sometimes even tools (e.g., a timer). Notably,
+they tended to combine modality (“how”) with specific contents
+(“what”), see Table 1. While most participants chose to use text-
+based assistance to provide an overview of step-by-step instructions,
+information about the object, or reminders, they also designed three
+types of visuals: overlays (e.g., arrows, progress indicator, check-
+point cue), images, and animations. In addition, audio was repeatedly
+used to sound a warning, pronounce guidance, or indicate comple-
+tion.
+3.4.6 Wizard-of-Oz system. Each participant created two AR assis-
+tance designs for two distinct tasks, totaling to 12 designs for four
+tasks. These designs were later combined into a Wizard-of-Oz (WoZ)
+system. The system contains in-situ image, voice, and text-based
+AR assistance displays. We combined similar timing, modality, and
+content to form one AR assistance per task. Images were sourced
+from task instructions on WikiHow, and text and voice guidance
+were developed by combining participant designs and WikiHow
+instructions. We then implemented the four AR assistance archi-
+tectures in Unity and employed WoZ to trigger the assistance on
+time and accurately via a wireless keyboard controlled by a human
+experimenter. To visualize instructions, we overlaid them directly
+on static images to indicate where the interaction should happen,
+how many materials should be used, etc. Animations were achieved
+by looping multiple image sequences, similar to a GIF animation.
+The resulting system was video-recorded over Microsoft HoloLens
+and sent back to participants for recognition. All agreed with how
+each step was implemented after discrepancies were resolved either
+through clarification or modification of the apparatus.
+4 Formative Study 2: Co-Design with
+Psychological and HCI Experts
+Building on the previous formative study, the second formative study
+sought to gain insights into the design of a proactive AR system by
+consulting experts. We recruited six experts, three from computer
+science and three from psychology (E1-6). The study focused on
+how to design the system and the probable methods for executing
+said design by discussing critical factors, interaction flows, and
+--- PAGE 7 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Modality Detailed Assistance Type Content
+text text overview; instruction information; reminder
+visuals animations instruction
+image instruction
+arrows location; interaction point
+checkpoint cue step completion; warning
+audio sound cue step completion; warning
+voice instruction
+tools timer count time
+Table 1: Types of assistance provided across different modalities suggested by expert AR designers. The overlays are used to indicate
+locations or to indicate how to interact with apparatus in the scene; a progress indicator reflects how far the user is into the task. The
+image and animation are designed to illustrate actions and positions and show “how” to complete the current step. The checkpoint
+cues, according to participants, are used to indicate step completion. The timer counts time for time-sensitive steps, such as making
+pour-over coffee.
+system architectures via two dyadic interviews. We paired experts
+with complementary backgrounds to form three groups (Groups A,
+B, and C) as Table 2 shows. Their ideas and designs motivated later
+system implementations.
+4.1 Dyadic Interviews
+During the dyadic interviews, each pair of participants worked to-
+gether to respond to open-ended questions and goals [81]. The first
+interview incorporated participatory design to explore potential solu-
+tions; the second interview focused on designing detailed interaction
+flows and system architecture. During the first interview, a set of
+goals and known challenges were presented to the groups to estab-
+lish context; we included common AR assistance scenarios such
+as kitchen food preparation, classroom education tasks, and factory
+workflows.
+4.2 Known Challenges
+We presented participants with known challenges drawn from two
+sources, a literature survey and the results of the first formative
+study. The literature survey, which was furnished by searchingAR
+assistance, embodied assistant, and immersive assistant on Google
+Scholar and ACM DL, is described in the following subsections.
+Two authors separately reviewed these papers, coded the challenges,
+and formed themes from the coding. In total, 25 common challenges
+were identified and grouped using thematic analysis [13].
+4.2.1 C1: Triggering assistance at right time is challenging. AR
+assistance must be triggered at the appropriate time during AR
+interaction. Poor timing strategy may confuse users and negatively
+impact user trust [ 52]. If a user is occupied or under stress, for
+example, frequently or inappropriately displaying AR assistance may
+be distracting or compound stress. Existing practice in AR assistance
+regulates the timing and display frequency using the user’s intent
+and actions [99] or fixed intervals. However, these methods do not
+consider the user’s goal and lead to sub-optimal performance.
+4.2.2 C2: Reusability and scalability in AR assistance are a problem.
+Most existing AR assistance systems are designed with ad hoc solu-
+tions, where the assistance (e.g., image, text, or voice) is individually
+developed [77, 84, 90] and later adapted for re-use because each
+Expert Background Gender Group
+E1 HCI M A
+E2 Psychology F A
+E3 Computer Vision & Psychology F B
+E4 Psychology M B
+E5 HCI M C
+E6 Psychology M C
+Table 2: The table shows the experts’ backgrounds in the co-
+design. We paired one computer science expert with one psychol-
+ogy expert per group. In total, three groups participated in the
+co-design.
+interaction scenario is likely to be unique. This creates repetitive
+labor, a concern raised by professional AR designers in our previous
+formative study.
+4.2.3 C3: Task interruption and multi-task tracking pose challenges.
+In everyday scenarios, users commonly handle multiple tasks at
+once and encounter interruptions. This creates challenges for AR
+assistance because oftentimes the system does not recognize that the
+user is goal switching and so responds incorrectly [7]. In these cases,
+efficacy will be affected, which can be detrimental to the user’s trust
+of system [74, 124].
+4.3 Interview One: Participatory Design
+To formalizehow to design a proactive systemcapable of determin-
+ing what to show users for task completion, we presented the known
+challenges and background knowledge to the experts as described in
+Section 4.2. During the presentation, we described the interaction
+context, explained the capabilities of current AR technology, and
+clarified any concerns the experts raised. Each group was then asked
+to discuss: 1) the information necessary for the AR system to act
+proactively; 2) any necessary system features, methods, or functions;
+3) the perspective helpfulness of user modeling; and 4) ways to
+mitigate known challenges.
+Each group was then moved into their own private discussion
+room. After a 50-minute open-ended discussion, we provided each
+group with a list of commonly used tracking, computer perception,
+--- PAGE 8 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+(a) Initially presented diagram and available modules. (b) Sample results from Group B.
+Figure 2: During the first session (participatory design), experts need to collaborate on creating an ideal assistant framework based on
+the presented diagram and modules. At the bottom of Figure (a), the experts can find the system components for perception. Figure (b)
+is a result of the original diagram illustrated by one expert group.
+contextual understanding, and display technologies and let them se-
+lect which to use, see Figure 2 for reference. Experts were invited to
+add “imaginary” categories or functions to this list if they considered
+it theoretically useful. Their modified lists were illustrated using
+Miro 2.
+4.4 Interview Two: Adaption of Design Models for
+AR
+The second session involved reconvening the same groups of ex-
+perts for dyadic interviews. Initially, we presented the outcomes
+of the first session alongside our synthesized framework, seeking
+confirmation that it accurately reflected their initial ideas. This was
+followed by an open discussion where the experts delved into the
+framework’s details and made adjustments to further refine it. This
+session, which lasted approximately one hour for each of the three
+groups of experts, was essential for finalizing the design framework
+for the AR assistant.
+4.5 Data Collection
+Since the interviews were conducted over Zoom, we screen-recorded
+and transcribed the interviews using Zoom’s auto-transcription fea-
+ture. Two authors independently analyzed the video recordings and
+transcriptions, coding the findings into insights. The insights were
+then combined into the following findings based on thematic analy-
+sis, and discrepancies were resolved through discussion.
+4.6 Results
+The BDI model may be a good candidate for supporting proactive
+guidance. During the interviews, all three psychology experts (E2,
+E4, and E6) mentioned that considering What the user sees and
+understands in the surroundings is important for predicting when
+guidance should appear (C1). For instance, E4 emphasized, “ ... it
+is important to model the human’s mental space, so we can adjust
+the AR (assistance’s) timing.” All the psychology experts introduced
+2https://miro.com
+belief-desire-intention, describing it as well-established and straight-
+forward, as well as a classic cognitive model for understanding
+human behavior, intention, and goals.
+When describing ideas to implement the BDI model within the
+AR context, the expert groups outlined how belief supports the filter-
+ing of duplicated or unnecessary assistance and acts as a screening
+step to narrow the assistance’s scope. They further outlined that
+desire refers to the goals of a given task. In AR, this means the
+system should model the user’s actions and goals (Group B and
+C). Finally, the expert groups indicated that intention comprises a
+small step toward the goal and affects the timing and content of the
+AR assistance (Groups A and C). Together these adaptations of the
+BDI model help to construct a novel pipeline toward proactive AR
+assistance.
+Determining the user’s intention is essential to proactive guid-
+ance. Group A and Group C first brought up the importance of
+understanding user intention, which they construed as the immediate
+step being undertaken in the context of the guidance . The group
+claimed that knowing the intention of the user is beneficial for ef-
+fectively determining the content of the assistance and its timing.
+Additionally, when discussing how to design “next-step prediction”
+in practice, E6 suggested that computer vision models might be
+able to infer user’s intention. However, E5 thought otherwise and
+commented that the common method of inferring intention using
+egocentric short-term memory cannot predict intention reliably. All
+groups agreed that new methods are required to infer user intention.
+Understanding high-level goals improves transparency and effi-
+ciency in task switching. Groups B and C discussed transparency
+challenges in human-AI collaboration. Interaction can be improved
+if information on tasks, objects, and goals is available to both the sys-
+tem and the user simultaneously. On the users’ end, this is essential
+to support multi-tasking with task guidance as users are constantly
+aware of “how the system interprets the current situation” (Group A,
+B). On the system’s end, knowing the user’s high-level goals (e.g.,
+task goals) can support multi-tasking effectively and automatically
+(E1 and E2). Additionally, providing the step-by-step reasoning that
+--- PAGE 9 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Formative Study 1 Results
+Benefits
+Could be automatic.
+Reduces development time and increases efficiency.
+Improves scalability.
+Reduces information overload.
+Challenges
+Cross-domain scalability is difficult.
+Detecting user intention is a primary challenge, as errors lead to confusion.
+Adapting the AR instruction to users’ active duties is challenging.
+Formative Study 2 Results
+The BDI model may be a good candidate for supporting proactive guidance.
+Determining the user’s intention is essential to proactive guidance.
+Understanding high-level goals improves transparency and efficiency.
+Using the potential of modern LLMs might offer a better understanding of
+context, environment, objects, and actions.
+Table 3: The table summarizes the main results from two formative studies.
+leads toward task completion is beneficial for users in that it allows
+them to maintain trust while collaborating with AI (Group A and C).
+Using the potential of modern LLMs for understanding context,
+environment, objects, and actions. E5 has extensive experience in tra-
+ditional computer vision models and expressed concern that current
+computer vision models may not be sufficient due to the inaccuracy
+of action and intent prediction. Even if users’ intentions (i.e., im-
+mediate goals) can be detected, the predicted intention cannot be
+used to the fullest extent because these models often lack the ability
+to understand the user’s environment or make accurate decisions
+based on intent predictions. E1, who has significant experience in
+LLM development, suggested that multimodal LLMs like GPT-4V
+could offer a solution because of their advanced reasoning capabil-
+ities. Exploring prompting techniques may help to detect context,
+environment, objects, and actions.
+5 Design Requirements
+Based on the findings of the two aforementioned formative stud-
+ies, as summarized in Table 3, we propose the following design
+requirements for consideration in proactive AR assistance.
+[D1] Proactive AR assistance can be challenging to implement
+due to difficulty in timing its appearance, updating assistance
+to fit the user’s environment, and understanding the user’s
+goals and actions. The BDI model offers a new opportunity
+to provide real-time, in situ, updated AR content.
+[D2] AR assistance should convey appropriate content via an ap-
+propriate modality at the right time. It should also support
+users switching tasks or actively manage task life-cycle (i.e.,
+beginning, pausing, and ending).
+[D3] Assistance should try to be transparent to gain users’ trust,
+feed back the system’s reasoning and detection, and provide
+easily accessible information about current and overall goals
+in the AR environment.
+[D4] LLMs could be used to improve scalability and re-usability.
+Using LLMs might offer a viable way to analyze complex
+environments, model user action and goals, track progress,
+and update assistance content in situ. The result would be a
+more adaptive, scalable system for various common tasks.
+6 Satori System
+Guided by the design requirements, we present the implementation
+of our proposed Satori system. The goal of the implementation is
+automatic multimodal AR assistance (e.g., instructions, images, il-
+lustrations) with appropriate timing and content that is adaptive to
+the users’ immediate surroundings. Through Satori, we aim to auto-
+matically update content to match the context and environment of the
+interaction, reducing the need for repetitive instructional information
+toward task completion.
+We first use the BDI model as a blueprint to design a workflow to
+achieve proactive assistance. Next, we detail the implementations
+for timing prediction and assistance prediction. Finally, we describe
+our interface and interaction design while ensuring transparency and
+interpretability.
+6.1 Implementing the BDI Model for AR
+Assistance
+Architecture: We account for the unique characteristics of AR
+devices and technologies, such as small field of view, the need
+for continual real-time environmental mapping, and the blend of
+physical and digital information. We describe how to apply the BDI
+model in terms of its components. This approach has been used when
+applying the BDI model to other fields to support intention and goal
+analysis [119, 123]. We follow a similar approach and implement the
+system architecture as in Figure 3. The results of the implementation
+is also summarized in Table 4.
+6.1.1 BDI-guided chain-of-thought. On a high level, the BDI model
+aligns with the concept of chain-of-thought (CoT) [ 111] in LLM.
+--- PAGE 10 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+BDI Comp. Definition AR Guid. Comp. Inference Method Example Usage
+Belief Representation ofthe world Scene understanding OWL-ViT for zero-shotscene classification Minimizing distractionscaused by head move-ment
+Task-relevant object de-
+tection
+DETR for object detec-
+tion, verified by LLM
+Locating objects to im-
+prove task efficiency
+User action history Logged by an in-
+memory logger and
+inferred by LLM
+Preventing repeated in-
+structions for completed
+steps
+Desire Goals or objectives High-level task goal LLM-based scene anal-
+ysis with user confirma-
+tion
+Assisting task transi-
+tions with accurate goal
+identification
+Intention commitments thatare actively pursued
+to achieve goals
+Next intended action GPT-based inference
+with CoT reasoning
+Providing step-by-step
+guidance for upcoming
+actions
+Timing of next action Checkpoint-based early
+forecasting
+Reducing latency in de-
+livering next guidance
+Table 4: This table illustrates how three components— Belief, Desire, and Intention– in the BDI model are adapted for AR task
+guidance. BDI Comp. refers to the BDI components and AR Guid. Comp. refers to the AR system’s task guidance components. Belief
+is represented through scene understanding, task-relevant object detection, and user action history to minimize distractions, locate
+objects, and avoid repeated instructions. Desire captures the user’s high-level task goals, inferred through LLM-based scene analysis
+and confirmed by the user to ensure accuracy. Intention includes predicting the following intended action using GPT-based inference
+with chain-of-thought reasoning and determining the timing of next actions with checkpoint-based early forecasting.
+CoT is a form of reasoning that allows the LLM to deliver assistance
+in a structured manner by sequentially following logical steps. By
+conceptualizing the BDI model as a series of thoughts, the model
+can systematically produce the appropriate assistance. Each thought
+in the process is marked with a hashtag, enabling the LLM to decom-
+pose complex tasks into manageable steps, thereby enable reasoning
+functions (e.g., action prediction, task prediction, guidance, etc.) in
+AR assistance. The following subsections describe how we concep-
+tualize the BDI model.
+6.1.2 Belief. Human belief is a complex psycho-neural function
+integrally connected with memory and cognition [72, 86]. Precise
+modeling of human belief within the constraints of AR technology is
+not feasible without access to human neural signals. To approximate
+the user’s belief state within AR constraints, we propose a two-fold
+method via capturing scene and objects from the AR’s visual input
+and via user action history from task performance.
+The scene provides information on the user’s surrounding phys-
+ical setting, the context of the ongoing task, and changes in their
+goals and actions. We represent the scene via the label predicted by
+the image classification model. The label prediction uses an OWL-
+ViT model [80], which is the zero-shot object detection model. The
+scene detection is implemented with the zero-shot image recognition
+model CLIP model [91].
+Object information could be used to locate and filter task-relevant
+objects in the scene from others. To achieve this, we used two dif-
+ferent models for object detection: Detr model to detect objects in
+the scene in zero-shot [16]; and LLaV A model to detect objects that
+are being held/touched/moved by human hands [ 71]. We did not
+use fixed-label set models because they cannot cover the entire case.
+We did not use the traditional object detection models in this case
+because these models are trained to predict a fixed set of labels,
+limiting generalizability.
+Action and assistant history is used to ensure the guidance does
+not repeat. Due to the nature of linear task guidance, completed
+steps or instructions should not reappear. In our earlier testing, we
+noticed that the model prediction may give the same instructions that
+had appeared previously despite task progression. As a result, we
+implemented a history log to reduce such repetitions. This history
+contains user interaction logs, the AR assistance content, descrip-
+tions, progress, modalities, and images.
+6.1.3 Desire. This component represents the user’s high-level goals,
+or task goals for the AR system. From cleaning a room, to preparing
+food, to organizing a shelf, high-level goals are short-term tasks
+users aim to accomplish. Inspired by recent work that successfully
+used LLM to understand instructional tasks, we infer the user’s goals
+using a GPT-4V , which takes the current camera frame as input to
+predict the high-level goals. Image frames are downsampled to 1 fps
+and sent to the LLM with a prompt specifying the need to understand
+“what the user is doing, at what place”. The resulting label from the
+GPT-4V contains the task’s general description (e.g., moving a table,
+arranging desk, etc.).
+However, the current LLM does not always predict the goals
+correctly. Our initial testing revealed 85% accuracy in predicting
+the correct task goals in a common household settings. As a result,
+instead of Satori immediately beginning to instruct the user after
+detecting their goals, it first asks users toconfirm the predicted tasks
+or goals. This allows the users to begin AR guidance only if they
+accept Satori’s suggestion of a given task, ensuring error-free task
+launching.
+--- PAGE 11 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Task Planner LLM
+Step-2Step-1 Step-4
+Task Plan
+Arranging /f_lowers
+Grab the scissor
+Use the scissors to trim 
+leaves at 45 degree angle
+Step-3
+Logger
+...
+Dialogue
+I want to arrange /f_lowers, 
+I am a novice. Can you give 
+me some assistance.
+Sure!
+Camera View
+Scene: arrange flowers
+Object:
+[flower, red, center], [vase, glass, center]
+[scissors, white, right] ...
+Assistance History:
+Belief
+Desire
+Desired Task: arrange flowers
+Intention
+Cut the flower stems
+LLM BDI
+Timing
+Assemble the guidance
+Timing Prediction
+Content Prediction
+DALLE-3 AR Widgets
+BLIP Action Finish Detection
+Grab the session
+Use the scissors...
+Test BLIP Prompt
+Early ForecastScene Detection
+Distraction
+Task Scene
+OWL-ViT
+Filter out the noisy frames
+Figure 3: The figure is a system overview of the BDI user model. The system processes inputs from the camera’s view, dialogue (voice
+communication between the user and the GPT model), and the historical logger (records of prior assistance). These inputs are sent to
+different BDI components for analysis and inference using a combination of local models and LLMs to generate proactive guidance
+and determine the appropriate modality and assistance timing. To ensure assistance appears and disappears at the right time, a task
+planner LLM generates a step-by-step task plan based on the inferred desire, with multiple checkpoints assigned to each step. These
+checkpoints are monitored by the action finish detection module, which determines task completion by verifying checkpoint progress.
+In addition, the system employs an early forecasting module to minimize latency.
+6.1.4 Intention. The results of the formative studies established that
+the concept of intention from the BDI model could affect the content,
+timing, and upcoming actions required to complete a task. To predict
+the user’s upcoming actions, we rely on perceptual information
+([D1]), including visual cues and user interactions with objects. We
+use a combination of localized models with LLM to balance the
+time cost for timing prediction. As for content prediction, we use
+customized prompts and CoT coupled with GPT-4V’s semantic
+understanding to determine what type of assistance might be needed.
+6.2 Timing Prediction
+To determine when assistance should appear the system must first
+detect a user’s action and then the corresponding assistance follows.
+We begin with a step-by-step pipeline to predict when an action will
+occur. The first naive implementation performs action-forecasting
+after the previous action is completed. This is achieved by concate-
+nating the last four frames and sending them to GPT-4V model via
+OpenAI’s API at 1 fps. However, since the model prediction from
+LLM is not instant, the user must wait for the prediction to display
+after actions are finished, resulting in their interaction experience
+being interrupted. To correct this, we use a combination of action
+forecasting and early forecasting to reduce the interaction latency
+and provide a seamless experience. When the system is running, it
+continuously executes action forecasting using LLM; meanwhile,
+parallel early forecasting focuses on detecting action completion.
+Once detected, cached actions from the continuous action forecast-
+ing are immediately retrieved and the assistance is displayed. This
+way the user no longer has to wait (what was typically about 3 extra
+seconds) after their action was finished to move forward.
+6.2.1 Action forecasting. We propose a multimodal LLM to forecast
+upcoming user actions. This is challenging due to the vast range
+of potential future actions, the ambiguous nature of user goals, and
+the misalignment with the label set. We start with constraining the
+forecasting process by incorporating the user’s high-level goals, thus
+narrowing down the range of possible actions. We then prompt these
+actions to the LLM using a search-and-reflect framework consisting
+of three stages:
+--- PAGE 12 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+(1) Analysis Stage: The LLM first analyzes the current task
+goals and corresponding task plan (see Section 6.5), breaking
+it down into actionable steps.
+(2) Prediction Stage: After analyzing the goals and plans, the
+LLM determines the upcoming actions. This involves using
+contextual cues (e.g., physical objects, scene, and the user’s
+action history) and the results from task planner to converge
+on several probable actions.
+(3) Reflection Stage: The LLM further narrows to the single
+predicted action (or next step) by integrating the objects and
+tools in the scene. Actions that require missing or unavailable
+objects are eliminated, ensuring that only viable actions are
+suggested. This filtering helps refine the prediction further by
+aligning it with the actual scene context, reducing irrelevant
+or impossible options.
+6.2.2 Early forecasting with finished action detection. Early fore-
+casting prioritizing response time to serve as a flag to retrieve action
+forecasting cached results. The action finish detection detects a se-
+ries of checkpoints (see Section 6.5), or mini-goals within each step.
+If all checkpoints are reached, the action detection is complete. It is
+important to reduce the detection noise, such as the user not looking
+at the task or another person coming into view. Since there are no
+pre-trained models or large-scale datasets for detecting when an
+action is finished, we use the zero-shot learning capabilities of the
+vision-language model and propose an ensemble-based approach
+to balance latency and effectiveness. We ensemble the local im-
+age captioning model BLIP-2 [66] with the online GPT-4V model.
+BLIP-2 model has lower accuracy, and this pipeline double checks
+its result with the GPT-4V model, which produces more reliable
+action prediction results based on our initial testings. BLIP-2 model
+also continuously outputs the prediction of where the user is looking,
+notifying the AR assistant if the user is distracted and filtering out
+noise.
+6.3 Dynamic Content Generation
+The content of AR assistance comes in different forms and via dif-
+ferent modalities; inspired by the AR designers in the first formative
+study, we implemented text, image, sound, and tools for Satori. Each
+has different functions and use cases relative to scene context and
+user actions.
+(1) Text: We use white text on a black, transparent container
+to ensure readability. The text primarily contains general
+instructions (task names, titles, etc.), interface information,
+and step-by-step guidance. All text is dynamically generated
+from either the LLM’s response or sub-steps from the task
+planner module, see Figure for details.
+(2) Image: Images are generated in situ using DALL-E 3 to
+depict actions and objects, see examples in Figure 4. For more
+complex actions, we employ multiple images. See appendix
+for the implementation details.
+(3) Sound: We use the headset’s text-to-speech module for: 1)
+answering user’s spoken responses; 2) reading instructions
+aloud; and 3) confirming task completion.
+(4) Tools: We implemented three example tools as a demonstra-
+tion. Additional tools could be added to the pipeline if needed.
+A voice-assistant that is triggered by the keyword “Hello Tori”
+will listen and respond to voice input and can be used to com-
+mand system actions with words such as “yes” or “cancel”.
+If the system thinks the task step requires time counting (e.g.,
+boiling water, microwaving, grinding powders), a timer auto-
+matically appears. This is achieved by comparing the objects
+in the scene with objects needed for the current step in the
+task using the LLM’s reasoning ability. Object indicator
+locates the “objects of interest” in the current step. This is
+done through the object detection methods described in the
+earlier Section 6.1.2.
+6.4 Inferring Modality
+We use a GPT-4V to determine the modality using a set of rules
+in a prompt. The rules map a relationship between the intention
+and the current step to the corresponding modality. Based on the
+suggestions from the second formative study, we implemented four
+rules and their corresponding modality mapping: 1) for intention or
+steps involving a tool or interaction with materials the LLM returns
+an image; and 2) if the action is time relevant, the LLM gives a
+sequence of images; 3) if time counting is needed, the LLM shows
+the timer tool; and 4) if the step is challenging, the LLM asks for
+audio feedback. These rules are not mutually exclusive and could
+generate a combination if multiple conditions are met.
+6.5 Task Planner for Checkpoints
+This component first retrieves the most compatible task from a task
+database once the user’s goal is set (see Sections 6.1.2 and 5). It then
+provides detailed step-by-step instructions and layout checkpoints
+or sub-steps for the AR assistance. Each checkpoint is an actionable
+sub-step to reach the current step completion. The benefit is twofold:
+1) It increases system transparency and builds trust for users as
+each checkpoint is explicitly listed on the AR interface, and 2)
+it decomposes the step prediction into smaller milestones for the
+system, increasing overall prediction validity.
+6.6 Interface and Interaction Design
+Figure 5 displays the interface with assistance, including active task
+(e.g., Make Coffee in the example), text instructions, images, and
+tools such as the object indicator (e.g.,coffee grinder) or timer. Align-
+ing with design requirement to remain transparent [ D3], Satori’s
+interface shows how the system tracks the user’s task, their progress,
+and objects of interest. For example, the object indicator not only
+shows the object that the user needs to interact with but also points
+to the object’s physical location relative to the user.
+The voice feature is also supported to let users communicate with
+Satori hands-free. The V oice interface is activated if the user calls
+out the activation phrase or during any confirming stage such as
+goals or step confirmation. This allows the users to quickly express
+their intentions without interrupting the tasks on hand.
+6.6.1 Human-AI interaction design. In the early testing, we found
+that users could become overwhelmed if the predicted action changed
+abruptly. This is because no existing systems can perfectly predict
+user action, and not every action is meaningful for the task (i.e.,
+--- PAGE 13 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+(a) Satori
+ (b) Naive
+ (c) Satori
+ (d) Naive
+Figure 4: Comparison of the naively generated images from the GPT model (i.e., Naive) with our proposed prompts (i.e., Satori). (a)
+“One hand presses a white button on a white espresso machine. A large red arrow points to the button. No background, in the style of flat,
+instructional illustrations. Accurate, concise, comfortable color style.” (b) “One hand presses a white button on a white espresso machine.”
+(c) “Cut stem of a red flower up from bottom, with white scissors at 45 degrees. One big red arrow pointing to bottom of the flower stem. In
+the style of flat, instructional illustrations. No background. Accurate, concise, comfortable color style.” (d) “Cut stem of a red flower up
+from bottom with white scissors at 45 degrees.”
+Interface displays (a) user’s upcoming action (Desire) and goal (b) the confirmation page on top.
+Figure 5: (a) In this example, the user is grinding the coffee beans. The interface shows the task goal as “Making Coffee” and the
+upcoming action or step as “Grind coffee beans into powder.” The action checkpoints marked with green checks indicate the number
+of sub-steps that are completed. The action checkpoints marked with a blue circle indicate the number of sub-steps that are in progress.
+Once all sub-steps are checked, the current step is considered complete; and (b) A task assistance confirmation appears when the
+system detects step completion. The confirmation prompts the user, asking if they are about to use a coffee filter and whether they need
+assistance.
+behavioral noise). Moreover, due to the nature of step-by-step guid-
+ance, prediction errors tend to accumulate across steps, and, without
+human correction, errors in earlier steps may propagate to later
+steps. Therefore, we opted to use a confirmation panel to determine
+whether the system’s task or action prediction matched the user’s
+intention, as shown in Figure 5. For example, in the coffee-making
+task, if AR assistance failed to detect that the coffee beans had been
+grounded, it might continuously prompt the user to grind the beans.
+With Satori, the system prompts a confirmation page, waiting for
+the user to confirm action completion. No additional information
+will appear to the user before they confirm the step with either the
+pinch button or voice. Similarly, when a new task or step is detected,
+the confirmation page displays, and users decide whether it matches
+their needs or the current step, as shown in Figure 5(b).
+7 Evaluation
+We evaluated Satori prototype through an open-ended exploratory
+study, focusing on the following research questions:
+(1) Can Satori provide the correct assistant content at the right
+timing?
+(2) Can Satori provide comprehensible and effective guidance?
+(3) How does our system’s guidance compare to that of the pro-
+fessional AR experts?
+7.0.1 Tasks. For our main tasks, we chose four everyday tasks
+that are comparable in difficulty but different in their goals and
+required skills, as shown in Figure 6. The four tasks were initially
+sampled from WikiHow 3 and were subsequently rewritten to ensure
+a consistent task load. Each task asked for specific sequencing and
+3https://www.wikihow.com/
+--- PAGE 14 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+approach, minimizing users’ ability to jump ahead of the instructions
+using prior knowledge. The task orders were pre-determined and
+counter-balanced for all 16 participants to avoid the ordering effect.
+The tasks were as follows:
+(1) Arranging Flowers: Participants arranged a variety of flowers
+in a vase, testing the system’s ability to provide accurate and
+aesthetic guidance.
+(2) Connecting Nintendo Switch: This task involved setting up
+a Nintendo Switch with a monitor, evaluating the system’s
+technical guidance, and troubleshooting support.
+(3) Room Cleaning: Participants assembled a mop and a duster,
+and cleaned a desk and the floor; the AR assistant suggested
+assembly instructions and a cleaning strategy.
+(4) Making Coffee: This task required making coffee using the
+pour-over method, with the AR assistant providing instruc-
+tions on tool usage and pouring techniques.
+7.1 Conditions
+Participants were presented with two conditions, Wizard-of-OZ
+(WoZ) and Satori. The tasks (indexed as 1, 2, 3, and 4) and con-
+ditions were presented in a counterbalanced order to mitigate the
+learning and other sequencing effects.
+7.2 Participants
+A total of 16 participants (P01-P16, 11 male, 5 female) were re-
+cruited via a university email group and flyer. The average age was
+23.8 with the maximum age at 27 and the minimum age at 21. Ten
+of the 16 participants had AR experience prior to the study. Each par-
+ticipant was compensated with a $30 gift card for their participation.
+Information on general wellness was collected from participants both
+before and after the study, and no motion sickness was observed
+following the study.
+7.3 Apparatus
+We used a Microsoft HoloLens 2 headset as the AR device for the
+study. Participants used the Satori system or WoZ system described
+earlier while performing the tasks. The headset connects to a server
+with a Nvidia 3090 graphics card to fetch real-time results.
+7.4 Procedure
+The study began with a brief tutorial introducing participants to the
+interface of the two AR systems. Afterward, participants were as-
+signed four everyday tasks. They started with either the WoZ system
+or Satori system before alternating to the other condition. After com-
+pletion of each task, participants evaluated their experience using
+a usability scale and assessed their cognitive load using the NASA
+Task Load Index (NASA TLX). We also conducted a brief recorded
+interview, asking participants about the advantages, disadvantages,
+usefulness, and timeliness of the two systems. The experiments were
+supervised by the Institutional Review Board (IRB), and all task ses-
+sions were video-recorded. These recordings were securely stored
+on an internal server that is inaccessible from outside the univer-
+sity. Participants provided consent, and their personal identity was
+strictly protected. We collected data on participants’ well-being both
+before and after the experiment and observed no significant adverse
+effects. The duration of the entire study was two hours on average.
+All participants completed the four tasks using both systems.
+7.5 Data Collection
+We used the following metrics to measure the users’ perspective
+on how Satori’s content and timing compared to the AR designer’s
+version. Since content is automatically generated, we measured
+comprehensibility, helpfulness, and overall cognitive load to assess
+whether our system is capable of generating similar content utility
+without overwhelming the users.
+7.5.1 User-rated scale. For RQ1 and RQ2, we opted to use a seven-
+point Likert scale (similar to Lewis et al., [ 65]), ranging from
+“strongly disagree” to “strongly agree” to measure the timeliness,
+ease of use, effectiveness, comprehensibility, and helpfulness of
+the AR assistance. Eleven questions were asked in total. For the
+complete set of 11 questions, see Table 9. We computed the mean
+and confidence intervals for each question using the bootstrapping
+method. Specifically, 1,000 bootstrap samples were generated from
+the original data set for computation with 95% confidence intervals
+for the estimation of the uncertainty around the mean.
+7.5.2 NASA Task Load Index. We used the raw 100-point NASA
+TLX [35] form to measure the cognitive load with the six subcate-
+gories. Mean and confidence intervals were calculated for the sum
+of all ratings and each of the subcategories using the bootstrapping
+technique. 1,000 bootstrap samples were drawn from the original
+dataset with 95% confidence intervals to measure the uncertainty
+surrounding the mean.
+7.5.3 One-Sided Wilcoxon Signed-Rank Test. A one-sided Wilcoxon
+signed-rank test was used to determine whether the user-rated scale
+and the TLX ratings are significant. The goal was to test whether
+Satori performed similarly to the AR assistance designed by profes-
+sionals in AR; however, simply verifying that there is no significant
+difference between them does not ensure the two conditions are
+similar. Instead, we aimed to test whether Satori was no worse than
+the WoZ by a predefined margin Δ [32, 58, 63].
+The test defines Di = XAi − XBi as the difference between the
+scores for each participant i under Conditions S (Satori ) and W
+(WoZ ), respectively. The adjusted difference accounting for the
+margin is given by D′i = Di − Δ = XAi − XBi − Δ. The hypotheses for
+this non-inferiority test are:
+H0 : medianD′ > 0 (A is worse than B by more than Δ),
+H1 : medianD′ ≤ 0 (A is no worse than B by at most Δ).
+Similar to the vanilla Wilcoxon signed-rank test, this procedure
+involves ranking the absolute adjusted differences |D′i|, calculating
+the sum of ranks for positive ( W ) and negative (W −) differences,
+and using the test statistic W = minW ,W − to compute a one-sided
+p-value. This p-value indicates whether we can reject H0 in favor of
+H1. We chose the margin value ΔT LX = 2.5 for NASA TLX and Δus
+for the usability scale as they represent half of the rating interval.
+--- PAGE 15 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+(a) Satori: clean room
+ (b) Satori: connect Nintendo
+ (c) WoZ: make coffee
+ (d) WoZ: arrange flowers
+Figure 6: Evaluation tasks using either Satori or a Wizard-of-Oz baseline. (a) The participant is assembling a mop during the
+room-cleaning task; and (b) The participant is connecting an HDMI cable to a Nintendo Switch dock during the connecting Nintendo
+Switch task; and (c) The participant is preparing a filter during the coffee-making task; and (d) The participant is trimming flower
+stems during the flower-arranging task.
+7.6 System Evaluation Preparation
+We used the GTEA [68], EgoTaskQA [40], study recordings, and
+our dataset to evaluate Satori. The GTEA dataset contains ego-
+centric videos of participants performing daily life tasks, and the
+EgoTaskQA dataset contains questions about humans’ beliefs in the
+world and the model’s understanding of humans’ beliefs. We used
+the GTEA dataset with 71 labels and leave-one-subject-out cross
+validation. Since the EgoTaskQA dataset has large amount of data
+in the test set, we sampled 200 data points for the evaluation. We
+use the indirect split, which has the more complicated relationship
+between the actions and the questions. The user study recordings
+consist of 14 participants who performed the four tasks described
+in this section. Two participants’ recordings were lost due to data
+corruption. In addition, we added 4 more sets of the four tasks (to-
+taling 16 videos) as our dataset for evaluation. GTEA, EgoTaskQA,
+and our dataset are used to evaluate the BDI model output, and user
+study recordings are used to evaluate modality and guidance timing.
+8 Results
+8.1 System Evaluation
+We evaluated Satori’s module-level performance on the GTEA dataset
+and video dataset we recorded from the empirical study and test-
+ings. For desire task prediction, Satori achieved a balanced accu-
+racy of 100% on GTEA dataset and our dataset (Table 5). Satori
+achieved 66.50% in belief inference, matching the state-of-the-art
+HCRN model [59] on EgoTaskQA dataset 69.53% (Table 6). The
+results on intention forecasting (timing and intention) revealed a
+78.38% precision to predict user actions (Table 7). For modality pre-
+diction, Satori reached an average of 75.12% recall in deciding the
+modality that matches the WoZ designed by AR experts (Table 8).
+We discuss the implications of these results in the discussion session.
+Dataset GTEA Our Dataset
+Satori 100.00 100.00
+Table 5: Desire inference includes understanding high-level task
+goals. We evaluated this module using the GTEA dataset and
+our dataset, which is annotated by three experimenters. Satori
+achieved a balanced accuracy of 100% on both datasets
+Dataset EgoTaskQA Our Dataset
+Task Scene Understanding Object Understanding
+HCRN 69.50 N/A
+Satori 66.50 57.90
+Table 6: Belief inference includes scene understanding and task-
+relevant object understanding (object labels, locations) and their
+interaction history with the user. As for the evaluation, the goal is
+to understand the reasoning capability for scene understanding
+and object understanding. We evaluated this module using the
+EgoTaskQA dataset and our dataset to compare with the HCRN
+model. The EgoTaskQA dataset consists of questions about hu-
+mans’ understanding of the scene and the model’s understanding
+of humans’ beliefs. For our dataset, three experimenters anno-
+tated the highlighted object labels, locations, and interaction
+states separately. Satori reached a similar accuracy (66.50%) to
+that of the HCRN model (69.50%).
+L.A. Time GTEA Our Dataset
+Recall Prec. F1 Recall Prec. F1
+0s 63.04 78.38 69.88 65.61 62.52 58.89
+1s 54.35 75.76 63.29 55.00 48.40 46.06
+3s 39.95 65.73 49.43 52.31 44.44 45.24
+Table 7: This table shows the module-level evaluation of inten-
+tion (action) forecast. L.A. Time refers to Look-Ahead Time,
+Prec. refers to Precision score. We evaluated our methods on the
+GTEA dataset and our dataset. Three experimenters annotated
+user action labels in our dataset. Aside from the settings Satori
+uses (Look-Ahead Time = 0s), we also present results for two
+other hypothetical conditions if we predict the action 1s or 3s
+earlier. For our settings, our methods reached 78.38 % on the
+GTEA dataset and 62.52% on our dataset.
+8.2 Usability Scale
+We present the participants’ raw scale data across the different
+tasks in Figure 7 and processed statistics in Table 9. We found that
+there was no significant difference between most of the Satori and
+the WoZ conditions, suggesting that Satori’s overall performance
+--- PAGE 16 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+Task Guidance Timing Modality
+Arranging Flowers 94.34 94.34
+Connecting NS 79.49 74.15
+Room Cleaning 80.49 73.17
+Making Coffee 75.00 63.75
+Average 81.69 75.12
+Table 8: The table shows the modality prediction results using
+the user study videos for the four tasks: arranging flowers, con-
+necting Nintendo Switch (NS), cleaning a room, and making
+coffee. Three experimenters labeled the assistance appearances
+and compared them with the WoZ. Our methods reached an
+average of 75.12% when referring to the same assistance type as
+the designers’. The guidance timing columns show the holistic
+evaluation on whether Satori generated the proper assistance at
+the proper time without modality.
+matched to the wizard-of-oz designed by AR experts (pnon_in f eriority <
+0.05). (e.g., Q1: p = 0.099, Q2: p = 0.094, Q3: p = 0.090, Q6: p =
+0.273). However, non-inferiority tests demonstrated that Satori was
+not worse than the WoZ condition (e.g., Q1: p = 0.001, Q2: p =
+0.000, Q6: p = 0.001) with a margin of δ = 0.5.
+8.2.1 Content. Satori’s adaptive AR content provide similar com-
+prehensibility (p = 0.099, non-inferiority p = 0.001) and helpfulness
+(p = 0.094 and pnon_in f eriority = 0.001) to complete a guidance task
+compared to the baseline. Dynamic assistance almost matches with
+pre-designed assistance (p = 0.357, non-inferiority p = 0.001). This
+is in line with later interview results, where a majority (12/16) be-
+lieved that Satori was able to provide assistance that appropriately
+matched the context of their tasks. Satori’s image content is well-
+received, for example, P1 said that “the picture [of the second one]
+is very nice and it looks good.” Images in the WoZ are also useful,
+as P8 remarked that “Guidance as a whole (text, images, and anima-
+tions) was very helpful. Whereas, text alone as shown in the image
+lacks information.”
+8.2.2 Timing. Satori provides timely guidance to users (Q3: p =
+0.090 and pnon_in f eriority = 0.001) with appropriate frequency (Q10:
+p = 0.156 and pnon_in f eriority = 0.002). In fact, participants describe
+the experience as impressive (P16) and can display assistance in need
+(P3). Although occasional network latency has been reported (P4,
+P6), they comment that the overall experience was “not bad”(P6)
+and “...sometimes delayed, but I think it’s like, it’s okay..” (P4).
+8.2.3 Effectiveness. We found that Satori performs better than the
+baseline in inferring intention (Q4: p < 0.05) and at appearing lo-
+cations (Q5: p < 0.05). Most participants rated between “agree” to
+“strongly agree” that AR assistance appears at proper locations in
+space in both Satori (¯x = 6.48) and the baseline (¯x = 5.95). In general,
+participants felt positive regarding Satori’s assistance effectiveness.
+P3 stated, “I liked that it combines the various modalities of text,
+audio, and image to generate guidance, I believe that was helpful
+on multiple occasions where I might have been uncertain with only
+a single modality.” P14 commented, “The guidance helps me a lot,
+especially in coffee making. It provides me with very detailed instruc-
+tions including time, and amount of coffee beans I need. I would
+have to google it if I don’t have the guidance.” P8 noted that “For
+task like arranging the flower vase, the intricate details like trim the
+leaves, cutting the stem at 45 degree etc. are very necessary details
+that I might not have performed on my own.”
+In terms of system’s learnability (Q7:p = 0.179 and pnon_in f eriority =
+0.001) and engagement (Q8: p = 0.145 and pnon_in f eriority = 0.002),
+Satoriscored similar to that of the baseline. P3 remarked that “not a
+singular component by itself, but all components together do make
+me more engaged,”. P10 expressed a sense of active involvement in
+the task, stating that “Yes. It may automatically detect my progress
+to make me more engaged in the task.”
+8.2.4 Satori as a proactive AR assistant in everyday life. Most par-
+ticipants agreed that Satori has the potential to be generalized to
+everyday scenarios (Q11: p = 0.277 and pnon_in f eriority = 0.005). P9
+said that “maybe when we need to assemble furniture, instead of
+going through the manual back and forth all the time, we can just
+have this system to guide us. ” Furthermore, most participants ac-
+knowledged that they would not need additional training to use the
+system (Q7: p = 0.179 and pnon_in f eriority = 0.001), suggesting pos-
+sible applications for more general purposes. With some training, as
+P10 mentioned, “(The system can be used for) learning to complete
+a difficult task.”
+8.3 NASA TLX Result on cognitive load
+We found no significant difference between Satori and WoZ on all
+TLX measures. Detailed analysis within the six sub-categories of
+NASA TLX revealed no significant difference among the six sub-
+categories of NASA TLX between the two conditions, see Table 10
+and Figure 8 for details.
+9 Discussion
+9.1 Toward Proactive AR Assistance
+Our Satori system represents an early attempt to provide appropriate
+assistance at the right time. The findings in timing, comprehensibil-
+ity, and effectiveness all demonstrated that Satori performs similarly
+to AR assistance created by AR designers, marking a successful
+proof-of-concept of integrating the BDI model into AR assistance
+(RQ1 and RQ2). Many participants reported that they could not tell
+which condition they were using. This is due to the joint implemen-
+tation of belief (task prediction, step-by-step instructions), desire
+(action prediction), and intention (content and timing prediction).
+During the study, we observed that Satori’s implementation prevents
+duplicated task or step prediction, which was a main challenge in
+the initial testing as it confuses the users. None of the participants
+reported feeling confused by repetition in the dynamically updated
+AR assistance.
+Collaborating with a proactive assistant to complete a task could
+be a form of human-AI collaboration. Participants were generally
+positive about the model confirming their intentions, as P5 put it:
+“It (Satori) gives me the impression that the machine understands
+what I’m doing, making its instructions feel trustworthy”. However,
+when the system failed or did not predict the correct step, we noticed
+that users did not always tell the model what to do by selecting
+the “No” or “Cancel” button to prompt the model to retry; instead,
+they sometimes proceeded off the script, improvising next steps
+--- PAGE 17 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Question Condition Mean 95% CI Vanilla Non-InferiorityW p-value W p-value
+[Q1] I can easily comprehend content
+via textaudioimage guidance.
+Satori 6.25 [6.00, 6.75]
+WoZ 5.94 [5.25, 6.50] 26.500 0.099 89.500 0.001
+[Q2] The guidance’s content is helpful
+in completion the task.
+Satori 6.22 [5.75, 6.75]
+WoZ 5.80 [5.50, 6.50] 26.000 0.094 131.000 0.000
+[Q3] I think the guidance appear at the
+right moment.
+Satori 5.97 [6.00, 6.50]
+WoZ 5.53 [5.00, 6.25] 17.500 0.090 125.000 0.001
+[Q4] I found that the guidance
+accurately reflects my task intentions.
+Satori 6.48 [6.00, 7.00]
+WoZ 5.95 [5.62, 6.50] 11.500 0.016 134.500 0.000
+[Q5] The guidance appears at a
+adequate location.
+Satori 6.23 [5.88, 6.75]
+WoZ 5.66 [5.25, 6.25] 15.000 0.032 131.500 0.000
+[Q6] I am able to complete my work
+quickly using this system.
+Satori 6.08 [5.50, 6.62]
+WoZ 5.75 [5.25, 6.50] 30.000 0.273 108.500 0.003
+[Q7] It was easy to learn to use this
+system.
+Satori 6.48 [6.00, 7.00]
+WoZ 6.06 [5.75, 7.00] 22.000 0.179 103.500 0.001
+[Q8] How engaged I am using the
+system?
+Satori 6.16 [5.88, 6.50]
+WoZ 5.75 [5.38, 6.50] 20.500 0.145 109.500 0.002
+[Q9] The system’s guidance matches
+the context.
+Satori 6.27 [6.00, 6.75]
+WoZ 6.05 [5.62, 7.00] 32.500 0.357 91.000 0.001
+[Q10] Overall, the system’s guidance
+frequency is suitable.
+Satori 6.30 [5.75, 6.75]
+WoZ 5.92 [5.75, 6.50] 30.000 0.156 97.500 0.002
+[Q11] Overall, I think the system can be
+beneficial in my everyday life.
+Satori 5.94 [5.50, 6.50]
+WoZ 5.58 [5.25, 6.25] 30.000 0.277 105.500 0.005
+Table 9: The table summarizes the mean scores and 95% confidence intervals (CI) for each system (our Satori system and WoZ
+designed by the AR designer) across usability scale questions using non-inferiority tests. The “Vanilla” columns provide the Wilcoxon
+signed-rank test results (W statistic and p-values) for significant differences between systems. The “Non-Inferiority” columns show
+W statistics and p-values testing if Satori’s performance is non-inferior to WoZ within a set margin. The highlighted cells indicate
+established non-inferiority, suggesting that Satori performs comparably or better than WoZ over system performance and usability.
+Question Condition Mean 95% CI Vanilla Non-InferiorityW p-value W p-value
+Mental Demand Satori 34.06 [17.50, 43.81]WoZ 33.12 [16.25, 50.00] 60.500 0.744 78.000 0.316
+Physical Demand Satori 32.34 [11.25, 50.00]WoZ 30.47 [10.00, 43.75] 55.000 0.776 80.000 0.281
+Temporal Demand Satori 28.52 [21.25, 37.50]WoZ 26.41 [15.00, 32.50] 46.000 0.274 65.000 0.388
+Performance Satori 16.17 [7.50, 21.25]WoZ 17.27 [7.50, 20.00] 44.000 0.593 95.500 0.022
+Effort Satori 28.20 [17.50, 37.50]WoZ 26.02 [15.00, 36.25] 52.500 0.464 58.500 0.353
+Frustration Satori 19.84 [10.00, 28.75]WoZ 26.95 [11.25, 34.38] 41.500 0.175 126.000 0.001
+Table 10: This table shows the results for NASA TLX questions and non-inferiority tests using the mean scores and 95% confidence
+intervals (CI) for Satori and WoZ systems across six dimensions: Mental Demand, Physical Demand, Temporal Demand, Performance,
+Effort, and Frustration. The Vanilla Wilcoxon signed-rank test results and non-inferiority tests (highlighted in green) indicate whether
+the Satori system performs comparably or better than the WoZ system in terms of cognitive load.
+until the system picked up on their actions. Notably, none of the
+users completely “abandoned” collaboration with the AI, as they
+still periodically checked to see if the assistant had caught up (in-
+dicating some degree of trust). This differs from our initial user
+testing when the AR assistance often failed to track actions or tasks,
+--- PAGE 18 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+Figure 7: Color-coded seven-point Likert scale ratings are shown in the figure for the twelve-participant study. The figure compares the
+responses for Satori and WoZ systems across four tasks: Arranging Flowers, Making Coffee, Cleaning the Room, and Connecting a
+Console. Each bar represents the distribution of responses for a specific usability question, highlighting differences in user satisfaction,
+comprehensibility, and task support provided by both systems.
+resulting in users completely relying on their own discretion and
+ignoring what the system said (indicating low trust). This suggests
+that human-AI collaboration might need systems to pass a minimum
+usability or performance threshold for users to really benefit from
+their assistance.
+9.2 Satori and baseline in guiding users
+Given that the WoZ was designed by AR designers who carefully
+considered the timing and content of the assistance for the four
+scenarios, Satori achieved promising outcomes in comprehensibility,
+efficiency, and cognitive load without extensive manual effort. This
+suggests that AR assistance and guidance can be partially automated
+and benefit from reusable components (RQ3).
+Participants agreed that both Satori and the baseline systems pro-
+vide clear and efficient instructions (See Table 9), as P8 noted that
+“...the instructions were very clear in both the things...” and P13 said
+that “It (Satori) is effective at helping me at all tasks, and the UI is
+clear for both”. However, the baseline seems to perform faster (P4,
+P2), with animations that are “on-point” (P6). However, not having
+animations in Satori did not cause tremendous issues in understand-
+ing the task. This may be because the arrows Satori dynamically uses
+to point toward actions are considered “effective” by participants
+(P2, P1, P6).
+9.3 Satori’s prediction performance
+Satori’s timing evaluation (i.e., intention prediction) scored some-
+what highly in accuracy on both the GTEA data and our datasets.
+Although its predictive capacity is imperfect, subjective ratings sug-
+gest that users do not notice the difference in practice. This aligns
+with our in-study observations, where we assessed that the actual
+effect of the prediction errors is that the AR assistance will appear
+a few seconds earlier or later at the beginning and end of each step.
+The confirmation page prevented the timing errors at the beginning
+of each step by aligning users’ intentions and the task at hand. As for
+errors at the end of each step, they occasionally caused participants
+to focus on the assistance a few seconds after their actions were
+completed. As a result, the range of timing errors was well-tolerated
+and did not impact the actual performance.
+--- PAGE 19 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+Figure 8: The box plot of NASA-TLX results illustrates the dis-
+tribution of cognitive load ratings across six dimensions: Mental
+Demand, Physical Demand, Temporal Demand, Performance,
+Effort, and Frustration. Each box represents the interquartile
+range (IQR) with the median marked by a horizontal line, show-
+ing the variability and central tendency of participants’ work-
+load ratings for both systems. The comparison highlights dif-
+ferences in perceived workload between the WoZ and Satori
+conditions, providing insights into the effectiveness and usability
+of each approach.
+Despite Satori’s limited predictive accuracy, it did not ultimately
+impact user experience. The modality’s fairly high recall (75.12%)
+is compared with the AR designer’s design. Even if the modality
+does not compare, the effect did not seem to be one of misleading
+the user or undermining their experience. Since text instructions are
+always displayed, as recommended by the groups in the formative
+study, Satori’s modality prediction alternates among images, image
+sequences, audio, and tools. For example, when the AR designer
+used audio but Satori presented an image, the actual effect of the er-
+ror was challenging to measure per step, but most participants agreed
+that Satori’s multimodal content presentation was easily understand-
+able (Q1). As a result, holistic system evaluation from the user’s
+perspective were important since ensuring practical user experience
+is an essential part of AR assistance.
+9.4 Advanced methods of user modelling in AR
+Our implementation of the BDI model provides a rule-based frame-
+work for determining assistance timing, modality, and content, re-
+lying on deterministic predictions of actions, goals, and tasks. Ad-
+vanced modeling methods, such as the COBO framework [ 121],
+introduce more sophisticated techniques for BDI representation;
+they can, for example, explicitly account for both benefits and costs
+to optimize assistance timing. Benefits might include reduced overall
+task completion time, while costs could involve cognitive interrup-
+tions, processing delays, and disruptions to task flow.
+A more quantitative way to model BDI could entail a continuous
+confidence score to capture the probabilistic nature of actions, tasks,
+and goals. For instance, our early testing suggests that suggestions
+that align with the user’s intention are beneficial, while repeated
+suggestions are generally discouraging; yet, in challenging tasks,
+users may appreciate repeated guidance for steps they have already
+completed. To gain additional precision, one strategy might be to
+decode neural signals to provide a direct measure of intention. For
+example, [82] proposes multimodal methods that integrate EEG and
+EMG signals to decode mental states. However, such an approach
+may encounter further challenges with accuracy and portability for
+everyday use.
+9.5 Challenges, improvements, and generalizability
+Despite our efforts, there is still substantial room for system im-
+provement, as well as for work toward more general proactive AR
+assistance. The current system still has a latency of about 2-3 sec-
+onds (limiting application to non-rapid performance), works best
+on pre-defined tasks and can be affected by the limited FoV of the
+AR device. On the other hand, however, Satoriprovides an example
+of a system where modalities and use scenarios can be scaled. We
+describe insights below:
+9.5.1 Interaction latency. Even though Satori manages to reduce
+user wait time via the early forecasting mechanism, the latency was
+still sometimes detectable to participants. P8 mentioned, “Most of the
+time the system knows what I have done in the past step eventually,
+but I wish it could be more responsive so I don’t need to wait for the
+system to recognize what I have done.” The action finish detection
+module is the main source of this latency, as it shares GPU resources
+with the goal prediction module; the data transfer between the GPU
+and CPU can sometimes lead to latency in the action finish detection
+module. We could eliminate this latency by adding more computing
+resources to avoid memory sharing between different modules.
+9.5.2 From pre-defined to adaptive tasks. For the task prediction
+used in Satori, we began with a task planner that matches the tasks
+to be executed with entries from an existing database, which is built
+from manual input. Although this is not the main focus of this pa-
+per, enabling automatic task guidance authoring could improve the
+system’s scalability. Automatic content input poses additional chal-
+lenges in the how to efficiently search, dissect, and format different
+parts (e.g., image, text, animation) of the instructions into multi-
+modal AR assistance, which is beyond this paper’s scope. That said,
+Satori’s implementation does not rely on a specific label set or man-
+ual configuration, making it adaptable to most new tasks regardless
+of whether they are pre-made or not.
+9.5.3 Constraints in FoV. Despite improvement to horizontal FoV ,
+HoloLen2’s vertical FoV is only around 30 degrees, meaning it
+sometimes clips off important contextual information about users’
+hand actions. Video streams from the HoloLens’s official Mixed
+Reality Capture showed that users’ hands are not always in view
+and user interactions are sometimes not visible to the AR device.
+The issue is further exacerbated when the user moves or rotates
+their head, or looks up. Guidance mismatch and prediction error
+often follow. Although Satori’s user confirmation step allows users
+to manually adjust or correct the system’s understanding, frequent
+confirmation could lead to decreased interaction flow and a sub-
+optimal experience. Despite model improvement being a crucial
+--- PAGE 20 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+factor, using a device with a larger vertical FoV might make an
+instant improvement to the overall experience.
+Another possible improvement would entail additional environ-
+mental sensing capabilities, such as better cameras or integrating
+third-person view. Additional sensors could provide a more holistic
+understanding of the environment. This would allow the AR assis-
+tant to offer more precise and contextually appropriate guidance and
+reduce errors caused by missing information. A third-person view
+could provide contextual information when the user’s first-person
+view is obstructed or occluded [60].
+9.5.4 A broader range of assistance modalities could cater to di-
+verse AR assistance needs. The spectrum of human task activities is
+vast, ranging from highly cognitive tasks to more physical ones [21].
+Satori’s current output modalities provide feedback in basic text, im-
+age, and audio, but do not harness more advanced feedback modes
+like visualizations, assistive tools, or animation. Expanding assis-
+tance modalities could present new opportunities for scalability and
+adaptability, such as auditory warnings, dynamic animations, or
+AI-supported navigating or counting tools. These modalities could
+further bridge the gap between virtual guidance and real-world task
+execution by more closely aligning assistance with specific task
+demands.
+9.5.5 Future development for collaborative interactions and social
+dynamics. Humans often perform tasks in group settings, where indi-
+vidual intentions are influenced by social interactions, such as com-
+munication, collaboration, negotiation, and working toward shared
+goals. During our interview, participants suggested that the future
+proactive AR assistant should be capable of recognizing social inter-
+actions and multi-user scenarios, adapting the assistance’s content,
+timing, and frequency to support the group. This view reflects similar
+results from non-AR studies that have highlighted the importance of
+collaborative interaction for AI assistance [115].
+9.6 Limitation and Future Directions
+The primary limitation lies in incomplete prediction of user goals
+(i.e., surrounding objects, history, and actions). In psychology, hu-
+man beliefs are highly complex and nuanced, and our current im-
+plementation only partially captures this complexity. Research in
+cognitive psychology suggests that human beliefs are influenced by
+personal experiences, social influences, and cognitive biases [41, 97].
+Thus, our system may benefit from incorporating more sophisticated
+models and diving into more methods from interdisciplinary research
+on neuroscience and decision-making.
+Additionally, our implementation primarily relies on the GPT
+model, which suffers from network latency, content load, and privacy
+issues. Although we experimented with LLaV A in our early testings,
+the results were not satisfactory. Future work may consider balancing
+the computation between the online LLM models and localized
+models to mitigate the above issues.
+Currently our work only supports the domain of everyday tasks.
+Our implementation using LLM has limited efficacy for domain-
+specific applications. This is critical since AR assistance is widely
+used in specific domains like industry, medicine, and education, and
+its goal is to improve efficiency and reduce human errors. Future
+work should examine proactive AR assistance in these domains, as a
+successful application could support life-saving work and safety.
+10 Conclusion
+We presented Satori, a proactive AR assistant system that integrates
+the concepts from the belief-desire-intention model with fusion archi-
+tecture comprised of LLMs and local vision models to achieve timely,
+context-specific, multimodal AR assistance. Our research expands
+the bounds of the field by presenting a proactive assistance that uses
+user actions, task goals, environmental context, and scene objects
+to automatically provide step-by-step AR assistance. Two formative
+studies involving 12 experts identified four design requirements for
+creating proactive AR assistance, emphasizing the importance of
+understanding human actions, surrounding objects, and task context.
+Integrating with concepts from the BDI model, Satori is capable
+of automatically providing step-by-step instructions that respond
+to users’ task progress. An empirical study with 16 participants
+demonstrated that Satori performs comparably to designer-created
+AR assistance in task guidance for timeliness, content comprehensi-
+bility, usefulness, and efficacy. The results indicate that by capturing
+both user intentions and semantic context, Satori could be used to
+reduce repetitive creation on similar AR assistance and increase
+generalizability and reusability, potentially improving the scalabil-
+ity issues faced by existing AR assistance. Our work opens new
+human-AI collaborative AR experiences for a range of tasks.
+References
+[1] Dejanira Araiza-Illan, Tony Pipe, and Kerstin Eder. 2016. Model-based testing,
+using belief-desire-intentions agents, of control code for robots in collaborative
+human-robot interactions. arXiv preprint arXiv:1603.00656 (2016).
+[2] Victoria Bamicha and Athanasios Drigas. 2022. The Evolutionary Course of
+Theory of Mind-Factors that facilitate or inhibit its operation & the role of ICTs.
+Technium Soc. Sci. J.30 (2022), 138.
+[3] James Baumeister, Seung Youb Ssin, Neven AM ElSayed, Jillian Dorrian,
+David P Webb, James A Walsh, Timothy M Simon, Andrew Irlitti, Ross T
+Smith, Mark Kohler, et al . 2017. Cognitive cost of using augmented reality
+displays. IEEE transactions on visualization and computer graphics 23, 11
+(2017), 2378–2388.
+[4] David Benyon and Dianne Murray. 1993. Adaptive systems: from intelligent
+tutoring to autonomous agents. Knowl. Based Syst. 6, 4 (1993), 179–219. https:
+//doi.org/10.1016/0950-7051(93)90012-I
+[5] Els MA Blijd-Hoogewys and Paul LC van Geert. 2017. Non-linearities in theory-
+of-mind development. Frontiers in Psychology7 (2017), 1970.
+[6] Dan Bohus, Sean Andrist, Nick Saw, Ann Paradiso, Ishani Chakraborty, and
+Mahdi Rad. 2024. SIGMA: An Open-Source Interactive System for Mixed-
+Reality Task Assistance Research–Extended Abstract. In 2024 IEEE Conference
+on Virtual Reality and 3D User Interfaces Abstracts and Workshops (VRW) .
+IEEE, 889–890.
+[7] Leonardo Bonanni, Chia-Hsun Lee, and Ted Selker. 2005. A framework
+for designing intelligent task-oriented augmented reality user interfaces. In
+Proceedings of the 10th International Conference on Intelligent User Inter-
+faces, IUI 2005, San Diego, California, USA, January 10-13, 2005, Robert St.
+Amant, John Riedl, and Anthony Jameson (Eds.). ACM, 317–319. https:
+//doi.org/10.1145/1040830.1040913
+[8] Rafael H Bordini, Amal El Fallah Seghrouchni, Koen Hindriks, Brian Logan, and
+Alessandro Ricci. 2020. Agent programming in the cognitive era. Autonomous
+Agents and Multi-Agent Systems 34 (2020), 1–31.
+[9] Diego Borro, Ángel Suescun, Alfonso Brazález, José Manuel González, Eloy
+Ortega, and Eduardo González. 2021. WARM: Wearable AR and tablet-based
+assistant systems for bus maintenance. Applied Sciences 11, 4 (2021), 1443.
+[10] Carola Botto, Alberto Cannavò, Daniele Cappuccio, Giada Morat, Amir Nema-
+tollahi Sarvestani, Paolo Ricci, Valentina Demarchi, and Alessandra Saturnino.
+2020. Augmented Reality for the Manufacturing Industry: The Case of an As-
+sembly Assistant. In 2020 IEEE Conference on Virtual Reality and 3D User
+Interfaces Abstracts and Workshops, VR Workshops, Atlanta, GA, USA, March
+22-26, 2020. IEEE, 299–304. https://doi.org/10.1109/VRW50115.2020.00068
+[11] Michael Bratman. 1987. Intention, plans, and practical reason. (1987).
+--- PAGE 21 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+[12] Lars Braubach, Alexander Pokahr, and Winfried Lamersdorf. 2005. Jadex: A
+BDI-agent system combining middleware and reasoning. InSoftware agent-based
+applications, platforms and development kits. Springer, 143–168.
+[13] Virginia Braun and Victoria Clarke. 2012. Thematic analysis. American Psycho-
+logical Association.
+[14] Andrei Broder. 2002. A taxonomy of web search. In ACM Sigir forum, V ol. 36.
+ACM New York, NY , USA, 3–10.
+[15] Paolo Busetta, Ralph Rönnquist, Andrew Hodgson, and Andrew Lucas. 1999.
+Jack intelligent agents-components for intelligent agents in java.AgentLink News
+Letter 2, 1 (1999), 2–5.
+[16] Nicolas Carion, Francisco Massa, Gabriel Synnaeve, Nicolas Usunier, Alexan-
+der Kirillov, and Sergey Zagoruyko. 2020. End-to-end object detection with
+transformers. In European conference on computer vision. Springer, 213–229.
+[17] Stephanie M Carlson, Melissa A Koenig, and Madeline B Harms. 2013. Theory
+of mind. Wiley Interdisciplinary Reviews: Cognitive Science4, 4 (2013), 391–
+402.
+[18] Zhutian Chen, Qisen Yang, Jiarui Shan, Tica Lin, Johanna Beyer, Haijun Xia,
+and Hanspeter Pfister. 2023. iball: Augmenting basketball videos with gaze-
+moderated embedded visualizations. In Proceedings of the 2023 CHI Conference
+on Human Factors in Computing Systems. 1–18.
+[19] Karen Church and Barry Smyth. 2009. Understanding the intent behind mo-
+bile information needs. In Proceedings of the 14th international conference on
+Intelligent user interfaces. 247–256.
+[20] Philip R Cohen and Hector J Levesque. 1990. Intention is choice with commit-
+ment. Artificial intelligence 42, 2-3 (1990), 213–261.
+[21] Jamie Costley and Christopher Henry Lange. 2017. Video lectures in e-learning:
+effects of viewership and media diversity on learning, satisfaction, engagement,
+interest, and future behavioral intention. Interactive Technology and Smart
+Education 14, 1 (2017), 14–30.
+[22] J. D’Agostini, L. Bonetti, A. Salee, L. Passerini, G. Fiacco, P. Lavanda, E.
+Motti, Michele Stocco, K. T. Gashay, E. G. Abebe, S. M. Alemu, R. Haghani,
+A. V oltolini, Christophe Strobbe, Nicola Covre, G. Santolini, M. Armellini, T.
+Sacchi, D. Ronchese, C. Furlan, F. Facchinato, Luca Maule, Paolo Tomasin,
+Alberto Fornaser, and Mariolino De Cecco. 2018. An Augmented Reality Virtual
+Assistant to Help Mild Cognitive Impaired Users in Cooking a System Able
+to Recognize the User Status and Personalize the Support. In 2018 Workshop
+on Metrology for Industry 4.0 and IoT, Brescia, Italy, April 16-18, 2018. IEEE,
+12–17. https://doi.org/10.1109/METROI4.2018.8428314
+[23] David Dearman, Melanie Kellar, and Khai N Truong. 2008. An examination of
+daily information needs and sharing opportunities. In Proceedings of the 2008
+ACM conference on Computer supported cooperative work. 679–688.
+[24] Yang Deng, Wenqiang Lei, Minlie Huang, and Tat-Seng Chua. 2023. Rethinking
+Conversational Agents in the Era of LLMs: Proactivity, Non-collaborativity, and
+Beyond. In Proceedings of the Annual International ACM SIGIR Conference on
+Research and Development in Information Retrieval in the Asia Pacific Region
+(Beijing, China) (SIGIR-AP ’23). Association for Computing Machinery, New
+York, NY , USA, 298–301. https://doi.org/10.1145/3624918.3629548
+[25] Brian R Duffy, Mauro Dragone, and Gregory MP O’Hare. 2005. Social robot
+architecture: A framework for explicit social interaction. In Android Science:
+Towards Social Mechanisms, CogSci 2005 Workshop, Stresa, Italy. 3–4.
+[26] David Escobar-Castillejos, Julieta Noguez, Fernando Bello, Luis Neri, Alejan-
+dra J Magana, and Bedrich Benes. 2020. A review of training and guidance
+systems in medical surgery. Applied Sciences 10, 17 (2020), 5752.
+[27] Loris Fichera, Daniele Marletta, Vincenzo Nicosia, and Corrado Santoro.
+2011. Flexible robot strategy design using belief-desire-intention model. In
+Research and Education in Robotics-EUROBOT 2010: International Confer-
+ence, Rapperswil-Jona, Switzerland, May 27-30, 2010, Revised Selected Papers.
+Springer, 57–71.
+[28] James Frandsen, Joe Tenny, Walter Frandsen Jr, and Yuri Hovanski. 2023. An
+augmented reality maintenance assistant with real-time quality inspection on
+handheld mobile devices. The International Journal of Advanced Manufacturing
+Technology 125, 9 (2023), 4253–4270.
+[29] Chris Frith and Uta Frith. 2005. Theory of mind. Current biology 15, 17 (2005),
+R644–R645.
+[30] Qi Gao, Wei Xu, Mowei Shen, and Zaifeng Gao. 2023. Agent Teaming Situation
+Awareness (ATSA): A Situation Awareness Framework for Human-AI Teaming.
+CoRR abs/2308.16785 (2023). https://doi.org/10.48550/ARXIV .2308.16785
+arXiv:2308.16785
+[31] Michael Georgeff, Barney Pell, Martha Pollack, Milind Tambe, and Michael
+Wooldridge. 1999. The belief-desire-intention model of agency. In Intelligent
+Agents V: Agents Theories, Architectures, and Languages: 5th International
+Workshop, ATAL’98 Paris, France, July 4–7, 1998 Proceedings 5 . Springer,
+1–10.
+[32] Georgi Z Georgiev. 2019. Statistical methods in online A/B testing . Self-
+Published.
+[33] Sebastian Gottifredi, Mariano Tucat, Daniel Corbatta, Alejandro Javier García,
+and Guillermo Ricardo Simari. 2008. A BDI architecture for high level robot
+deliberation. In XIV Congreso Argentino de Ciencias de la Computación.
+[34] Weili Guan, Xuemeng Song, Kejie Wang, Haokun Wen, Hongda Ni, Yaowei
+Wang, and Xiaojun Chang. 2023. Egocentric early action prediction via multi-
+modal transformer-based dual action prediction. IEEE Transactions on Circuits
+and Systems for Video Technology33, 9 (2023), 4472–4483.
+[35] Sandra G Hart. 2006. NASA-task load index (NASA-TLX); 20 years later.
+In Proceedings of the human factors and ergonomics society annual meeting ,
+V ol. 50. Sage publications Sage CA: Los Angeles, CA, 904–908.
+[36] Morgan Harvey, Marc Langheinrich, and Geoff Ward. 2016. Remembering
+through lifelogging: A survey of human memory augmentation. Pervasive Mob.
+Comput. 27 (2016), 14–26. https://doi.org/10.1016/J.PMCJ.2015.12.002
+[37] Koen V Hindriks. 2009. Programming rational agents in GOAL. In Multi-agent
+programming: Languages, tools and applications. Springer, 119–157.
+[38] Koen V Hindriks, Frank S de Boer, Wiebe van der Hoek, and John-Jules Ch
+Meyer. 1998. Formal semantics for an abstract agent programming language.
+In Intelligent Agents IV Agent Theories, Architectures, and Languages: 4th
+International Workshop, ATAL’97 Providence, Rhode Island, USA, July 24–26,
+1997 Proceedings 4. Springer, 215–229.
+[39] Pranut Jain, Rosta Farzan, and Adam J Lee. 2023. Co-Designing with Users the
+Explanations for a Proactive Auto-Response Messaging Agent. Proceedings of
+the ACM on Human-Computer Interaction 7, MHCI (2023), 1–23.
+[40] Baoxiong Jia, Ting Lei, Song-Chun Zhu, and Siyuan Huang. 2022. Egotaskqa:
+Understanding human tasks in egocentric videos.Advances in Neural Information
+Processing Systems 35 (2022), 3343–3360.
+[41] Daniel Kahneman and Amos Tversky. 2013. Prospect theory: An analysis of
+decision under risk. In Handbook of the fundamentals of financial decision
+making: Part I. World Scientific, 99–127.
+[42] Burak Karaduman, Baris Tekin Tezel, and Moharram Challenger. 2023. Rational
+software agents with the BDI reasoning model for Cyber–Physical Systems.
+Engineering Applications of Artificial Intelligence 123 (2023), 106478.
+[43] Kangsoo Kim, Luke Boelling, Steffen Haesler, Jeremy Bailenson, Gerd Bruder,
+and Greg F Welch. 2018. Does a digital assistant need a body? The influence of
+visual embodiment and social behavior on the perception of intelligent virtual
+agents in AR. In 2018 IEEE International Symposium on Mixed and Augmented
+Reality (ISMAR). IEEE, 105–114.
+[44] Sojung Kim, Hui Xi, Santosh Mungle, and Young-Jun Son. 2012. Modeling
+human interactions with learning under the extended belief-desire-intention
+framework. In IIE Annual Conference. Proceedings. Institute of Industrial and
+Systems Engineers (IISE), 1.
+[45] David Kinny, Michael Georgeff, and Anand Rao. 1996. A methodology and
+modelling technique for systems of BDI agents. In European workshop on
+modelling autonomous agents in a multi-agent world. Springer, 56–71.
+[46] Yu Kong and Yun Fu. 2022. Human action recognition and prediction: A survey.
+International Journal of Computer Vision 130, 5 (2022), 1366–1401.
+[47] Maximilian König, Martin Stadlmaier, Tobias Rusch, Robin Sochor, Lukas
+Merkel, Stefan Braunreuther, and Johannes Schilp. 2019. MA 2 RA-manual
+assembly augmented reality assistant. In 2019 IEEE International Conference on
+Industrial Engineering and Engineering Management (IEEM). IEEE, 501–505.
+[48] Fotios K Konstantinidis, Ioannis Kansizoglou, Nicholas Santavas, Spyridon G
+Mouroutsos, and Antonios Gasteratos. 2020. Marma: A mobile augmented
+reality maintenance assistant for fast-track repair procedures in the context of
+industry 4.0. Machines 8, 4 (2020), 88.
+[49] Chulmo Koo, Youhee Joun, Heejeong Han, and Namho Chung. 2016. A struc-
+tural model for destination travel intention as a media exposure: Belief-desire-
+intention model perspective. International Journal of Contemporary Hospitality
+Management 28, 7 (2016), 1338–1360.
+[50] Matthias Kraus, Marvin R. G. Schiller, Gregor Behnke, Pascal Bercher, Michael
+Dorna, Michael Dambier, Birte Glimm, Susanne Biundo, and Wolfgang Minker.
+2020. "Was that successful?" On Integrating Proactive Meta-Dialogue in a DIY-
+Assistant using Multimodal Cues. In ICMI ’20: International Conference on
+Multimodal Interaction, Virtual Event, The Netherlands, October 25-29, 2020,
+Khiet P. Truong, Dirk Heylen, Mary Czerwinski, Nadia Berthouze, Mohamed
+Chetouani, and Mikio Nakano (Eds.). ACM, 585–594. https://doi.org/10.1145/
+3382507.3418818
+[51] Matthias Kraus, Nicolas Wagner, Zoraida Callejas, and Wolfgang Minker. 2021.
+The Role of Trust in Proactive Conversational Assistants. IEEE Access 9 (2021),
+112821–112836. https://doi.org/10.1109/ACCESS.2021.3103893
+[52] Matthias Kraus, Nicolas Wagner, and Wolfgang Minker. 2020. Effects of Proac-
+tive Dialogue Strategies on Human-Computer Trust. In Proceedings of the 28th
+ACM Conference on User Modeling, Adaptation and Personalization, UMAP
+2020, Genoa, Italy, July 12-18, 2020, Tsvi Kuflik, Ilaria Torre, Robin Burke, and
+Cristina Gena (Eds.). ACM, 107–116. https://doi.org/10.1145/3340631.3394840
+[53] Matthias Kraus, Nicolas Wagner, and Wolfgang Minker. 2021. Modelling and
+Predicting Trust for Developing Proactive Dialogue Strategies in Mixed-Initiative
+Interaction. In ICMI ’21: International Conference on Multimodal Interaction,
+Montréal, QC, Canada, October 18-22, 2021 , Zakia Hammal, Carlos Busso,
+Catherine Pelachaud, Sharon L. Oviatt, Albert Ali Salah, and Guoying Zhao
+(Eds.). ACM, 131–140. https://doi.org/10.1145/3462244.3479906
+--- PAGE 22 ---
+CHI ’25, April 26-May 1, 2025, Yokohama, Japan Li and Wu, et al.
+[54] Matthias Kraus, Nicolas Wagner, and Wolfgang Minker. 2022. ProDial - An
+Annotated Proactive Dialogue Act Corpus for Conversational Assistants using
+Crowdsourcing. In Proceedings of the Thirteenth Language Resources and Eval-
+uation Conference, LREC 2022, Marseille, France, 20-25 June 2022, Nicoletta
+Calzolari, Frédéric Béchet, Philippe Blache, Khalid Choukri, Christopher Cieri,
+Thierry Declerck, Sara Goggi, Hitoshi Isahara, Bente Maegaard, Joseph Mari-
+ani, Hélène Mazo, Jan Odijk, and Stelios Piperidis (Eds.). European Language
+Resources Association, 3164–3173. https://aclanthology.org/2022.lrec-1.339
+[55] Yi Lai, Atreyi Kankanhalli, and Desmond C. Ong. 2021. Human-AI Collabora-
+tion in Healthcare: A Review and Research Agenda. In54th Hawaii International
+Conference on System Sciences, HICSS 2021, Kauai, Hawaii, USA, January 5,
+2021. ScholarSpace, 1–10. https://hdl.handle.net/10125/70657
+[56] Ze-Hao Lai, Wenjin Tao, Ming C Leu, and Zhaozheng Yin. 2020. Smart aug-
+mented reality instructional system for mechanical assembly towards worker-
+centered intelligent manufacturing. Journal of Manufacturing Systems 55 (2020),
+69–81.
+[57] Jean-François Lapointe, Mohand Saïd Allili, Luc Belliveau, Loucif Hebbache,
+Dariush Amirkhani, and Hicham Sekkati. 2022. AI-AR for&nbsp;Bridge Inspec-
+tion by&nbsp;Drone. In Virtual, Augmented and Mixed Reality: Applications in
+Education, Aviation and Industry: 14th International Conference, VAMR 2022,
+Held as Part of the 24th HCI International Conference, HCII 2022, Virtual Event,
+June 26 – July 1, 2022, Proceedings, Part II. Springer-Verlag, Berlin, Heidelberg,
+302–313. https://doi.org/10.1007/978-3-031-06015-1_21
+[58] Larry L Laster and Mary F Johnson. 2003. Non-inferiority trials: the ‘at least as
+good as’ criterion. Statistics in Medicine 22, 2 (2003), 187–200.
+[59] Thao Minh Le, Vuong Le, Svetha Venkatesh, and Truyen Tran. 2021. Hierarchical
+Conditional Relation Networks for Multimodal Video Question Answering. Int.
+J. Comput. Vis. 129, 11 (2021), 3027–3050. https://doi.org/10.1007/S11263-
+021-01514-3
+[60] Gun A Lee, Hye Sun Park, and Mark Billinghurst. 2019. Optical-reflection type
+3d augmented reality mirrors. In Proceedings of the 25th ACM symposium on
+virtual reality software and technology. 1–2.
+[61] Mina Lee, Percy Liang, and Qian Yang. 2022. CoAuthor: Designing a Human-
+AI Collaborative Writing Dataset for Exploring Language Model Capabilities.
+In CHI ’22: CHI Conference on Human Factors in Computing Systems, New
+Orleans, LA, USA, 29 April 2022 - 5 May 2022 , Simone D. J. Barbosa, Cliff
+Lampe, Caroline Appert, David A. Shamma, Steven Mark Drucker, Julie R.
+Williamson, and Koji Yatani (Eds.). ACM, 388:1–388:19. https://doi.org/10.
+1145/3491102.3502030
+[62] Seung Ho Lee. 2009. Integrated human decision behavior modeling under an
+extended belief-desire-intention framework. The University of Arizona.
+[63] Emmanuel Lesaffre. 2008. Superiority, equivalence, and non-inferiority trials.
+Bulletin of the NYU hospital for joint diseases 66, 2 (2008).
+[64] Alan M Leslie, Tim P German, and Pamela Polizzi. 2005. Belief-desire reasoning
+as a process of selection. Cognitive psychology 50, 1 (2005), 45–85.
+[65] James R Lewis. 1995. IBM computer usability satisfaction questionnaires: psy-
+chometric evaluation and instructions for use. International Journal of Human-
+Computer Interaction 7, 1 (1995), 57–78.
+[66] Junnan Li, Dongxu Li, Silvio Savarese, and Steven C. H. Hoi. 2023. BLIP-2:
+Bootstrapping Language-Image Pre-training with Frozen Image Encoders and
+Large Language Models. In International Conference on Machine Learning,
+ICML 2023, 23-29 July 2023, Honolulu, Hawaii, USA (Proceedings of Machine
+Learning Research, Vol. 202), Andreas Krause, Emma Brunskill, Kyunghyun
+Cho, Barbara Engelhardt, Sivan Sabato, and Jonathan Scarlett (Eds.). PMLR,
+19730–19742. https://proceedings.mlr.press/v202/li23q.html
+[67] Jiahao Nick Li, Yan Xu, Tovi Grossman, Stephanie Santosa, and Michelle Li.
+2024. OmniActions: Predicting Digital Actions in Response to Real-World
+Multimodal Sensory Inputs with LLMs. In Proceedings of the CHI Conference
+on Human Factors in Computing Systems. 1–22.
+[68] Yin Li, Zhefan Ye, and James M Rehg. 2015. Delving into egocentric actions. In
+Proceedings of the IEEE conference on computer vision and pattern recognition.
+287–295.
+[69] Hing Lie, Kachina Studer, Zhen Zhao, Ben Thomson, Dishita G Turakhia, and
+John Liu. 2023. Training for Open-Ended Drilling through a Virtual Reality
+Simulation. In 2023 IEEE International Symposium on Mixed and Augmented
+Reality (ISMAR). 366–375. https://doi.org/10.1109/ISMAR59233.2023.00051
+[70] David Lindlbauer, Anna Maria Feit, and Otmar Hilliges. 2019. Context-aware
+online adaptation of mixed reality interfaces. In Proceedings of the 32nd annual
+ACM symposium on user interface software and technology. 147–160.
+[71] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee. 2024. Visual
+instruction tuning. Advances in neural information processing systems36 (2024).
+[72] Frederick Hansen Lund. 1925. The psychology of belief. The Journal of
+Abnormal and Social Psychology 20, 1 (1925), 63.
+[73] Zongnan Ma, Jingru Men, Fuchun Zhang, and Zhixiong Nan. 2024. Egocentric
+intention object prediction based on a human-like manner. Egyptian Informatics
+Journal 26 (2024), 100482.
+[74] Amama Mahmood, Jeanie W. Fung, Isabel Won, and Chien-Ming Huang. 2022.
+Owning Mistakes Sincerely: Strategies for Mitigating AI Errors. In CHI ’22:
+CHI Conference on Human Factors in Computing Systems, New Orleans, LA,
+USA, 29 April 2022 - 5 May 2022, Simone D. J. Barbosa, Cliff Lampe, Caroline
+Appert, David A. Shamma, Steven Mark Drucker, Julie R. Williamson, and Koji
+Yatani (Eds.). ACM, 578:1–578:11. https://doi.org/10.1145/3491102.3517565
+[75] Michael F. McTear. 1993. User modelling for adaptive computer systems: a
+survey of recent developments. Artif. Intell. Rev. 7, 3-4 (1993), 157–184. https:
+//doi.org/10.1007/BF00849553
+[76] Anna-Maria Meck, Christoph Draxler, and Thurid V ogt. 2023. How may I
+interrupt? Linguistic-driven design guidelines for proactive in-car voice assistants.
+International Journal of Human–Computer Interaction (2023), 1–15.
+[77] Christian Meurisch, Maria-Dorina Ionescu, Benedikt Schmidt, and Max
+Mühlhäuser. 2017. Reference model of next-generation digital personal as-
+sistant: integrating proactive behavior. In Adjunct Proceedings of the 2017
+ACM International Joint Conference on Pervasive and Ubiquitous Comput-
+ing and Proceedings of the 2017 ACM International Symposium on Wearable
+Computers, UbiComp/ISWC 2017, Maui, HI, USA, September 11-15, 2017, Se-
+ungyon Claire Lee, Leila Takayama, and Khai N. Truong (Eds.). ACM, 149–152.
+https://doi.org/10.1145/3123024.3123145
+[78] Christian Meurisch, Cristina A. Mihale-Wilson, Adrian Hawlitschek, Florian
+Giger, Florian Müller, Oliver Hinz, and Max Mühlhäuser. 2020. Exploring User
+Expectations of Proactive AI Systems. Proc. ACM Interact. Mob. Wearable
+Ubiquitous Technol.4, 4 (2020), 146:1–146:22. https://doi.org/10.1145/3432193
+[79] Ondrej Miksik, I. Munasinghe, J. Asensio-Cubero, S. Reddy Bethi, S.-T. Huang,
+S. Zylfo, X. Liu, T. Nica, A. Mitrocsak, S. Mezza, Rory Beard, Ruibo Shi,
+Raymond W. M. Ng, Pedro A. M. Mediano, Zafeirios Fountas, S.-H. Lee, J.
+Medvesek, H. Zhuang, Yvonne Rogers, and Pawel Swietojanski. 2020. Build-
+ing Proactive V oice Assistants: When and How (not) to Interact. CoRR
+abs/2005.01322 (2020). arXiv:2005.01322 https://arxiv.org/abs/2005.01322
+[80] Matthias Minderer, Alexey Gritsenko, Austin Stone, Maxim Neumann, Dirk
+Weissenborn, Alexey Dosovitskiy, Aravindh Mahendran, Anurag Arnab, Mostafa
+Dehghani, Zhuoran Shen, et al. 2022. Simple open-vocabulary object detection.
+In European Conference on Computer Vision. Springer, 728–755.
+[81] David L Morgan, Jutta Ataie, Paula Carder, and Kim Hoffman. 2013. Introducing
+dyadic interviews as a method for collecting qualitative data. Qualitative health
+research 23, 9 (2013), 1276–1284.
+[82] Willy Nguyen, Klaus Gramann, and Lukas Gehrke. 2023. Modeling the In-
+tent to Interact with VR using Physiological Features. IEEE Transactions on
+Visualization and Computer Graphics (2023).
+[83] Alexandre Pauchet, Nathalie Chaignaud, and Amal El Fallah Seghrouchni. 2007.
+A computational model of human interaction and planning for heterogeneous
+multi-agent systems. In Proceedings of the 6th international joint conference on
+Autonomous agents and multiagent systems. 1–3.
+[84] Veljko Pejovic and Mirco Musolesi. 2015. Anticipatory mobile computing: A
+survey of the state of the art and research challenges. ACM Computing Surveys
+(CSUR) 47, 3 (2015), 1–29.
+[85] David Pereira, Eugnio Oliveira, Nelma Moreira, and Lus Sarmento. 2005. To-
+wards an architecture for emotional BDI agents. In 2005 portuguese conference
+on artificial intelligence. IEEE, 40–46.
+[86] Nicolas Porot and Eric Mandelbaum. 2021. The science of belief: A progress
+report. Wiley Interdisciplinary Reviews: Cognitive Science12, 2 (2021), e1539.
+[87] David Premack and Guy Woodruff. 1978. Does the chimpanzee have a theory of
+mind? Behavioral and brain sciences 1, 4 (1978), 515–526.
+[88] Long Qian, Anton Deguet, and Peter Kazanzides. 2018. ARssist: augmented real-
+ity on a head-mounted display for the first assistant in robotic surgery.Healthcare
+technology letters 5, 5 (2018), 194–200.
+[89] Rodrigo Chacón Quesada and Yiannis Demiris. 2022. Proactive Robot Assis-
+tance: Affordance-Aware Augmented Reality User Interfaces. IEEE Robotics &
+Automation Magazine 29, 1 (2022), 22–34. https://doi.org/10.1109/MRA.2021.
+3136789
+[90] Mashfiqui Rabbi, Min Hane Aung, Mi Zhang, and Tanzeem Choudhury. 2015.
+MyBehavior: automatic personalized health feedback from user behaviors and
+preferences using smartphones. In Proceedings of the 2015 ACM International
+Joint Conference on Pervasive and Ubiquitous Computing, UbiComp 2015,
+Osaka, Japan, September 7-11, 2015, Kenji Mase, Marc Langheinrich, Daniel
+Gatica-Perez, Hans Gellersen, Tanzeem Choudhury, and Koji Yatani (Eds.).
+ACM, 707–718. https://doi.org/10.1145/2750858.2805840
+[91] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh,
+Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark,
+et al. 2021. Learning transferable visual models from natural language supervi-
+sion. In International conference on machine learning. PMLR, 8748–8763.
+[92] Anand S Rao. 1996. AgentSpeak (L): BDI agents speak out in a logical com-
+putable language. In European workshop on modelling autonomous agents in a
+multi-agent world. Springer, 42–55.
+[93] Anand S Rao and Michael P Georgeff. 1997. Modeling rational agents within a
+BDI-architecture. Readings in agents (1997), 317–328.
+[94] Anand S Rao and Michael P Georgeff. 1998. Decision procedures for BDI logics.
+(1998).
+--- PAGE 23 ---
+Satori: Towards Proactive AR Assistant with Belief-Desire-Intention User Modeling CHI ’25, April 26-May 1, 2025, Yokohama, Japan
+[95] Mengyang Ren, Liang Dong, Ziqing Xia, Jingchen Cong, and Pai Zheng. 2023.
+A Proactive Interaction Design Method for Personalized User Context Prediction
+in Smart-Product Service System. Procedia CIRP 119 (2023), 963–968. https:
+//doi.org/10.1016/j.procir.2023.01.021 The 33rd CIRP Design Conference.
+[96] Ivan Rodin, Antonino Furnari, Dimitrios Mavroeidis, and Giovanni Maria
+Farinella. 2021. Predicting the future from first person (egocentric) vision:
+A survey. Computer Vision and Image Understanding 211 (2021), 103252.
+[97] Lee Ross and Richard E Nisbett. 2011.The person and the situation: Perspectives
+of social psychology. Pinter & Martin Publishers.
+[98] Gabriele Sara, Giuseppe Todde, and Maria Caria. 2022. Assessment of video
+see-through smart glasses for augmented reality to support technicians during
+milking machine maintenance. Scientific Reports 12, 1 (2022), 15729.
+[99] Ruhi Sarikaya. 2017. The Technology Behind Personal Digital Assistants: An
+overview of the system architecture and key components. IEEE Signal Process.
+Mag. 34, 1 (2017), 67–81. https://doi.org/10.1109/MSP.2016.2617341
+[100] Andreas J. Schmid, Oliver Weede, and Heinz Worn. 2007. Proactive Robot
+Task Selection Given a Human Intention Estimate. In RO-MAN 2007 - The 16th
+IEEE International Symposium on Robot and Human Interactive Communication.
+726–731. https://doi.org/10.1109/ROMAN.2007.4415181
+[101] Benedikt Schmidt, Sebastian Benchea, Rüdiger Eichin, and Christian Meurisch.
+2015. Fitness tracker or digital personal coach: how to personalize training.
+In Proceedings of the 2015 ACM International Joint Conference on Pervasive
+and Ubiquitous Computing and Proceedings of the 2015 ACM International
+Symposium on Wearable Computers, UbiComp/ISWC Adjunct 2015, Osaka,
+Japan, September 7-11, 2015, Kenji Mase, Marc Langheinrich, Daniel Gatica-
+Perez, Hans Gellersen, Tanzeem Choudhury, and Koji Yatani (Eds.). ACM,
+1063–1067. https://doi.org/10.1145/2800835.2800961
+[102] Maria Schmidt, Wolfgang Minker, and Steffen Werner. 2020. How Users React
+to Proactive V oice Assistant Behavior While Driving. InProceedings of The 12th
+Language Resources and Evaluation Conference, LREC 2020, Marseille, France,
+May 11-16, 2020, Nicoletta Calzolari, Frédéric Béchet, Philippe Blache, Khalid
+Choukri, Christopher Cieri, Thierry Declerck, Sara Goggi, Hitoshi Isahara, Bente
+Maegaard, Joseph Mariani, Hélène Mazo, Asunción Moreno, Jan Odijk, and
+Stelios Piperidis (Eds.). European Language Resources Association, 485–490.
+https://aclanthology.org/2020.lrec-1.61/
+[103] Philipp M. Scholl, Matthias Wille, and Kristof Van Laerhoven. 2015. Wearables
+in the wet lab: a laboratory system for capturing and guiding experiments. In
+Proceedings of the 2015 ACM International Joint Conference on Pervasive and
+Ubiquitous Computing, UbiComp 2015, Osaka, Japan, September 7-11, 2015,
+Kenji Mase, Marc Langheinrich, Daniel Gatica-Perez, Hans Gellersen, Tanzeem
+Choudhury, and Koji Yatani (Eds.). ACM, 589–599. https://doi.org/10.1145/
+2750858.2807547
+[104] Junxiao Shen, John J. Dudley, and Per Ola Kristensson. 2023. Encode-Store-
+Retrieve: Enhancing Memory Augmentation through Language-Encoded Ego-
+centric Perception. CoRR abs/2308.05822 (2023). https://doi.org/10.48550/
+ARXIV .2308.05822 arXiv:2308.05822
+[105] Naai-Jung Shih, Hui-Xu Chen, Tzu-Yu Chen, and Yi-Ting Qiu. 2020. Digital
+preservation and reconstruction of old cultural elements in augmented reality
+(AR). Sustainability 12, 21 (2020), 9262.
+[106] Dishita Turakhia, Zane Mroue, Peiling Jiang, and Stefanie Mueller. 2024. Gen-
+erating Reflection Prompts in Self-Directed Learning Activities with Genera-
+tive AI. An MIT Exploration of Generative AI (sep 10 2024). https://mit-
+genai.pubpub.org/pub/kju0447a.
+[107] Dishita G Turakhia, Peiling Jiang, and Stefanie Mueller. 2023. The Reflective
+Make-AR In-Action: Using Augmented Reality for Reflection-based Learning
+of Makerskills. In Extended Abstracts of the 2023 CHI Conference on Human
+Factors in Computing Systems (Hamburg, Germany) (CHI EA ’23). Association
+for Computing Machinery, New York, NY , USA, Article 276, 6 pages. https:
+//doi.org/10.1145/3544549.3585850
+[108] Dishita G Turakhia, Yini Qi, Lotta-Gili Blumberg, Andrew Wong, and Stefanie
+Mueller. 2021. Can Physical Tools that Adapt their Shape based on a Learner’s
+Performance Help in Motor Skill Training?. In Proceedings of the Fifteenth
+International Conference on Tangible, Embedded, and Embodied Interaction
+(Salzburg, Austria) (TEI ’21). Association for Computing Machinery, New York,
+NY , USA, Article 17, 12 pages. https://doi.org/10.1145/3430524.3440636
+[109] K Ujjwal and J Chodorowski. [n. d.]. A case study of adding proactivity in indoor
+social robots using belief-desire-intention (bdi) model, vol. 4 (4)(2019).
+[110] Kent P. Vaubel and Charles F. Gettys. 1990. Inferring User Expertise for Adaptive
+Interfaces. Hum. Comput. Interact. 5, 1 (1990), 95–117. https://doi.org/10.1207/
+S15327051HCI0501_3
+[111] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi,
+Quoc V Le, Denny Zhou, et al. 2022. Chain-of-thought prompting elicits rea-
+soning in large language models. Advances in neural information processing
+systems 35 (2022), 24824–24837.
+[112] Henry M Wellman. 2018. Theory of mind: The state of the art.European Journal
+of Developmental Psychology 15, 6 (2018), 728–755.
+[113] Guande Wu, Jianzhe Lin, and Cláudio T. Silva. 2022. IntentVizor: Towards
+Generic Query Guided Interactive Video Summarization. In IEEE/CVF Confer-
+ence on Computer Vision and Pattern Recognition, CVPR 2022, New Orleans,
+LA, USA, June 18-24, 2022 . IEEE, 10493–10502. https://doi.org/10.1109/
+CVPR52688.2022.01025
+[114] Guande Wu, Chen Zhao, Claudio Silva, and He He. 2024. Your Co-Workers
+Matter: Evaluating Collaborative Capabilities of Language Models in Blocks
+World. arXiv preprint arXiv:2404.00246 (2024).
+[115] Guande Wu, Chen Zhao, Cl’audio T. Silva, and He He. 2024. Your Co-Workers
+Matter: Evaluating Collaborative Capabilities of Language Models in Blocks
+World. In Findings of the Association for Computational Linguistics, ACL 2024,
+Bangkok, Thailand and virtual meeting, August 11-16, 2024, Lun-Wei Ku, Andre
+Martins, and Vivek Srikumar (Eds.). Association for Computational Linguistics,
+4941–4957. https://doi.org/10.18653/v1/2024.findings-acl.294
+[116] Jincenzi Wu, Zhuang Chen, Jiawen Deng, Sahand Sabour, Helen Meng, and
+Minlie Huang. 2023. Coke: A cognitive knowledge graph for machine theory of
+mind. arXiv preprint arXiv:2305.05390 (2023).
+[117] Jun Xiao, Richard Catrambone, and John T. Stasko. 2003. Be Quiet? Evaluating
+Proactive and Reactive User Interface Assistants. In Human-Computer Interac-
+tion INTERACT ’03: IFIP TC13 International Conference on Human-Computer
+Interaction, 1st-5th September 2003, Zurich, Switzerland, Matthias Rauterberg,
+Marino Menozzi, and Janet Wesson (Eds.). IOS Press.
+[118] Surya B. Yadav. 2010. A conceptual model for user-centered quality information
+retrieval on the World Wide Web. J. Intell. Inf. Syst. 35, 1 (2010), 91–121.
+https://doi.org/10.1007/S10844-009-0090-Y
+[119] Yunyi Yang, Yunhao Li, and Xiaojun Quan. 2021. UBAR: Towards Fully End-to-
+End Task-Oriented Dialog System with GPT-2. InThirty-Fifth AAAI Conference
+on Artificial Intelligence, AAAI 2021, Thirty-Third Conference on Innovative
+Applications of Artificial Intelligence, IAAI 2021, The Eleventh Symposium
+on Educational Advances in Artificial Intelligence, EAAI 2021, Virtual Event,
+February 2-9, 2021. AAAI Press, 14230–14238. https://doi.org/10.1609/AAAI.
+V35I16.17674
+[120] Neil Yorke-Smith, Shahin Saadati, Karen L. Myers, and David N. Morley. 2012.
+The Design of a Proactive Personal Agent for Task Management. Int. J. Artif.
+Intell. Tools 21, 1 (2012). https://doi.org/10.1142/S0218213012500042
+[121] Difeng Yu, Ruta Desai, Ting Zhang, Hrvoje Benko, Tanya R Jonker, and Aakar
+Gupta. 2022. Optimizing the timing of intelligent suggestion in virtual reality.
+In Proceedings of the 35th Annual ACM Symposium on User Interface Software
+and Technology. 1–20.
+[122] Nima Zargham, Leon Reicherts, Michael Bonfert, Sarah Theres V oelkel, Jo-
+hannes Schöning, Rainer Malaka, and Yvonne Rogers. 2022. Understanding
+Circumstances for Desirable Proactive Behaviour of V oice Assistants: The Proac-
+tivity Dilemma. In CUI 2022: 4th Conference on Conversational User Interfaces,
+Glasgow, United Kingdom, July 26 - 28, 2022, Martin Halvey, Mary Ellen Foster,
+Jeff Dalton, Cosmin Munteanu, and Johanne Trippas (Eds.). ACM, 3:1–3:14.
+https://doi.org/10.1145/3543829.3543834
+[123] Yichi Zhang, Zhijian Ou, and Zhou Yu. 2020. Task-Oriented Dialog Systems
+That Consider Multiple Appropriate Responses under the Same Context. In The
+Thirty-Fourth AAAI Conference on Artificial Intelligence, AAAI 2020, The Thirty-
+Second Innovative Applications of Artificial Intelligence Conference, IAAI 2020,
+The Tenth AAAI Symposium on Educational Advances in Artificial Intelligence,
+EAAI 2020, New York, NY, USA, February 7-12, 2020. AAAI Press, 9604–9611.
+https://doi.org/10.1609/AAAI.V34I05.6507
+[124] Naim Zierau, Christian Engel, Matthias Söllner, and Jan Marco Leimeister. 2020.
+Trust in Smart Personal Assistants: A Systematic Literature Review and Develop-
+ment of a Research Agenda. In Entwicklungen, Chancen und Herausforderungen
+der Digitalisierung: Proceedings der 15. Internationalen Tagung Wirtschaftsin-
+formatik, WI 2020, Potsdam, Germany, March 9-11, 2020. Zentrale Tracks ,
+Norbert Gronau, Moreen Heine, Hanna Krasnova, and K. Poustcchi (Eds.). GITO
+Verlag, 99–114. https://doi.org/10.30844/WI_2020_A7-ZIERAU

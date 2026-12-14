@@ -4,10 +4,12 @@ import { View } from 'react-native';
 import { reviewBadge, SafetyRules, StepList, SuppliesCard } from '@/features/CarePlan';
 import { DevicesTab } from '@/features/Devices';
 import { NewRecording } from '@/features/Draft';
+import { VisualQuestionReview } from '@/features/VisualQuestionReview';
+import { pendingReview, questionRows } from '@/model/visualQuestions';
 import { ComingSoon, PlanStatus, stepNames } from '@/features/status';
 import { actionNeedsReview } from '@/model/plan';
 import { usePlan } from '@/store/PlanStore';
-import { Banner, Body, Nav, Screen, Segmented, Tabs } from '@/ui/components';
+import { Banner, Body, LinkText, Nav, Screen, Segmented, Tabs } from '@/ui/components';
 
 // N2 Care Steps, N3 Safety Rules, and N5 (N2 with the "saved" banner, after Save & sync).
 export default function NurseInstruction() {
@@ -15,10 +17,15 @@ export default function NurseInstruction() {
   const { current, patient, demo } = usePlan();
   const [tab, setTab] = useState<'instruction' | 'feedback' | 'devices'>(openTab === 'devices' && !demo ? 'devices' : 'instruction');
   const [view, setView] = useState<'steps' | 'rules'>('steps');
+  const [reviewingQuestions, setReviewingQuestions] = useState(false);
 
   if (!current || !patient) return <Screen><PlanStatus /></Screen>;
   const { plan } = current;
   const firstName = patient.name.split(' ')[0];
+  const questions = questionRows(plan);
+  const pending = questions.filter(({ target }) => pendingReview(target)).length;
+  if (reviewingQuestions && questions.length)
+    return <VisualQuestionReview key={current.version} plan={plan} close={() => setReviewingQuestions(false)} />;
   const changed = stepNames(plan, current.changed_step_ids);
   const firstOpen = saved
     ? current.changed_step_ids.slice(0, 1)
@@ -47,6 +54,11 @@ export default function NurseInstruction() {
               { label: 'Safety Rules', active: view === 'rules', onPress: () => setView('rules') },
             ]}
           />
+          {questions.length > 0 && (
+            <LinkText onPress={() => setReviewingQuestions(true)}>
+              Questions & guidance · {pending ? `${pending} pending review` : 'Review wording'}
+            </LinkText>
+          )}
           {view === 'steps' ? (
             <View style={{ gap: 10 }}>
               {saved && (

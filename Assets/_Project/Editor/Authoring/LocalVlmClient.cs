@@ -33,7 +33,7 @@ namespace HomeCare.Authoring
             var parts = new JArray(new JObject { ["type"] = "text", ["text"] = userContent });
             foreach (var attachment in attachments)
             {
-                if (Provider == "ollama" && attachment.scope == "whole_step")
+                if (Provider != "gemini" && attachment.scope == "whole_step")
                     throw new ArgumentException("The local prototype accepts images only. Whole-step video is not supported and cannot be replaced by after-step evidence.");
                 parts.Add(new JObject { ["type"] = "text", ["text"] = "Evidence scope: " + attachment.scope +
                     "; filename: " + Path.GetFileName(attachment.path) });

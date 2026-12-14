@@ -4200,15 +4200,19 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a98cddce2d044bf3b1bee667095fd150, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AHC.VR.ActionGuidanceSession
-  procedureJson: {fileID: 4900000, guid: f82e3388085b4fe58a26880303d40d99, type: 3}
+  procedureJson: {fileID: 4900000, guid: b7b32e651816421084f4a97231fc464d, type: 3}
   examples:
+  - {fileID: 4900000, guid: b7b32e651816421084f4a97231fc464d, type: 3}
   - {fileID: 4900000, guid: f82e3388085b4fe58a26880303d40d99, type: 3}
   - {fileID: 4900000, guid: d47849c69a9e4f888fc240427b84ac47, type: 3}
   - {fileID: 4900000, guid: 535ff39693a7416ca03da3b58fa97d3f, type: 3}
   bridgeEndpoint: http://127.0.0.1:8765/verify
   localOnly: 1
+  loadFromCloud: 0
+  scanSuppliesOnOpen: 1
   autoVerify: 1
   verificationInterval: 1
+  autoAdvance: 1
   lineMaterial: {fileID: 2100000, guid: 97dc6cefbbc1c7249984056912dd963b, type: 2}
 --- !u!114 &1835049245
 MonoBehaviour:

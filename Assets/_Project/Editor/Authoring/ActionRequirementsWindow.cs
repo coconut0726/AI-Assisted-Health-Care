@@ -51,7 +51,8 @@ namespace HomeCare.Authoring
             {
                 EditorGUILayout.BeginHorizontal();
                 bool loaded = false;
-                if (GUILayout.Button("Burn case")) { LoadJson(Content + "burn_action_requirements.json"); loaded = true; }
+                if (GUILayout.Button("Burn Care (6 steps)")) { LoadJson(Content + "burn_care_action_requirements.json"); loaded = true; }
+                if (GUILayout.Button("Burn (actions)")) { LoadJson(Content + "burn_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Simple wound case")) { LoadJson(Content + "wound_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Tabletop example")) { LoadJson(Content + "tabletop_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Load JSON…"))
@@ -78,7 +79,7 @@ namespace HomeCare.Authoring
                 EditorGUILayout.EndHorizontal();
                 if (instructionLoaded) GUIUtility.ExitGUI();
 #endif
-                if (GUILayout.Button("1. Generate Steps and atomic Actions", GUILayout.Height(28))) GenerateGraph();
+                if (GUILayout.Button("1. Generate an ordered Action sequence", GUILayout.Height(28))) GenerateGraph();
                 using (new EditorGUI.DisabledScope(_procedure == null))
                     if (GUILayout.Button("2. Generate Action requirements and criteria", GUILayout.Height(28))) GenerateRequirements();
                 EditorGUILayout.LabelField("Generating requirements replaces the current rubric. Use the form below for manual changes.", EditorStyles.wordWrappedMiniLabel);
@@ -86,6 +87,15 @@ namespace HomeCare.Authoring
                 if (_procedure != null)
                 {
                     EditorGUILayout.LabelField($"{_procedure.steps.Length} Steps / {_procedure.steps.Sum(s => s.actions.Length)} Actions", EditorStyles.boldLabel);
+                    var visual = ActionRequirementEditing.Actions(_procedure).SelectMany(ActionRequirementAuthoring.VisualChecks)
+                        .Select(x => x.item).Concat(_procedure.procedure_error_criteria).ToArray();
+                    int missing = visual.Count(q => string.IsNullOrEmpty(q.vqa_question));
+                    int guidance = visual.Count(q => q.error_assistance != null && !q.error_assistance.reviewed);
+                    EditorGUILayout.LabelField($"Error assistance · {guidance} pending. Guidance is saved for nurse review only.", EditorStyles.wordWrappedMiniLabel);
+                    int pending = visual.Count(q => !string.IsNullOrEmpty(q.vqa_question) && !q.vqa_reviewed);
+                    EditorGUILayout.LabelField($"Visual questions · {pending} pending · {missing} missing. Atomic VQA uses reviewed questions. Other checks keep their original wording.", EditorStyles.wordWrappedMiniLabel);
+                    using (new EditorGUI.DisabledScope(_jsonPending || missing == 0))
+                        if (GUILayout.Button("Generate missing VQA questions")) FillMissingQuestions();
                     using (new EditorGUI.DisabledScope(_jsonPending)) DrawProcedureForm();
                     _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, "Advanced JSON (optional)", true);
                     if (_showAdvanced)
@@ -117,19 +127,19 @@ namespace HomeCare.Authoring
         static void OpenScene()
         { if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) EditorSceneManager.OpenScene(ScenePath); }
 
-        void Edited()
+        void Edited(bool questionOnly = false)
         {
-            ActionRequirementEditing.NoteEdited(_procedure);
+            if (!questionOnly) ActionRequirementEditing.NoteEdited(_procedure);
             ActionRequirementEditing.SyncCompletionModes(_procedure);
             _json = ActionProcedureJson.Serialize(_procedure); _jsonPending = false; _dirty = true; _error = "";
             EditorUtility.SetDirty(this);
         }
         void RecordEdit() => Undo.RecordObject(this, "Edit Action requirements");
-        void EditBox(string label, string value, Action<string> change)
+        void EditBox(string label, string value, Action<string> change, bool questionOnly = false)
         {
             EditorGUILayout.LabelField(label, EditorStyles.miniBoldLabel);
             string next = EditorGUILayout.TextArea(value ?? "", WrappedTextArea, GUILayout.MinHeight(38));
-            if (next != value) { RecordEdit(); change(next); Edited(); }
+            if (next != value) { RecordEdit(); change(next); Edited(questionOnly); }
         }
         void DrawProcedureForm()
         {
@@ -145,12 +155,149 @@ namespace HomeCare.Authoring
             EditorGUILayout.LabelField(action.instruction, EditorStyles.wordWrappedLabel);
             EditorGUILayout.Space(5);
             DrawConditions(action, true);
+            if (action.attempt_conditions.Length != 0) DrawAttemptConditions(action);
             DrawConditions(action, false);
             EditorGUILayout.LabelField(action.manual_completion_required ? "Completion: user confirms this Action (no image postconditions)." : "Completion: image postconditions must pass.", EditorStyles.wordWrappedMiniLabel);
-            DrawErrors(action, false);
-            _showShared = EditorGUILayout.Foldout(_showShared, "Shared rules (" + _procedure.procedure_error_criteria.Length + ")", true);
-            if (_showShared) DrawErrors(action, true);
+            if (!action.manual_completion_required && action.postconditions.Length > 0)
+            {
+                bool reviewed = action.HasReviewedCompletionBoundary();
+                bool next = EditorGUILayout.ToggleLeft("Passing the completion checks marks the end of this action", reviewed);
+                if (next != reviewed) { RecordEdit(); action.ReviewCompletionBoundary(next); Edited(); }
+                EditorGUILayout.LabelField("Enable only if all passing completion checks establish that the relevant interaction has ended.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+            DrawProcessReviews(action);
+            if (!_procedure.linear_execution)
+            {
+                DrawErrors(action, false);
+                _showShared = EditorGUILayout.Foldout(_showShared, "Shared rules (" + _procedure.procedure_error_criteria.Length + ")", true);
+                if (_showShared) DrawErrors(action, true);
+            }
         }
+        void DrawAttemptConditions(ProcedureAction action)
+        {
+            EditorGUILayout.Space(7);
+            EditorGUILayout.LabelField("Attempt timing (optional)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Review a cue to enable it on the headset. Stopping an attempt still requires a separate result check.", EditorStyles.wordWrappedMiniLabel);
+            DrawAttemptCondition(action, AttemptCondition.Initiation, "Initiation", "What shows that the person has begun this action?");
+            DrawAttemptCondition(action, AttemptCondition.End, "End", "What shows that the person has stopped this attempt?");
+        }
+        void DrawAttemptCondition(ProcedureAction action, string kind, string title, string hint)
+        {
+            var cue = action.attempt_conditions.FirstOrDefault(c => c.kind == kind);
+            if (cue == null)
+            {
+                if (GUILayout.Button("+ Add " + title + " condition"))
+                {
+                    RecordEdit();
+                    action.attempt_conditions = action.attempt_conditions.Append(new AttemptCondition {
+                        kind = kind, earlier = "", later = "", source = "explicit_instruction", source_reference = action.original_text
+                    }).ToArray();
+                    Edited(); GUIUtility.ExitGUI();
+                }
+                return;
+            }
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUILayout.LabelField(title + (cue.reviewed ? " · reviewed" : " · pending"), EditorStyles.miniBoldLabel);
+            if (GUILayout.Button("Remove", GUILayout.Width(70)))
+            {
+                RecordEdit(); action.attempt_conditions = action.attempt_conditions.Where(c => c != cue).ToArray(); Edited();
+                EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); GUIUtility.ExitGUI(); return;
+            }
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField(hint, EditorStyles.wordWrappedLabel);
+            var origin = cue.source == "expert_prior" ? "Nurse note" : "Instruction";
+            EditorGUILayout.LabelField(origin + " · “" + cue.source_reference + "”", EditorStyles.wordWrappedMiniLabel);
+            EditBox("Earlier view", cue.earlier, value => { cue.earlier = value; cue.reviewed = cue.vqa_reviewed = false; });
+            EditBox("Later view", cue.later, value => { cue.later = value; cue.reviewed = cue.vqa_reviewed = false; });
+            DrawQuestion(cue, "Yes means the transition is visible across ordered views.");
+            bool reviewed = EditorGUILayout.ToggleLeft("I reviewed this change between views", cue.reviewed);
+            if (reviewed != cue.reviewed) { RecordEdit(); cue.reviewed = reviewed; Edited(); }
+            EditorGUILayout.EndVertical();
+        }
+
+        void DrawProcessReviews(ProcedureAction action)
+        {
+            EditorGUILayout.Space(7);
+            int pending = action.process_reviews.Count(r => !r.reviewed);
+            EditorGUILayout.LabelField(_procedure.linear_execution ? "Execution rules and manual confirmations" :
+                $"Process review ({pending} pending)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("Reviewed visible violations enable headset alerts and block progression when observed. Human confirmation notes stay in the plan.", EditorStyles.wordWrappedMiniLabel);
+            foreach (var item in action.process_reviews)
+            {
+                EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+                EditorGUILayout.BeginHorizontal();
+                int old = item.mode == ProcessReview.ViolationOnly ? 0 : 1;
+                int next = EditorGUILayout.Popup(old, new[] { "Visible violation only", "Needs human confirmation" });
+                if (next != old)
+                {
+                    RecordEdit(); item.mode = next == 0 ? ProcessReview.ViolationOnly : ProcessReview.Manual;
+                    ActionRequirementEditing.EditQuestion(item, ""); item.error_assistance = null;
+                    item.reviewed = false; Edited();
+                }
+                if (GUILayout.Button("Remove", GUILayout.Width(70)))
+                {
+                    RecordEdit(); action.process_reviews = action.process_reviews.Where(r => r != item).ToArray(); Edited();
+                    EditorGUILayout.EndHorizontal(); EditorGUILayout.EndVertical(); GUIUtility.ExitGUI(); return;
+                }
+                EditorGUILayout.EndHorizontal();
+                string origin = item.source == "expert_prior" ? "Nurse note" : "Instruction";
+                EditorGUILayout.LabelField(origin + " · “" + item.source_reference + "”", EditorStyles.wordWrappedMiniLabel);
+                EditBox(next == 0 ? "What would visibly go wrong?" : "What must a person confirm?", item.description,
+                    value => { item.description = value; item.ResetAssistance(); item.reviewed = item.vqa_reviewed = false; });
+                if (next == 0) DrawQuestion(item, "Yes means this wrong event is visible during the action.");
+                bool reviewed = EditorGUILayout.ToggleLeft(next == 0 ? "Reviewed · enable violation detection" : "I reviewed this confirmation note", item.reviewed);
+                if (reviewed != item.reviewed) { RecordEdit(); item.reviewed = reviewed; Edited(); }
+                EditorGUILayout.EndVertical();
+            }
+            if (GUILayout.Button("+ Add process review from this Action"))
+            {
+                RecordEdit();
+                action.process_reviews = action.process_reviews.Append(new ProcessReview {
+                    mode = ProcessReview.Manual, description = "", source = "explicit_instruction", source_reference = action.original_text
+                }).ToArray();
+                Edited(); GUIUtility.ExitGUI();
+            }
+        }
+
+        void DrawGuidance(VisualQuestion item)
+        {
+            var d = item.error_assistance;
+            if (d == null)
+            {
+                if (GUILayout.Button("Add error assistance")) { RecordEdit(); item.error_assistance = new ErrorAssistance(); Edited(); }
+                return;
+            }
+            EditorGUILayout.LabelField("Error assistance · nurse review", EditorStyles.boldLabel);
+            EditBox("Possible problem", d.error, x => { d.error = x; d.reviewed = false; });
+            EditBox("Correction", d.correction, x => { d.correction = x; d.reviewed = false; });
+            EditBox("Supporting instruction or nurse note", d.source_reference, x => { d.source_reference = x; d.reviewed = false; });
+            int old = Array.IndexOf(ErrorAssistance.Modes, d.recovery_type);
+            int next = EditorGUILayout.Popup("Recovery", old, ErrorAssistance.Modes);
+            if (next >= 0 && next != old) { RecordEdit(); d.recovery_type = ErrorAssistance.Modes[next]; d.reviewed = false; Edited(); }
+            using (new EditorGUI.DisabledScope(!ActionProcedureJson.CanApprove(d)))
+            {
+                bool approved = EditorGUILayout.ToggleLeft("I verified the correction and its source", d.reviewed);
+                if (approved != d.reviewed) { RecordEdit(); d.reviewed = approved; Edited(); }
+            }
+            if (GUILayout.Button("Remove guidance")) { RecordEdit(); item.error_assistance = null; Edited(); }
+        }
+
+        void DrawQuestion(VisualQuestion item, string meaning)
+        {
+            if (!(item is AttemptCondition)) DrawGuidance(item);
+            EditBox("Visual question · " + meaning, item.vqa_question ?? "", text => ActionRequirementEditing.EditQuestion(item, text), questionOnly: true);
+            if (string.IsNullOrEmpty(item.vqa_question)) return;
+            if (!ActionProcedureJson.IsSingleQuestion(item.vqa_question))
+            {
+                EditorGUILayout.HelpBox("Write one yes/no question ending in ? or ？.", MessageType.Warning);
+                return;
+            }
+            var review = EditorGUILayout.ToggleLeft("I checked that this question preserves one visual claim and the meaning of Yes", item.vqa_reviewed);
+            if (review != item.vqa_reviewed) { RecordEdit(); item.vqa_reviewed = review; Edited(questionOnly: true); }
+        }
+
         void DrawConditions(ProcedureAction action, bool before)
         {
             var rows = before ? action.preconditions : action.postconditions;
@@ -170,6 +317,7 @@ namespace HomeCare.Authoring
                 }
                 EditorGUILayout.EndHorizontal();
                 EditBox("Visible state to check", q.condition, value => { q.condition = value; ActionRequirementEditing.MarkEdited(q, action.action_id); });
+                DrawQuestion(q, "Yes means this state is visible in the current image.");
                 if (q.requires_expert_review) EditorGUILayout.HelpBox("Automatic approval is paused for this condition. Review it, then clear Needs review under Details when ready.", MessageType.Warning);
                 if (Details(q.requirement_id, q.source))
                 {
@@ -209,6 +357,7 @@ namespace HomeCare.Authoring
                 if (nextType != oldType) { RecordEdit(); e.error_type = types[nextType]; ActionRequirementEditing.MarkEdited(e, owner); Edited(); }
                 EditBox("Error state — what would be wrong?", e.violation_condition, value => { e.violation_condition = value; ActionRequirementEditing.MarkEdited(e, owner); });
                 EditBox("Correct state — what should the image show?", e.compliance_condition, value => { e.compliance_condition = value; ActionRequirementEditing.MarkEdited(e, owner); });
+                DrawQuestion(e, "Yes means the rule is followed during the action.");
                 if (e.requires_expert_review) EditorGUILayout.HelpBox("Automatic approval is paused for this rule. Review it, then clear Needs review under Details when ready.", MessageType.Warning);
                 if (global)
                 {
@@ -278,6 +427,20 @@ namespace HomeCare.Authoring
             catch (Exception e) { _error = e.Message; }
             finally { _busy = false; if (this != null) Repaint(); }
         }
+        async void FillMissingQuestions()
+        {
+            _busy = true; _error = "";
+            try
+            {
+                var draft = await ActionRequirementAuthoring.FillMissingQuestions(new LocalVlmClient(true).DecomposeAsync, _procedure,
+                    text => { _status = text; if (this != null) Repaint(); }, _lifetime.Token);
+                RecordEdit(); _procedure = draft; _dirty = true;
+                _json = ActionProcedureJson.Serialize(draft);
+                _status = "Missing questions drafted. Review each question against its check before saving.";
+            }
+            catch (Exception e) { _error = e.Message; _status = "The original plan is unchanged."; }
+            finally { _busy = false; if (this != null) Repaint(); }
+        }
         void RefreshProcedureFields()
         {
             ActionRequirementEditing.SyncCompletionModes(_procedure);
@@ -295,6 +458,7 @@ namespace HomeCare.Authoring
                             foreach (var action in actions)
                                 if (action["postconditions"] is JArray post) action["manual_completion_required"] = post.Count == 0;
                 var parsed = ActionProcedureJson.Parse(root.ToString(), false);
+                if (_procedure != null) ActionRequirementEditing.ResetChangedQuestions(_procedure, parsed);
                 RecordEdit(); _procedure = parsed; _error = ""; RefreshProcedureFields(); _dirty = true;
             }
             catch (Exception e) { _error = ActionRequirementEditing.FriendlyError(e.Message); }

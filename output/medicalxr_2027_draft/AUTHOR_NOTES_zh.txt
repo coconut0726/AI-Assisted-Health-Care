@@ -1,0 +1,108 @@
+MedicalXR 2027 英文初稿说明
+整理日期：2026-12-08
+
+一、这份稿件是什么
+
+标题：AI-Assisted Home Care: Turning Discharge Instructions into Reviewable AR Guidance
+
+这是从零起草的 workshop 系统展示稿，不是对 Overleaf 现稿的改写。用户已说明尚无初稿；原项目链接无法公开读取。没有修改在线 Overleaf 项目，也没有提交论文。
+
+采用 IEEE 官方 VGTC conference 模板，匿名 review 模式。vgtc.cls 和 abbrv-doi.bst 从官方仓库获取，未修改。按用户要求精简了防御性表述，当前预览为 4 页，含参考文献。已重新编译并逐页检查；参考文献与交叉引用已解析。正式稿加入真实系统图与评估材料后，需重新核对正文篇幅。
+
+官网当前要求：匿名 PDF，正文 4–6 页，参考文献最多额外 2 页。Submission deadline 为 2026-12-21 AoE。官网列出 demo/poster 为可接受投稿类型，但当前未单独给其规定更短页数，因此本稿依公开的统一页数要求准备。
+来源：https://medicalxr.dev/
+模板说明：https://tc.computer.org/vgtc/publications/conference/
+
+二、论文主线
+
+保留导师提出的核心需求：把日常表达的护理说明转换成可审核的检查计划，并在执行时提供有边界的辅助检查。
+
+稿件突出三点：
+1. 两阶段 authoring：先保留说明中的动作与限定条件，再生成单张图像能够支持的检查项；两者不混为一谈。
+2. 护士在手机端审核、修改，同一份版本化计划被头显读取。
+3. 运行时明确区分模型观察、unknown、人工确认与动作推进；不要求先解决完全自动的阶段识别。
+
+文章没有以新模型或新识别算法为贡献，也没有使用“首次”“保证安全”“减少再入院”等缺乏证据的说法。文字尽量使用具体动作与实现细节，而非空泛宣传语。
+
+三、与当前代码核对过的边界
+
+1. 当前 authoring 的真实输入是文本。
+   依据：Assets/_Project/Editor/Authoring/ActionRequirementAuthoring.cs；docs/HANDOFF_mobile.md。
+   头显里的护士录制流程仍有脚本演示成分，不能写成已经自动录制、转录并解析真实教学视频。
+
+2. 本稿以 V3 action-level 流程为准。
+   依据：ActionGuidanceSession.cs、ActionRequirementSession.cs、ActionVerificationProtocol.cs。
+   当前动作由 Session 与用户操作维护，不是视觉模型自动识别。每次核验输入为一个当前 RGB 画面，不是连续视频窗口。
+
+3. 一秒是 polling 的默认机会间隔。
+   请求忙时跳过该时隙，不排队，不意味着每秒得到结果，也不能写成一秒内实时纠错。当前未提供可靠的实测时延分布，本稿不报数。
+
+4. 人工确认不能冒充视觉验证。
+   无图像 postcondition 的动作需要人工确认。对于有部分视觉检查的动作，系统保留完整指令，但不要求用户逐一确认每个无法核验的形容词。文章主动说明此处的交互局限。
+
+5. 规则违反具有保持状态。
+   local violation 需要 Retry Action；global violation 需要新 run。论文说明这只是软件状态重置，不等于临床上可以简单重做。
+
+6. 手机审核、版本化存储与头显加载已经有实现。
+   依据：docs/SCHEMA_mobile.md；CarePlanServer/README.md；MobileApp/README.md。
+   AI publication 与 nurse edit 标签不能证明实际的专业身份或临床审批。本稿没有声称已有正式签署或机构授权流程。
+
+7. 当前日志是本地记录，不是完整的护士报告闭环。
+   自动周报、报告推送、长期随访分析、手机反馈与报告页面不能按已实现写入。本稿未采用 DemoVideo 中超出代码现状的旁白表述。
+
+8. 手部 ROI 功能没有作为核心贡献。
+   当前目录中包含相关未提交修改；V3 的核验仍向模型发送 full frame。没有把 contact detection、HOI 识别或 HOI 触发写成已实现。
+
+9. 没有真实患者研究、正式护士评估或模型准确率实验材料。
+   本稿明确属于系统展示；后续评估是 proposed evaluation，不能改成过去时结果。
+   Reports 中已有的软件检查和单张空白图协议 smoke test 不能证明临床有效或视觉检测准确。
+
+四、演示资产统计
+
+统计对象为 Assets/_Project/Content/Procedures/ 下当前的三个 action_requirements 文件。
+
+Simple dressing：5 steps，8 actions，3 manual actions，5 visual postconditions，0 local rules。
+Burn dressing：5 steps，11 actions，5 manual actions，7 visual postconditions，0 local rules，2 conditional actions。
+Tabletop：2 steps，3 actions，0 manual actions，1 precondition，3 visual postconditions，1 local rule。
+
+Table 2 只报告资产结构，不能称为准确率、临床覆盖率或生成质量实验。
+
+五、最值得补充的材料
+
+优先补一张同一版 V3 的真实图：护士手机端修改 -> 头显显示相应计划 -> 真实 props 及当前检查结果。不要用旧 V1/V2 的对象标注截图来暗示 V3 已接入同样功能。当前 Figure 1 与 Figure 2 均为原创流程示意图，不是系统实拍。
+
+与导师、临床合作者核实：示例说明与检查项是否符合目标场景；哪些动作应完全依赖人工确认；演示中“检查子集通过”怎样表达才能避免被理解为整个动作已合格。
+
+若有时间补一个小规模技术评估，优先独立标注的 prop 图像集与端到端时延，报告误接受、漏报、unknown 与阻断。护士审核耗时与修改类型也很有价值。不要为了显得像完整论文虚构参与者、伦理批件、显著性或性能提升。
+
+作者与单位在匿名稿中未填写。将 main.tex 的 onlineid{Draft} 替换为 CMT 分配的编号。需要 camera-ready 时再切换模式并添加真实作者、单位与已确认的资助信息；不要照搬 PLaSMA 的作者或致谢。
+
+六、引用和 AI 使用说明
+
+已提供 8 条 BibTeX 条目。导师的 SmartGlassesForProceduralGuidance.pdf 是研究综述材料，不把其中无作者、占位 DOI 的 ACM 元数据当作正式出版物引用；改为引用其中相关原始论文。PLaSMA 按所提供论文中真实 DOI 引用。RegulAR 和 Qwen3-VL 明确列为 arXiv 文献。
+
+参考来源（均已核对可获取的原文、官方项目页或出版元数据）：
+Yao et al.：https://doi.org/10.1145/3772318.3791960
+TAGGAR：https://doi.org/10.1145/3677386.3682095
+Guided Reality：https://doi.org/10.1145/3746059.3747784
+Satori：https://doi.org/10.1145/3706598.3714188
+PREGO：https://doi.org/10.1109/CVPR52733.2024.01749
+RegulAR：https://arxiv.org/abs/2608.26715
+PLaSMA：https://doi.org/10.1145/3842203.3844593
+Qwen3-VL：https://arxiv.org/abs/2511.21631
+
+IEEE 要求披露论文中 AI 生成内容的使用，纯语法润色通常不在其主要范围内。这次包含从零起草正文，因此 main.tex 已保留简短、匿名的 AI assistance disclosure，说明使用了 OpenAI Codex、涉及章节和图示。作者审阅和修改后应据实更新，不能把这次工作描述为仅修语法。减少模板化表达与如实披露是两件不同的事。
+政策：https://conferences.ieeeauthorcenter.ieee.org/author-ethics/guidelines-and-policies/submission-policies/
+
+七、导入 Overleaf
+
+在现有项目先备份，再上传 main.tex、references.bib、vgtc.cls、abbrv-doi.bst 与 figures 文件夹，设置 main.tex 为主文件。使用 pdfLaTeX + BibTeX；本地 PDF 使用兼容的 Tectonic 引擎生成。不要覆盖你在本次之后另行编辑的版本。
+
+文件用途：
+main.tex：完整英文正文。
+references.bib：参考文献。
+figures/workflow.tex、figures/action_phases.tex：两张可编辑矢量流程图。
+main.pdf：已按直接、干练的风格修订并检查的编译预览。
+AUTHOR_NOTES_zh.txt：本说明，不随匿名论文投稿。
+
+这是一份可供你和导师逐段审阅的初稿，不代表已经过临床事实审核或获得录用保证。

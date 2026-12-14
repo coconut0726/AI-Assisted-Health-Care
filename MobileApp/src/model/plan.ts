@@ -1,4 +1,5 @@
-import type { ActionErrorCriterion, ActionProcedure, ActionRequirement, ProcedureAction } from './types';
+import type { ActionErrorCriterion, ActionProcedure, ActionRequirement, AttemptCondition, ProcedureAction } from './types';
+import { resetQuestionReview } from './visualQuestions';
 
 // Read helpers and the edit rules the headset enforces (ActionProcedureJson.Validate).
 // The server runs the full validation on save; the phone only keeps the nurse from breaking the rules below.
@@ -16,7 +17,33 @@ export function findAction(plan: ActionProcedure, actionId: string) {
 }
 
 export function actionNeedsReview(a: ProcedureAction): boolean {
-  return [...a.preconditions, ...a.postconditions, ...a.error_criteria].some((x) => x.requires_expert_review);
+  return !!a.attempt_conditions?.some((item) => !item.reviewed) ||
+    !!a.process_reviews?.some((item) => !item.reviewed) ||
+    [...a.preconditions, ...a.postconditions, ...a.error_criteria].some((x) => x.requires_expert_review);
+}
+
+export function editAttemptView(item: AttemptCondition, field: 'earlier' | 'later', text: string): AttemptCondition {
+  return { ...resetQuestionReview(item), [field]: text, reviewed: false };
+}
+
+function attemptProblem(action: ProcedureAction): string | undefined {
+  if (!action.attempt_conditions?.length) return;
+  const key = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, '');
+  const states = [...action.preconditions, ...action.postconditions].map((q) => key(q.condition));
+  const kinds = new Set<string>();
+  const changes = new Set<string>();
+  for (const item of action.attempt_conditions) {
+    if (!['initiation', 'end'].includes(item.kind) || kinds.has(item.kind))
+      return 'allows at most one initiation and one end condition.';
+    kinds.add(item.kind);
+    const first = key(item.earlier);
+    const last = key(item.later);
+    if (!first || !last || first === last) return 'needs two distinct views for its ' + item.kind + ' condition.';
+    if (states.includes(last)) return 'needs a later view that differs from its Before and Done when checks.';
+    const change = first + '/' + last;
+    if (changes.has(change)) return 'uses the same change for initiation and end.';
+    changes.add(change);
+  }
 }
 
 export function nurseCallAction(plan: ActionProcedure): ProcedureAction | undefined {
@@ -60,7 +87,7 @@ export function reviewedRequirement(q: ActionRequirement, text: string): ActionR
   const edited = text !== q.condition;
   const authored = edited || q.source === 'inferred';
   return {
-    ...q,
+    ...(edited ? resetQuestionReview(q) : q),
     condition: text,
     source: authored ? 'author_edit' : q.source,
     source_reference: authored ? text : q.source_reference,
@@ -72,7 +99,7 @@ export function reviewedCriterion(e: ActionErrorCriterion, text: string): Action
   const edited = text !== e.compliance_condition;
   const authored = edited || e.source === 'inferred';
   return {
-    ...e,
+    ...(edited ? resetQuestionReview(e) : e),
     compliance_condition: text,
     // The server's AI rewrites error_type and violation_condition for edited items.
     violation_condition: edited ? '' : e.violation_condition,
@@ -115,6 +142,15 @@ export function planProblems(plan: ActionProcedure): string[] {
         problems.push(`${where} can’t have “Done when” checks while “Caregiver confirms” is on.`);
       for (const q of [...a.preconditions, ...a.postconditions]) if (!q.condition.trim()) problems.push(`${where} has an empty check.`);
       for (const e of a.error_criteria) if (!e.compliance_condition.trim()) problems.push(`${where} has an empty watch-out.`);
+      const attemptIssue = attemptProblem(a);
+      if (attemptIssue) problems.push(where + ' ' + attemptIssue);
+      const reviews = new Set<string>();
+      for (const item of a.process_reviews ?? []) {
+        const text = item.description.trim().toLowerCase();
+        if (!text) problems.push(`${where} has an empty process review. Fill it in or remove it.`);
+        else if (reviews.has(text)) problems.push(`${where} repeats a process review. Keep one copy.`);
+        reviews.add(text);
+      }
     }
   }
   const local = new Set(
@@ -134,8 +170,10 @@ export function planProblems(plan: ActionProcedure): string[] {
 
 /** Step ids whose content differs between two plans (drives "Updated" on the patient app). */
 export function changedStepIds(before: ActionProcedure, after: ActionProcedure): string[] {
-  const old = new Map(before.steps.map((s) => [s.step_id, JSON.stringify(s)]));
-  return after.steps.filter((s) => old.get(s.step_id) !== JSON.stringify(s)).map((s) => s.step_id);
+  const visible = (step: ActionProcedure['steps'][number]) =>
+    JSON.stringify(step, (k, v) => (k === 'vqa_question' || k === 'vqa_reviewed' || k === 'error_assistance' ? undefined : v));
+  const old = new Map(before.steps.map((s) => [s.step_id, visible(s)]));
+  return after.steps.filter((s) => old.get(s.step_id) !== visible(s)).map((s) => s.step_id);
 }
 
 export function itemIdFor(displayName: string): string {

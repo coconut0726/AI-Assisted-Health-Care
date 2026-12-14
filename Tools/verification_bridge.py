@@ -1,10 +1,11 @@
-"""Serve Unity's existing Interactions protocol with local Ollama (default) or explicit Gemini.
+"""Serve Unity's Interactions protocol with Ollama, Molmo2 or explicit Gemini.
 
 AHC > VLM Backend selects the provider and models. Start-LocalVlm.cmd
 uses those saved settings; --provider optionally overrides the initial selection.
 Gemini requires an explicitly selected route and a session API key.
 USB: adb reverse tcp:8765 tcp:8765. Editor + Quest Link uses localhost directly.
-Uses only the Python standard library. No images, prompts, keys or model answers are logged.
+Ollama/Gemini use only the standard library. Molmo2 dependencies load lazily.
+No images, prompts, keys or model answers are logged.
 """
 import argparse
 import base64
@@ -21,10 +22,25 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import zlib
+from molmo2_backend import Molmo2Backend, MolmoBackendError, DEFAULT_MODEL as MOLMO2_MODEL
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 CONFIG_PATH = Path(__file__).with_name("local-vlm.json")
+LOCAL_PROVIDERS = ("ollama", "molmo2")
+FLASH_LITE = "gemini-3.5-flash-lite"
+
+
+def lane_limits(route):
+    if route["provider"] == "gemini" and route["model"] == FLASH_LITE:
+        return {"static": 3, "temporal": 2}
+    return {"static": 1, "temporal": 1}
+
+
+def selected_model(config, provider=None):
+    provider = provider or config.get("provider", "ollama")
+    return config.get({"gemini": "gemini_model", "molmo2": "molmo2_model"}.get(provider, "model"),
+                      MOLMO2_MODEL if provider == "molmo2" else None)
 
 
 class ProviderResponseError(Exception):
@@ -56,7 +72,15 @@ def check_local_inference(config):
                                               "required": ["description"], "additionalProperties": False}}}
     started = time.monotonic()
     check_config = dict(config, num_predict=128)
-    result = json.loads(make_ollama_forward(check_config)(json.dumps(payload).encode('utf-8'), ''))
+    if config.get("provider") == "molmo2":
+        forward = Molmo2Backend(check_config)
+    else:
+        forward = make_ollama_forward(check_config)
+    try:
+        result = json.loads(forward(json.dumps(payload).encode('utf-8'), ''))
+    finally:
+        if hasattr(forward, "close"):
+            forward.close()
     answer = json.loads(result['steps'][0]['content'][0]['text'])
     if not isinstance(answer.get('description'), str) or not answer['description'].strip():
         raise ProviderResponseError('Vision startup check returned no description')
@@ -85,9 +109,12 @@ def ollama_request(payload, config):
                "num_predict": config.get("num_predict", 4096)}
     if "num_gpu" in config:
         options["num_gpu"] = config["num_gpu"]
-    return {"model": config["model"], "messages": messages, "format": schema,
+    request = {"model": config["model"], "messages": messages, "format": schema,
             "stream": False, "keep_alive": config.get("keep_alive", "30m"),
             "options": options}
+    if config["model"].lower().split("/")[-1].startswith("qwen3.5:"):
+        request["think"] = False  # Direct structured answers for interactive verification.
+    return request
 
 
 def wrap_ollama_response(answer):
@@ -139,7 +166,7 @@ def log_timing(status, wall, timings, provider=None):
 
 def forward_to_gemini(body, api_key):
     request = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
-        "Content-Type": "application/json", "x-goog-api-key": api_key,
+        "Content-Type": "application/json", "x-goog-api-key": api_key, "Api-Revision": "2026-05-20",
     })
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
@@ -149,15 +176,19 @@ class BackendRouter:
     """One explicitly selected route. Configuration updates never occur during inference."""
 
     def __init__(self, config, api_key="", provider=None, gemini_forward=forward_to_gemini,
-                 ollama_factory=make_ollama_forward):
+                 ollama_factory=make_ollama_forward, molmo_factory=Molmo2Backend):
         self.gemini_forward = gemini_forward
         self.ollama_factory = ollama_factory
+        self.molmo_factory = molmo_factory
+        self._molmo = None
+        # HF generate and lazy model initialization share mutable model/processor state.
+        self._molmo_lock = threading.Lock()
         self._route = ("ollama", {}, api_key)
         self.configure(provider or config.get("provider", "ollama"), config, require_key=False)
 
     def configure(self, provider, config, api_key=None, require_key=True):
-        if provider not in ("ollama", "gemini") or not isinstance(config, dict):
-            raise ValueError("Choose ollama or gemini and provide model settings")
+        if provider not in (*LOCAL_PROVIDERS, "gemini") or not isinstance(config, dict):
+            raise ValueError("Choose ollama, molmo2 or gemini and provide model settings")
         config = dict(config)
         if not isinstance(config.get("model"), str) or not config["model"].strip() or config["model"].endswith("-cloud"):
             raise ValueError("Configure a downloaded Ollama model")
@@ -166,14 +197,21 @@ class BackendRouter:
         key = api_key.strip() if isinstance(api_key, str) and api_key.strip() else self._route[2]
         if provider == "gemini" and require_key and not key:
             raise ValueError("Enter a Gemini API key in VLM Backend")
+        if provider == "molmo2":
+            config.setdefault("molmo2_model", MOLMO2_MODEL)
+            if not isinstance(config["molmo2_model"], str) or not config["molmo2_model"].strip():
+                raise ValueError("Configure a Hugging Face Molmo2 model ID")
         config["provider"] = provider
+        if self._molmo is not None and (provider != "molmo2" or config != self._route[1]):
+            self._molmo.close()
+            self._molmo = None
         # Replace one tuple so health cannot observe a partially updated route.
         self._route = (provider, config, key)
 
     def snapshot(self):
         provider, config, key = self._route
         return {"provider": provider, "config": config, "api_key": key,
-                "model": config.get("model") if provider == "ollama" else config.get("gemini_model")}
+                "model": selected_model(config, provider)}
 
     def gemini_snapshot(self):
         """Gemini for one request on an otherwise local route: item detection asks for it explicitly."""
@@ -183,6 +221,11 @@ class BackendRouter:
     def forward(self, body, snapshot):
         if snapshot["provider"] == "ollama":
             return self.ollama_factory(snapshot["config"])(body, "")
+        if snapshot["provider"] == "molmo2":
+            with self._molmo_lock:
+                if self._molmo is None:
+                    self._molmo = self.molmo_factory(snapshot["config"])
+                return self._molmo(body, "")
         payload = json.loads(body)
         if snapshot["model"]:
             payload["model"] = snapshot["model"]
@@ -196,9 +239,30 @@ class BackendRouter:
 
 def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="gemini", model=None,
                   backend=None, control_token=None, instance_id=None):
-    active_request = threading.BoundedSemaphore(1)
-    busy = threading.Event()
+    # Unlabelled clients and management operations remain exclusive. Admission, provider
+    # changes and shutdown are mutually exclusive even when two workers finish out of order.
+    gate = threading.Lock()
+    active = {}
     stopping = threading.Event()
+
+    def reserve(lane):
+        with gate:
+            if stopping.is_set() or "exclusive" in active or (lane == "exclusive" and active):
+                return False
+            if lane != "exclusive" and active.get(lane, 0) >= lane_limits(route_snapshot())[lane]:
+                return False
+            active[lane] = active.get(lane, 0) + 1
+            return True
+
+    def release(lane):
+        with gate:
+            active[lane] -= 1
+            if active[lane] == 0:
+                del active[lane]
+
+    def active_lanes():
+        with gate:
+            return dict(active)
 
     def route_snapshot():
         return backend.snapshot() if backend else {"provider": provider, "model": model, "api_key": api_key}
@@ -222,16 +286,20 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):
-                pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass  # the client gave up (a newer request replaced this one)
 
         def do_GET(self):
             if self.path == "/health":
                 route = route_snapshot()
+                lanes = active_lanes()
                 self.reply(200, {"ok": True, "provider": route["provider"], "model": route["model"],
-                                 "cpu_only": route["provider"] == "ollama" and route.get("config", {}).get("num_gpu") == 0,
+                                 "bridge_version": 4, "lane_limits": lane_limits(route), "active_counts": lanes,
+                                 "cpu_only": route["provider"] in LOCAL_PROVIDERS and route.get("config", {}).get("num_gpu") == 0,
                                  "key_configured": bool(route["api_key"]) if route["provider"] == "gemini" else False,
-                                 "gemini_key_configured": bool(route["api_key"]), "busy": busy.is_set(),
+                                 "gemini_key_configured": bool(route["api_key"]), "busy": bool(lanes),
+                                 "verification_lanes": ["static", "temporal"], "active_lanes": sorted(lanes),
+                                 "serialized_generation": route["provider"] == "molmo2",
                                  "instance_id": instance_id, "managed": bool(control_token and backend)})
             else:
                 self.reply(404, {"error": "Not found"})
@@ -253,7 +321,11 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             if stopping.is_set():
                 self.reply(503, {"error": "Bridge is stopping"})
                 return
-            if not active_request.acquire(blocking=False):
+            lane = self.headers.get("X-HomeCare-Lane", "exclusive")
+            if lane not in ("static", "temporal", "exclusive"):
+                self.reply(400, {"error": "Unknown verification lane"})
+                return
+            if not reserve(lane):
                 self.reply(429, {"error": "A verification is already in progress"})
                 return
             started = time.monotonic()
@@ -261,10 +333,9 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             self._timings = None
             self._provider = None
             try:
-                busy.set()
                 route = route_snapshot()
                 # Item detection asks for Gemini by name; the Action checks stay on the local route.
-                if (backend is not None and route["provider"] == "ollama" and
+                if (backend is not None and route["provider"] in LOCAL_PROVIDERS and
                         self.headers.get("X-HomeCare-Provider") == "gemini"):
                     route = backend.gemini_snapshot()
                     if not route["model"]:
@@ -272,7 +343,10 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
                         return
                 request_provider = route["provider"]
                 self._provider = request_provider + "/" + str(route["model"])
-                if ((self.headers.get("X-HomeCare-Provider") and self.headers["X-HomeCare-Provider"] != request_provider) or
+                expected_provider = self.headers.get("X-HomeCare-Provider")
+                matches_provider = (not expected_provider or expected_provider == request_provider or
+                                    (expected_provider == "local" and request_provider in LOCAL_PROVIDERS))
+                if ((not matches_provider) or
                         (self.headers.get("X-HomeCare-Model") and self.headers["X-HomeCare-Model"] != route["model"])):
                     self.reply(409, {"error": "Backend changed before this request started. Check the selected backend and try again."})
                     return
@@ -299,9 +373,12 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
                 self.reply(200, answer)
             except (ValueError, UnicodeError):
                 self.reply(400, {"error": "Malformed request: expected structured text/images; local video is unsupported"})
-            except ProviderResponseError as error:
+            except (ProviderResponseError, MolmoBackendError) as error:
                 self.reply(502, {"error": str(error)})
             except urllib.error.HTTPError as error:
+                if request_provider == "gemini" and error.code == 401:
+                    self.reply(401, {"error": "Gemini rejected the API key. Replace it in AHC > VLM Backend and apply again."})
+                    return
                 failure = {"error": request_provider + " rejected the request", "provider_status": error.code}
                 if request_provider == "ollama":
                     try:
@@ -314,8 +391,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             except (OSError, urllib.error.URLError):
                 self.reply(502, {"error": request_provider + " could not be reached or timed out"})
             finally:
-                busy.clear()
-                active_request.release()
+                release(lane)
                 log_timing(self._status, time.monotonic() - started, self._timings, self._provider)
 
         def manage(self):
@@ -329,7 +405,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             if stopping.is_set():
                 self.reply(503, {"error": "Bridge is stopping; try again after it closes"})
                 return
-            if not active_request.acquire(blocking=False):
+            if not reserve("exclusive"):
                 self.reply(409, {"error": "Wait for the current request to finish before switching"})
                 return
             try:
@@ -348,7 +424,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             except (ValueError, UnicodeError, AttributeError) as error:
                 self.reply(400, {"error": str(error)})
             finally:
-                active_request.release()
+                release("exclusive")
 
     return ThreadingHTTPServer((host, port), Handler)
 
@@ -357,7 +433,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--provider", choices=("ollama", "gemini"), help="Override the saved provider at startup")
+    parser.add_argument("--provider", choices=(*LOCAL_PROVIDERS, "gemini"), help="Override the saved provider at startup")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--check-local", action="store_true", help="Run real local image inference and exit; no cloud calls")
     parser.add_argument("--log-file", type=Path, help="Optional local diagnostic log (never logs request bodies or keys)")
@@ -367,10 +443,12 @@ def main():
         sys.stdout = sys.stderr = open(args.log_file, "a", encoding="utf-8", buffering=1)
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     config = load_local_config(args.config)
+    if args.provider:
+        config["provider"] = args.provider
     if args.check_local:
         try:
             check_local_inference(config)
-        except (OSError, ValueError, ProviderResponseError) as error:
+        except (OSError, ValueError, ProviderResponseError, MolmoBackendError) as error:
             detail = str(error)
             if isinstance(error, urllib.error.HTTPError):
                 try:

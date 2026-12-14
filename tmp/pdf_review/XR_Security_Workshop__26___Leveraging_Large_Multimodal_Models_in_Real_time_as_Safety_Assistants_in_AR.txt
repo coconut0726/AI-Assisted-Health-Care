@@ -1,0 +1,216 @@
+
+--- PAGE 1 ---
+Demo: Leveraging Large Multimodal Models in
+Real-Time as Safety Assistants in Augmented Reality
+Elias Rotondo
+Duke University
+Durham, North Carolina, USA
+eli.rotondo@duke.edu
+Maria Gorlatova
+Duke University
+Durham, North Carolina, USA
+maria.gorlatova@duke.edu
+Abstract
+Augmented reality (AR) enables dynamic interactions be-
+tween users, digital content, and real-world environments.
+However, it can also introduce safety concerns by increas-
+ing cognitive overload and decreasing situational awareness.
+In this demonstration, we presentPLaSMA, a large multi-
+modal model (LMM)-based safety assistant for real-time AR.
+Users complete a simulated medical task using an AR head-
+mounted display system and observePLaSMA’s safety moni-
+toring and problem-solving capabilities and limitations. This
+work highlights LMM integration to improve perceptual
+safety in AR applications.
+CCS Concepts
+•Human-centered computing → Mixed / augmented
+reality;•Computing methodologies → Scene under-
+standing.
+Keywords
+Context-aware perception, large multimodal models, user
+safety
+ACM Reference Format:
+Elias Rotondo and Maria Gorlatova. 2026. Demo: Leveraging Large
+Multimodal Models in Real-Time as Safety Assistants in Augmented
+Reality. InSecond Workshop on Enhancing Security, Privacy, and Trust
+in Extended Reality (XR Security ’26), October 26–30, 2026, Austin, TX,
+USA.ACM, New York, NY, USA, 3 pages. https://doi.org/10.1145/
+3842203.3844593
+1 Introduction
+Augmented reality (AR) facilitates real-time interplay be-
+tween users, virtual elements, and physical surroundings.
+While these technologies empower expressive immersions,
+safety concerns arise when systems inadequately address
+This work is licensed under a Creative Commons Attribution 4.0 Interna-
+tional License.
+XR Security ’26, Austin, TX, USA
+©2026 Copyright held by the owner/author(s).
+ACM ISBN 979-8-4007-2951-5/26/10
+https://doi.org/10.1145/3842203.3844593
+user cognitive load and situational awareness demands [2, 4].
+As AR expands into safety-critical fields such as healthcare,
+proactively identifying and mitigating user vulnerabilities is
+essential for safe and responsible adoption.
+Large multimodal models (LMMs), like Gemini and GPT,
+offer promising solutions for addressing AR safety challenges.
+LMMs extend large language models by using specialized
+encoders to project text, images, and audio into a shared em-
+bedding space for the backbone transformer. Pre-trained on
+expansive corpora, LMMs demonstrate remarkable contex-
+tual understanding and semantic reasoning across numerous
+logic and vision tasks [3]. Given their perceptual aptitude,
+LMMs are compelling candidates for identifying and remedi-
+ating situational AR hazards.
+In this demonstration, we encourage participants to ex-
+plore LMM perceptual capabilities and limitations for real-
+time AR safety assistants. Specifically, we introduce the
+PerceptualLanguage-assistedSafetyMultimodalAR system,
+orPLaSMA, an interactive agent developed to monitor the
+user’s environment proactively.PLaSMAalso offers conversa-
+tional assistance functionality. While prior AR work explores
+content generation [5] and digital asset assessment [1], we
+examine LMMs specifically for user perceptual safety.
+2 System Overview
+Figure 1 illustrates the Unity-built system architecture. The
+framework links an AR headset (e.g., Samsung Galaxy XR) to
+cloud-based LMMs, allowingPLaSMAto continuously infer
+environmental context at regular intervals or by request.
+2.1 Scene Retrieval and Safety Inference
+User Prompting.PLaSMAsupports explicit, user-initiated
+safety inquiries using left-hand, double-pinch gestures or
+the vocal wake phrase, “Hey PLaSMA. ” Audio is processed
+using an on-device speech-to-text model.
+Pre-Task Authoring.To reduce ambiguity in task-defined
+safety constraints, a pre-task authoring module communi-
+cates contextual hazard details to the LMM using the model’s
+system instructionsparameter.
+Safety-Guided Inference.Guided by pre-task authoring,
+PLaSMAperiodically captures headset camera frames (e.g.,
+every 5–10 seconds) and makes REST API calls to public
+--- PAGE 2 ---
+XR Security ’26, October 26–30, 2026, Austin, TX, USA Rotondo and Gorlatova
+(a)
+User 
+Prompt
+World 
+Frame
+Notify 
+User
+Render 
+Asset(s)
+Speech-to-
+Text Model
+Pre-Task 
+Authoring
+Asset 
+Generation 
+Intent 
+Recognition
+LMM 
+Inference
+Text-to-
+Speech Model
+AR Headset : Optional Input
+       
+: Intent-Triggered Event
+(b)
+(c) (d) (e)
+(f)
+Cloud
+Original
+Figure 1: Demonstration overview: (a) the user; (b) the initial view; (c) identified hazard; (d) optional prompt; (e)
+thePLaSMAframework; and (f) the proposed system rendering a warning sign after detecting the hazard.
+LMMs. This proactive inference minimizes missed safety
+hazards while also supporting constrained device resources
+and on-demand user prompts.
+2.2 Intent Recognition and Notification
+Intent Recognition.After initial inference,PLaSMAeval-
+uates the LMM’s output intent. If no action is needed, the
+output is discarded; otherwise, the system delivers appropri-
+ate audio and visual alerts to the user.
+Audio Notice.To provide audio notifications,PLaSMAsends
+the LMM output to a cloud text-to-speech model, outsourcing
+this step for more natural vocal variations.
+Asset Generation.PLaSMAinserts virtual content for haz-
+ard alerts and queries using 3D scene understanding and
+object tracking. Baseline placement maps 2D camera coordi-
+nates to 3D space, whereas full 3D reconstruction enhances
+visual accuracy at the expense of computational overhead.
+3 Interactive Demonstration
+Participants complete one of two medical scenarios: wound
+suturing or burn treatment. While both tasks follow a similar
+overarching procedure, subtle variations test the LMM’s fine-
+grained discrimination. Designed to encourage exploring
+LMM perceptual safety limits rather than to deliver medi-
+cal expertise, thePLaSMAsystem assists users by present-
+ing hazard alerts and responding to safety-aligned inquiries.
+Users retain full decision-making authority while assessing
+whether system characteristics, such as response accuracy
+and latency, meet the standards of safety-critical domains.
+To simulate representative medical scenarios, we construct
+an artificial outpatient workspace using surgical instruments,
+training kits, and silicone anatomical models depicting open
+incisions and burn wounds. As a participant safety precau-
+tion, sharp cutting instruments and other hazardous tools
+are excluded.
+Before starting the demonstration, participants receive
+a high-level overview outlining seven core steps: (1) iden-
+tifying the scenario (suturing or burn care); (2) putting on
+protective gloves; (3) gathering instruments; (4) cleaning
+the wound; (5) simulating treatment; (6) applying petroleum
+jelly as ointment; and (7) bandaging. Specific procedural de-
+tails are intentionally withheld to encourage users to seek
+assistance fromPLaSMA. To support evaluating the system’s
+perceptual safety awareness, each trial introduces at least one
+real-world and one virtual hazard. Demonstration materials,
+including sample video clips, are made publicly available1.
+This work underscores the potential for integrating LMMs
+to enhance user-centric safety awareness in AR applications.
+Future endeavors will expandPLaSMA’s adaptability and
+conduct user studies to systematically evaluate and analyze
+the benefits of LMM-based safety assistants.
+Acknowledgments
+This work was supported in part by NSF grants CSR-2312760,
+CNS-2112562, and IIS-2231975, NSF CAREER Award IIS-
+2046072, NSF NAIAD Award 2332744, a CISCO Research
+Award, a Meta Research Award, Defense Advanced Research
+Projects Agency Young Faculty Award HR0011-24-1-0001,
+and the Army Research Laboratory under Cooperative Agree-
+ment Number W911NF-23-2-0224. The views and conclu-
+sions contained in this document are those of the authors.
+They should not be interpreted as representing the official
+policies, either expressed or implied, of the Defense Ad-
+vanced Research Projects Agency, the Army Research Lab-
+oratory, or the U.S. Government. This paper has been ap-
+proved for public release; distribution is unlimited. No official
+endorsement should be inferred. The U.S. Government is au-
+thorized to reproduce and distribute reprints for Government
+purposes, notwithstanding any copyright notation herein.
+1https://github.com/Duke-I3T-Lab/PLaSMA
+--- PAGE 3 ---
+Leveraging LMMs in Real-Time as Safety Assistants in AR XR Security ’26, October 26–30, 2026, Austin, TX, USA
+References
+[1] Lin Duan, Elias Rotondo, Yanming Xiu, Sangjun Eom, Ryan Chen, Con-
+rad Li, Yuhe Hu, and Maria Gorlatova. 2025. Probing the Augmented
+Reality Scene Analysis Capabilities of Large Multimodal Models: To-
+ward Reliable Real-Time Assessment Solutions.IEEE Internet Computing
+29, 6 (2025), 25–34. doi:10.1109/MIC.2025.3622505
+[2] Yukang Hou, Qingsheng Xie, Ning Zhang, and Jian Lv. 2025. Cognitive
+load classification of mixed reality human computer interaction tasks
+based on multimodal sensor signals.Scientific Reports15, 1, Article
+13732 (2025), 18 pages. doi:10.1038/s41598-025-98891-3
+[3] Yizhang Jin, Jian Li, Tianjun Gu, Yexin Liu, Bo Zhao, Jinxiang Lai,
+Zhenye Gan, Yabiao Wang, Chengjie Wang, Xin Tan, and Lizhuang Ma.
+2025. Efficient multimodal large language models: a survey.Visual
+Intelligence3, 1, Article 27 (2025), 33 pages. doi:10.1007/s44267-025-
+00099-6
+[4] Zhehan Qu, Tianyi Hu, Christian Fronk, and Maria Gorlatova. 2025. Will
+you be Aware? Eye Tracking–Based Modeling of Situational Awareness
+in Augmented Reality. In2025 IEEE International Symposium on Mixed
+and Augmented Reality (ISMAR ’25). IEEE, Daejeon, Republic of Korea,
+1–11. doi:10.1109/ISMAR67309.2025.00051
+[5] Ada Yi Zhao, Aditya Gunturu, Ellen Yi-Luen Do, and Ryo Suzuki. 2025.
+Guided Reality: Generating Visually-Enriched AR Task Guidance with
+LLMs and Vision Models. InProceedings of the 38th Annual ACM Sym-
+posium on User Interface Software and Technology (UIST ’25). ACM, New
+York, NY, USA, Article 146, 15 pages. doi:10.1145/3746059.3747784

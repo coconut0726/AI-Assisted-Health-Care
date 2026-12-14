@@ -5,6 +5,7 @@ import { auth, SignedOutError } from '@/api/client';
 import { DEMO_PATIENT_ID, demoPatient, NURSE, OTHER_PATIENTS } from '@/data/demo';
 import { actionNeedsReview, allActions, initials } from '@/model/plan';
 import type { NursePatient } from '@/model/types';
+import { pendingReview, questionRows } from '@/model/visualQuestions';
 import { PlanProvider, usePlan } from '@/store/PlanStore';
 import { useSession } from '@/store/Session';
 import { Banner, Body, Button, Card, Icon, LinkText, Nav, Pill, Screen, T } from '@/ui/components';
@@ -32,7 +33,10 @@ function DemoList() {
     }, [reload]),
   );
   const flags: Flag[] = [{ label: 'Demo data', tone: 'lav' }];
-  if (current && allActions(current.plan).some(actionNeedsReview)) flags.unshift({ label: 'Instruction needs review', tone: 'amber' });
+  const needsReview = current
+    ? allActions(current.plan).some(actionNeedsReview) || questionRows(current.plan).some(({ target }) => pendingReview(target))
+    : false;
+  if (needsReview) flags.unshift({ label: 'Instruction needs review', tone: 'amber' });
   return (
     <Screen>
       <Nav title="My Patients" sub={`${NURSE.unit} · ${NURSE.name}`} large back />

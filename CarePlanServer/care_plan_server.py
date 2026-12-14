@@ -101,10 +101,80 @@ def _check_id(item_id, ids):
     ids.add(item_id)
 
 
+def _check_vqa(row, manual=False):
+    """Question wording is optional and has a separate human review flag."""
+    if "error_assistance" in row:
+        draft = row["error_assistance"]
+        if manual or "earlier" in row or not isinstance(draft, dict):
+            raise PlanError("Invalid guidance target.")
+        fields = {"error", "correction", "source_reference"}
+        if (set(draft) - (fields | {"recovery_type", "reviewed"}) or
+                draft.get("recovery_type") not in ("correct_and_recheck", "retry_action", "human_confirmation") or
+                not isinstance(draft.get("reviewed", False), bool) or
+                any(not isinstance(draft.get(k), str) for k in fields)):
+            raise PlanError("Invalid guidance fields or recovery type.")
+        if draft.get("reviewed") and any(not draft[k].strip() for k in fields):
+            raise PlanError("Reviewed guidance needs a problem, correction and source.")
+    question = row.get("vqa_question", "")
+    reviewed = row.get("vqa_reviewed", False)
+    if not isinstance(question, str) or not isinstance(reviewed, bool):
+        raise PlanError("Expected a text VQA question and a boolean review flag.")
+    if question == "" and not reviewed:
+        return
+    if manual:
+        raise PlanError("Human confirmation cannot have a VQA question.")
+    q = question.strip()
+    if not re.fullmatch(r"[^?？\r\n]+[?？]", q) or not any(c.isalpha() or c.isdecimal() for c in q):
+        raise PlanError("Write one visual question ending in ? or ？ before approving it.")
+
+
+def _check_attempt_conditions(action, states):
+    """Authored observations only. The headset still decides completion from the existing checks."""
+    seen, changes = set(), set()
+    for cue in _arr(action, "attempt_conditions", action["action_id"]):
+        if not isinstance(cue, dict) or cue.get("kind") not in ("initiation", "end") or cue["kind"] in seen:
+            raise PlanError("An action allows at most one initiation and one end condition.")
+        seen.add(cue["kind"])
+        _check_vqa(cue)
+        if cue.get("source") not in ("explicit_instruction", "expert_prior"):
+            raise PlanError("An attempt condition needs an action or supplied nurse quote.")
+        _provenance(cue["source"], cue.get("source_reference"), False, action["original_text"])
+        _need(cue.get("earlier"), "earlier observation")
+        _need(cue.get("later"), "later observation")
+        change = (claim_key(cue["earlier"]), claim_key(cue["later"]))
+        if not all(change) or change[0] == change[1] or change in changes:
+            raise PlanError("Each condition needs distinct earlier and later observations.")
+        if any(change[1] == claim_key(q["condition"]) for q in states):
+            raise PlanError("A later observation cannot repeat a precondition or postcondition.")
+        changes.add(change)
+        if not isinstance(cue.get("reviewed", False), bool):
+            raise PlanError("Invalid attempt review status.")
+
+
+def _check_process_reviews(action, instruction):
+    # Authoring metadata only. Do not run Watch-out completion or AI fill on these rows.
+    seen = set()
+    for item in _arr(action, "process_reviews", action["action_id"]):
+        if not isinstance(item, dict) or item.get("mode") not in ("violation_only", "manual_confirmation"):
+            raise PlanError("Invalid process review mode.")
+        _need(item.get("description"), "process review description")
+        _check_vqa(item, manual=item["mode"] == "manual_confirmation")
+        key = item["description"].strip().lower()
+        if key in seen:
+            raise PlanError("Duplicate process review.")
+        seen.add(key)
+        if item.get("source") not in ("explicit_instruction", "expert_prior"):
+            raise PlanError("A process review needs an instruction or supplied nurse quote.")
+        _provenance(item["source"], item.get("source_reference"), False, instruction)
+        if not isinstance(item.get("reviewed", False), bool):
+            raise PlanError("Invalid process review status.")
+
+
 def _check_error(e, plan, ids, is_global, action_ids):
     if not isinstance(e, dict):
         raise PlanError("Null error criterion.")
     _check_id(e.get("criterion_id"), ids)
+    _check_vqa(e)
     _need(e.get("violation_condition"), "violation_condition")
     _need(e.get("compliance_condition"), "compliance_condition")
     if e.get("error_type") not in ERROR_TYPES:
@@ -173,6 +243,7 @@ def validate_plan(plan, requirements=True):
                 _arr(a, key, aid)
             for text in _arr(a, "associated_constraints", aid):
                 _quote(text, instruction)
+            _check_process_reviews(a, instruction)
             pre, post = _arr(a, "preconditions", aid), _arr(a, "postconditions", aid)
             manual = bool(a.get("manual_completion_required"))
             if requirements and not post and not manual:
@@ -183,9 +254,11 @@ def validate_plan(plan, requirements=True):
                 if not isinstance(q, dict):
                     raise PlanError("Null requirement.")
                 _check_id(q.get("requirement_id"), predicates)
+                _check_vqa(q)
                 requirement_ids.add(q["requirement_id"])
                 _need(q.get("condition"), "condition")
                 _provenance(q.get("source"), q.get("source_reference"), bool(q.get("requires_expert_review")), instruction)
+            _check_attempt_conditions(a, pre + post)
             for e in _arr(a, "error_criteria", aid):
                 _check_error(e, plan, predicates, False, action_ids)
 
@@ -361,8 +434,16 @@ def _has_id(plan, value, key):
 
 
 def changed_step_ids(before, after):
-    old = {s.get("step_id"): s for s in (before or {}).get("steps") or []}
-    return [s.get("step_id") for s in after.get("steps") or [] if old.get(s.get("step_id")) != s]
+    # A wording review alone does not change the patient-facing instructions.
+    def without_questions(node):
+        if isinstance(node, dict):
+            return {k: without_questions(v) for k, v in node.items() if k not in ("vqa_question", "vqa_reviewed", "error_assistance")}
+        if isinstance(node, list):
+            return [without_questions(v) for v in node]
+        return node
+
+    old = {s.get("step_id"): without_questions(s) for s in (before or {}).get("steps") or []}
+    return [s.get("step_id") for s in after.get("steps") or [] if old.get(s.get("step_id")) != without_questions(s)]
 
 
 # ---------------------------------------------------------------------------

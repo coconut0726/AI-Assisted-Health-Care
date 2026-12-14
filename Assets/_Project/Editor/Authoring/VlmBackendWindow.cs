@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AHC.VR;
+using HomeCare.AR;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -25,8 +27,9 @@ namespace HomeCare.Authoring
             return config;
         }
         public static string Provider(JObject config) => (string)config["provider"] ?? "ollama";
-        public static string Model(JObject config, string provider) =>
-            (string)config[provider == "gemini" ? "gemini_model" : "model"];
+        public static string Model(JObject config, string provider) => provider == "molmo2"
+            ? (string)config["molmo2_model"] ?? "allenai/Molmo2-4B"
+            : (string)config[provider == "gemini" ? "gemini_model" : "model"];
         public static string Endpoint(JObject config) => "http://127.0.0.1:" + (int)config["bridge_port"];
 
         public static async Task<JObject> GetAsync(string url, CancellationToken cancellation)
@@ -75,9 +78,10 @@ namespace HomeCare.Authoring
 
     public sealed class VlmBackendWindow : EditorWindow
     {
-        enum Backend { Qwen, Gemini }
+        enum Backend { Qwen, Gemini, Qwen35, Molmo2, FlashLite }
+        bool IsGemini => _selected == Backend.Gemini || _selected == Backend.FlashLite;
         Backend _selected;
-        string _qwenModel, _geminiModel;
+        string _qwenModel, _geminiModel, _qwen35Model, _molmo2Model;
         [NonSerialized] string _apiKey = "";
         string _status = "", _error = "";
         JObject _health;
@@ -94,9 +98,17 @@ namespace HomeCare.Authoring
             try
             {
                 var config = VlmBackendSettings.Read();
-                _selected = VlmBackendSettings.Provider(config) == "gemini" ? Backend.Gemini : Backend.Qwen;
-                _qwenModel = (string)config["model"];
-                _geminiModel = (string)config["gemini_model"] ?? "gemini-3.8-flash";
+                string provider = VlmBackendSettings.Provider(config);
+                string localModel = (string)config["model"] ?? "qwen3-vl:4b-instruct";
+                _selected = provider == "gemini" ? Backend.Gemini : provider == "molmo2" ? Backend.Molmo2 :
+                    localModel.StartsWith("qwen3.5:", StringComparison.OrdinalIgnoreCase) ? Backend.Qwen35 : Backend.Qwen;
+                _qwenModel = (string)config["qwen3_model"] ?? (localModel.StartsWith("qwen3.5:", StringComparison.OrdinalIgnoreCase) ? "qwen3-vl:4b-instruct" : localModel);
+                _qwen35Model = (string)config["qwen35_model"] ?? "qwen3.5:4b";
+                if (_selected == Backend.Qwen35) _qwen35Model = localModel;
+                _molmo2Model = (string)config["molmo2_model"] ?? "allenai/Molmo2-4B";
+                _geminiModel = (string)config["gemini_model"] ?? VerificationBridgeClient.FlashLite;
+                if (_selected == Backend.Gemini && _geminiModel == VerificationBridgeClient.FlashLite)
+                    _selected = Backend.FlashLite;
                 _cpuOnly = VlmBackendSettings.CpuOnly;
             }
             catch (Exception e) { _error = e.Message; }
@@ -122,14 +134,27 @@ namespace HomeCare.Authoring
         void OnGUI()
         {
             EditorGUILayout.LabelField("Project VLM backend", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Scene verifiers and Editor tools in ProjectBackend mode follow this selection. For Gemini in V3, also turn off ActionGuidanceSession > Local Only in the scene Inspector. Exit Play mode before applying changes.", MessageType.Info);
+            EditorGUILayout.HelpBox("Scene verifiers and Editor tools in ProjectBackend mode follow this selection. Exit Play mode before applying changes.", MessageType.Info);
             using (new EditorGUI.DisabledScope(_busy))
             {
-                _selected = (Backend)EditorGUILayout.EnumPopup("Backend", _selected);
-                _qwenModel = EditorGUILayout.TextField("Qwen model", _qwenModel);
-                _cpuOnly = EditorGUILayout.Toggle("Use CPU (slower)", _cpuOnly);
-                EditorGUILayout.LabelField("CPU choice is saved only on this PC. First use downloads missing runtimes and model.", EditorStyles.wordWrappedMiniLabel);
-                _geminiModel = EditorGUILayout.TextField("Gemini model ID", _geminiModel);
+                _selected = (Backend)EditorGUILayout.Popup("Backend", (int)_selected,
+                    new[] { "Qwen3-VL-4B-Instruct (Ollama)", "Gemini (custom model ID)", "Qwen3.5-4B (Ollama)", "Molmo2-4B (Transformers)", "Gemini 3.5 Flash-Lite (cloud)" });
+                if (_selected == Backend.Qwen) _qwenModel = EditorGUILayout.TextField("Ollama model", _qwenModel);
+                if (_selected == Backend.Qwen35) _qwen35Model = EditorGUILayout.TextField("Ollama model", _qwen35Model);
+                if (_selected == Backend.Molmo2) _molmo2Model = EditorGUILayout.TextField("Hugging Face model", _molmo2Model);
+                if (!IsGemini)
+                {
+                    _cpuOnly = EditorGUILayout.Toggle("Use CPU (slower)", _cpuOnly);
+                    EditorGUILayout.LabelField("CPU choice is saved only on this PC. First use downloads missing runtimes and model.", EditorStyles.wordWrappedMiniLabel);
+                }
+                else
+                {
+                    if (_selected == Backend.Gemini) _geminiModel = EditorGUILayout.TextField("Gemini model ID", _geminiModel);
+                    else EditorGUILayout.LabelField("Gemini model ID", VerificationBridgeClient.FlashLite);
+                    if (_selected == Backend.FlashLite || _geminiModel?.Trim() == VerificationBridgeClient.FlashLite)
+                        EditorGUILayout.HelpBox("V3 bounded asynchronous inference: up to 3 state and 2 process requests in flight.", MessageType.Info);
+                    DrawV3CloudSetting();
+                }
                 _apiKey = EditorGUILayout.PasswordField("Gemini API key", _apiKey);
                 bool keyAvailable = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GEMINI_API_KEY")) ||
                     (bool?)_health?["gemini_key_configured"] == true;
@@ -147,8 +172,32 @@ namespace HomeCare.Authoring
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Running", _health == null ? "Bridge not running" :
                 (string)_health["provider"] + " / " + (string)_health["model"] + ((bool?)_health["cpu_only"] == true ? " (CPU)" : "") + ((bool?)_health["busy"] == true ? " (busy)" : ""));
+            if ((string)_health?["provider"] == "gemini" && (string)_health["model"] == VerificationBridgeClient.FlashLite &&
+                _health["active_counts"] is JObject active && _health["lane_limits"] is JObject limits)
+                EditorGUILayout.LabelField("In flight (V3)", $"State {(int?)active["static"] ?? 0}/{limits["static"]}   Process {(int?)active["temporal"] ?? 0}/{limits["temporal"]}");
             if (!string.IsNullOrEmpty(_status)) EditorGUILayout.HelpBox(_status, MessageType.Info);
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
+        }
+
+        static void DrawV3CloudSetting()
+        {
+            var session = UnityEngine.Object.FindFirstObjectByType<ActionGuidanceSession>(FindObjectsInactive.Include);
+            if (session == null)
+            {
+                EditorGUILayout.HelpBox("Open the V3 demo to configure its Local Only setting. Cloud inference sends headset images to Gemini.", MessageType.Info);
+                return;
+            }
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            using (var serialized = new SerializedObject(session))
+            {
+                var guard = serialized.FindProperty(nameof(ActionGuidanceSession.localOnly));
+                EditorGUILayout.PropertyField(guard, new GUIContent("V3 Local Only"));
+                serialized.ApplyModifiedProperties();
+                EditorGUILayout.HelpBox(session.localOnly
+                    ? "V3 blocks cloud inference. Clear V3 Local Only to allow the supply scan and verification images to be sent to Gemini."
+                    : "V3 will send headset images and criteria to the selected cloud model. Save the scene to keep this setting.",
+                    MessageType.Warning);
+            }
         }
 
         async void Apply()
@@ -159,10 +208,14 @@ namespace HomeCare.Authoring
             {
                 var savedConfig = VlmBackendSettings.Read(includeMachineSettings: false);
                 var config = (JObject)savedConfig.DeepClone();
-                string provider = _selected == Backend.Qwen ? "ollama" : "gemini";
+                string provider = IsGemini ? "gemini" : _selected == Backend.Molmo2 ? "molmo2" : "ollama";
                 config["provider"] = provider;
-                config["model"] = (_qwenModel ?? "").Trim();
-                config["gemini_model"] = (_geminiModel ?? "").Trim();
+                if (_selected == Backend.Qwen) config["model"] = (_qwenModel ?? "").Trim();
+                if (_selected == Backend.Qwen35) config["model"] = (_qwen35Model ?? "").Trim();
+                config["qwen3_model"] = (_qwenModel ?? "").Trim();
+                config["qwen35_model"] = (_qwen35Model ?? "").Trim();
+                config["molmo2_model"] = (_molmo2Model ?? "").Trim();
+                config["gemini_model"] = _selected == Backend.FlashLite ? VerificationBridgeClient.FlashLite : (_geminiModel ?? "").Trim();
                 if (string.IsNullOrWhiteSpace(VlmBackendSettings.Model(config, provider)))
                     throw new InvalidOperationException("Enter the selected backend's model ID.");
                 if (!string.IsNullOrWhiteSpace(_apiKey))
@@ -173,13 +226,32 @@ namespace HomeCare.Authoring
                     throw new InvalidOperationException("Enter a Gemini API key for this session.");
                 if (health != null && (bool?)health["busy"] == true)
                     throw new InvalidOperationException("Wait for the current request to finish before switching.");
+                // Restart older code, use Molmo's prepared Python interpreter,
+                // and release resident weights before testing a different model.
+                bool changingRoute = health != null && ((string)health["provider"] != provider ||
+                    (string)health["model"] != VlmBackendSettings.Model(config, provider) ||
+                    ((bool?)health["cpu_only"] == true) != _cpuOnly);
+                if (health != null && ((int?)health["bridge_version"] != 4 ||
+                    ((provider == "molmo2" || (string)health["provider"] == "molmo2") && changingRoute)))
+                {
+                    if (provider == "gemini" && string.IsNullOrWhiteSpace(key))
+                        throw new InvalidOperationException("Re-enter the Gemini key before restarting this bridge.");
+                    await VlmBackendSettings.ManageAsync(config, health, "/shutdown", new JObject(), cancellation);
+                    double stopDeadline = EditorApplication.timeSinceStartup + 10;
+                    while (await VlmBackendSettings.GetAsync(VlmBackendSettings.Endpoint(config) + "/health", cancellation) != null)
+                    {
+                        if (EditorApplication.timeSinceStartup >= stopDeadline) throw new TimeoutException("Previous bridge is still stopping.");
+                        await Task.Delay(100, cancellation);
+                    }
+                    health = null;
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(VlmBackendSettings.MachinePath));
                 File.WriteAllText(VlmBackendSettings.MachinePath, new JObject { ["cpu_only"] = _cpuOnly }.ToString());
                 if (_cpuOnly) config["num_gpu"] = 0;
                 await PrepareDependencies(config, provider, cancellation);
                 if (provider == "ollama") await EnsureOllama(config, cancellation);
-                if (provider == "ollama" && (health == null || (string)health["provider"] != provider ||
-                    (string)health["model"] != (string)config["model"] || ((bool?)health["cpu_only"] == true) != _cpuOnly))
+                if (provider != "gemini" && (health == null || (string)health["provider"] != provider ||
+                    (string)health["model"] != VlmBackendSettings.Model(config, provider) || ((bool?)health["cpu_only"] == true) != _cpuOnly))
                 {
                     _status = "Checking actual local image inference. CPU and first loading can take a minute or more…"; Repaint();
                     string checkConfig = Path.Combine(VlmBackendSettings.Root, "UserSettings/vlm-check-config.json");
@@ -193,6 +265,9 @@ namespace HomeCare.Authoring
                     ["provider"] = provider, ["config"] = config, ["api_key"] = key }, cancellation);
                 savedConfig["provider"] = provider;
                 savedConfig["model"] = config["model"];
+                savedConfig["qwen3_model"] = config["qwen3_model"];
+                savedConfig["qwen35_model"] = config["qwen35_model"];
+                savedConfig["molmo2_model"] = config["molmo2_model"];
                 savedConfig["gemini_model"] = config["gemini_model"];
                 File.WriteAllText(VlmBackendSettings.ConfigPath, savedConfig.ToString() + Environment.NewLine);
                 _apiKey = "";
@@ -245,13 +320,14 @@ namespace HomeCare.Authoring
         {
             if (Application.platform != RuntimePlatform.WindowsEditor)
                 throw new InvalidOperationException("Automatic preparation supports Windows x64. Use an x64 Windows PC for this demo.");
-            if (!System.Text.RegularExpressions.Regex.IsMatch((string)config["model"] ?? "", @"^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"))
-                throw new InvalidOperationException("Enter a valid Ollama model name.");
-            _status = "Preparing Python, Ollama and model. Missing files download automatically; first use may download several GB…"; Repaint();
+            string model = provider == "molmo2" ? VlmBackendSettings.Model(config, provider) : (string)config["model"];
+            if (!System.Text.RegularExpressions.Regex.IsMatch(model ?? "", @"^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$"))
+                throw new InvalidOperationException("Enter a valid model name.");
+            _status = "Preparing model and runtime. Missing files download automatically; first use may download several GB…"; Repaint();
             string shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell/v1.0/powershell.exe");
             await RunHidden(shell, "-NoProfile -ExecutionPolicy Bypass -File " +
                 Quote(Path.Combine(VlmBackendSettings.Root, "Tools/Setup-LocalVlm.ps1")) + " -Provider " + provider +
-                " -Model " + Quote((string)config["model"]), "vlm-setup.log", cancellation);
+                " -Model " + Quote(model), "vlm-setup.log", cancellation);
         }
 
         static async Task RunHidden(string executable, string arguments, string logName, CancellationToken cancellation)
@@ -311,7 +387,7 @@ namespace HomeCare.Authoring
                 var info = new ProcessStartInfo(executable, "serve") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
                 info.EnvironmentVariables["OLLAMA_HOST"] = new Uri((string)config["ollama_url"]).Authority;
                 info.EnvironmentVariables["OLLAMA_NO_CLOUD"] = "1";
-                info.EnvironmentVariables["OLLAMA_NUM_PARALLEL"] = "1";
+                info.EnvironmentVariables["OLLAMA_NUM_PARALLEL"] = Environment.GetEnvironmentVariable("OLLAMA_NUM_PARALLEL") ?? "2";
                 info.EnvironmentVariables.Remove("GEMINI_API_KEY");
                 string models = Path.Combine(VlmBackendSettings.Root, "LocalVlm/models");
                 if (Directory.Exists(models)) info.EnvironmentVariables["OLLAMA_MODELS"] = models;

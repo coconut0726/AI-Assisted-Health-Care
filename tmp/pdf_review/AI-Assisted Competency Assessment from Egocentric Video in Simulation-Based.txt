@@ -1,0 +1,1158 @@
+
+--- PAGE 1 ---
+AI-Assisted Competency Assessment from Egocentric Video in Simulation-Based
+Nursing Education
+Hanchen David Wang∗ Yilin Liu* Madison J. Lee Surya Chand Rayala
+Gautam Biswas Daniel T. Levin Meiyi Ma
+Vanderbilt University
+{hanchen.wang.1, yilin.liu.1, madison.j.lee,
+surya.chand.rayala, gautam.biswas, daniel.t.levin, meiyi.ma}@vanderbilt.edu
+Abstract
+Assessing learner competency in clinical simulation re-
+quires expert observation that is time-intensive, difficult
+to scale, and subject to inter-rater variability. Vision-
+language models have emerged as a promising tool for
+understanding complex visual behavior. In this work, we
+investigate whether visual observations can provide edu-
+cationally meaningful signals for competency assessment
+through a three-stage framework that (1) extracts action
+timelines from egocentric nursing simulation video using
+frozen visual encoders and few-shot learning, (2) derives
+sequence-level features and per-session recognition met-
+rics, and (3) relates these to instructor-rated competency.
+Across 22 densely annotated sessions (3.8 hours, 493 ac-
+tions), a frozen DINOv2 backbone with HMM Viterbi de-
+coding achieves 57.4% MOF in leave-one-out 1-shot recog-
+nition. Surprisingly, we observe a negative trend be-
+tween recognition accuracy and competency (ρ=−0.524,
+p= 0.012for mIoU), robust to six confound con-
+trols: more competent students produce diverse, harder-
+to-classify workflows, while simple sequence features show
+no such relationship. Per-item analysis identifies patient
+safety protocols and team communication as the expected
+behaviors most reflected in this pattern, and process model
+comparisons reveal that higher-competency students exhibit
+more protocol-consistent action transitions. These findings
+suggest that recognition accuracy may complement pre-
+dicted action timelines as a pedagogically informative sig-
+nal in automated competency assessment.
+1. Introduction
+Across education and workforce training, a central goal is to
+determine whether learners have developed the knowledge,
+*Equal contribution.
+skills, and judgment needed to perform effectively in prac-
+tice, a quality broadly termedcompetency[19]. In domains
+defined by skilled physical performance, competency as-
+sessment requires expert observation of context-dependent
+behaviors that unfold over time. The consequences of unde-
+tected gaps are especially acute in clinical education, where
+medication administration errors remain among the most
+common preventable adverse events, often rooted in pro-
+cedural lapses missed during training [9]. Simulation-based
+learning addresses this by letting students practice clinical
+skills without risk to real patients [13], but competency en-
+compasses not just executing procedures correctly but doing
+so in an appropriate sequence, with complete safety checks
+and fluid task transitions [5]. Instructors assess each ses-
+sion using standardized instruments such as the Creighton
+Competency Evaluation Instrument (C-CEI) [27] that map
+observable behaviors to competency constructs (e.g., clin-
+ical judgment, patient safety) [16]. This model faces two
+structural constraints: expert observation cannot scale with
+growing cohorts [1], and inter-rater reliability remains only
+moderate to substantial even among trained faculty [11].
+These limitations motivate automated approaches for com-
+petency assessment that can analyze observable behavior
+consistently and at scale. In nursing simulation, video pro-
+vides a rich record of learner performance, capturing proce-
+dural actions and their temporal organization. In this work,
+we investigate the extent to which visual evidence in simu-
+lation videos can support competency assessment.
+Video captures what learners do, how they move, and
+what objects they interact with, all without requiring in-
+strumented environments. Recent advances in first-person
+video understanding have made egocentric recordings espe-
+cially compelling. Head-mounted cameras provide an un-
+obstructed, hands-proximal view of what a student attends
+to and acts upon, and when paired with gaze sensing [12],
+can reveal attentional patterns linked to errors in skilled ac-
+tivities [28]. As shown in Fig. 1, this perspective captures
+arXiv:2605.20233v1  [cs.CV]  16 May 2026
+--- PAGE 2 ---
+the full behaviors of a clinical encounter, from how students
+hold a medication bottle to which device they use for dosage
+calculation, preserving precisely the signatures that distin-
+guish novice from expert workflows.
+Medication administration is an ideal proving ground be-
+cause competence is inherently sequential: correct actions
+in the wrong order, or with safety steps omitted, constitute
+a clinical error [13]. The annotation codebook used in this
+study was developed around the medication administration
+workflow, drawing on established nursing competency mea-
+surement tools [23], and captures fine-grained actions such
+as dosage calculation. The C-CEI rubric maps expected
+behaviors to broader competency constructs across the full
+clinical encounter; vision-based analysis can speak directly
+to the former, while the latter requires instructor judgment.
+Applying egocentric video understanding to this setting,
+however, introduces domain-specific challenges: clinical
+action vocabularies are absent from standard benchmarks,
+cohorts are small due to privacy constraints, and models
+pre-trained on real bodies face a domain gap with simu-
+lation mannequins. While surgical education has demon-
+strated that AI can recognize operative phases and classify
+skill levels from laparoscopic recordings [14], that work as-
+sumes data-rich, fixed-camera environments. Nursing sim-
+ulation differs in that the recording is egocentric, cohorts
+are governed by IRB constraints, and competency is holis-
+tic rather than tied to a single technical procedure. Yet these
+difficulties may not be purely noise. Research in surgical
+skill assessment has found that automated classifiers per-
+form worse on higher-skilled practitioners [25], and that
+temporal patterns of action execution capture skill level bet-
+ter than outcome measures alone [29]. This raises the possi-
+bility that recognition accuracy itself carries a pedagogical
+signal, with lower accuracy reflecting the diverse workflows
+of more competent students.
+This gap motivates the present study, which investigates
+whether egocentric video, analyzed through frozen visual
+encoders and few-shot learning, can support competency as-
+sessment in nursing simulation. For such an approach to be
+useful in simulation education, it must capture observable
+learner performance, reflect differences that are meaningful
+for instructor-rated competency, and reveal how task execu-
+tion differs across learners. Accordingly, we investigate the
+following threeresearch questionsin this study:
+RQ1.To what extent can few-shot action recognition iden-
+tify clinical actions in egocentric nursing simulation
+video?
+RQ2.To what extent do automatically extracted ac-
+tion sequences and recognition difficulty relate to
+instructor-rated competency, and which expected be-
+haviors on the C-CEI are most reflected in vision-
+based action analysis?
+RQ3.What temporal action patterns distinguish higher-
+and lower-performing students?
+Contributions.To answer these questions, we propose a
+three-stage framework that extracts action timelines, ana-
+lyzes their sequential structure, and relates sequence fea-
+tures and recognition accuracy to competency scores across
+22 densely annotated sessions. Our specific contributions
+are as follows:
+1.Few-shot clinical action recognition.We show that
+frozen DINOv2 features with HMM Viterbi decod-
+ing achieve 57.4% MOF in leave-one-out 1-shot action
+recognition of egocentric nursing simulation video, es-
+tablishing feasibility under extremely low-data condi-
+tions without any fine-tuning.
+2.Classification difficulty to competency.We observe
+a negative trend between recognition accuracy and
+instructor-rated competency (ρ=−0.524,p= 0.012
+for mIoU), robust to six confound controls. Per-item
+analysis identifies expected behaviors related to patient
+safety protocols and team communication as the C-CEI
+items most reflected in this pattern.
+3.Temporal workflow analysis.Process model com-
+parisons from ground-truth action sequences show
+that higher-performing students exhibit more diverse,
+protocol-consistent action transitions, delineating the
+boundaries of unimodal video-based assessment.
+2. Related Work
+Computer vision for clinical skill assessment.Deep
+learning has been applied extensively to surgical workflow
+recognition and skill evaluation from operative video, in-
+cluding tool detection and phase recognition [17], direct
+skill classification from video [7], fine-grained action triplet
+recognition, and scalable objective assessment of techni-
+cal skill [8]. These studies highlight the promise of video-
+based clinical assessment, but most are developed in data-
+rich surgical settings with fixed cameras and relatively con-
+trolled workflows. In contrast, our setting is egocentric and
+small-scale, and the goal is to assess holistic nursing compe-
+tency rather than isolated technical skill.Computer vision
+for education and learning analytics.MMLA integrates
+video, audio, physiological signals, and interaction logs to
+study learning processes. Within this paradigm, vision has
+been used to detect learning-relevant affective states [2],
+align neural attention with human gaze [26], analyze em-
+bodied classroom learning [6], and model student interac-
+tion sequences; a recent review surveys multimodal meth-
+ods across adult training environments, including nursing
+simulation [3]. We focus on a single modality (egocentric
+video) to establish what vision alone can reveal about clin-
+ical competency.Few-shot and temporal action recogni-
+tion.Prototype networks enable classification with minimal
+labeled examples. Temporal action segmentation has ad-
+vanced rapidly on standard benchmarks for different modal-
+--- PAGE 3 ---
+Figure 1. Example images of checking the patient screen, calculating dosage, and preparing medication from simulation videos of five
+nursing students. Students A, B, and E use phones for dosage calculation, whereas students C and D use handheld calculators. During
+medication preparation, students C and E use a dark brown medicine bottle, while students A, B, and D each use a different bottle and hold
+it differently. More details of the simulation procedure are in App. A.
+ities, and large-scale egocentric datasets together with self-
+supervised encoders such as DINOv2 [18] provide strong
+frozen representations. We combine prototype matching
+with HMM Viterbi decoding [20] for temporal segmenta-
+tion under extremely low-data clinical conditions.
+3. Problem Formulation
+LetV={V 1, . . . , VN }denote a set ofNegocentric video
+sessions, where each sessionV i = (f (1)i , f(2)i , . . . , f(Ti)i )
+consists ofT i ordered frames, wherei∈ {1, . . . , N}in-
+dexes the session andt∈ {1, . . . , Ti}indexes the frame.
+Each video is associated with an instructor-assigned com-
+petency score vectorc i ∈R 23 across 23 expected behav-
+iors on the C-CEI rubric (App. B), of which 11 correspond
+to video-observable actions; the mean of these 11 items
+yields the overall competency percentage used for associ-
+ation analyses. Not all items are rated for every session, so
+some entries ofc i are missing.
+Stage 1: Action Recognition.Given a clinically grounded
+action taxonomyA={a 1, . . . , aK, a∅}comprisingK=16
+clinical action classes and one background classa ∅ (17 la-
+bels total), the goal is to assign each frame a labely(t)i ∈ A,
+producing a frame-level prediction ˆyi = (ˆy(1)i , . . . ,ˆy(t)i ).
+A frozen encoderϕextracts per-frame featuresz (t)i =
+ϕ
+ 
+f (t)i , which are matched against class prototypes com-
+puted from a support setSof labeled exemplars sampled
+from held-out sessions:
+ˆyi =Decode  sim(ϕ(Vi),P(S)) ,(1)
+whereP(S)computes class prototypes from the support
+set [24] (Sec. 4.1) and Decode applies HMM Viterbi de-
+coding [20] to enforce temporally coherent label sequences.
+We evaluate ˆyi against ground-truth annotationsy ∗i using
+frame-level accuracy (MOF), mean intersection-over-union
+(mIoU), and segmental F1 (RQ1).
+Stage 2: Sequence Analysis.From the predicted
+frame-level labels ˆyi, we collapse contiguous same-
+label frames into an ordered action sequences i = 
+(c(1)i , d(1)i ), . . . ,(c(Li)i , d(Li)i ) ofL i segments (l∈
+{1, . . . , Li}), wherec (l)i ∈ A \ {a∅}is the action label and
+d(l)i is the segment duration in frames. From this sequence
+we derive two families of features used in subsequent anal-
+yses: (1) action transition frequencies, which capture the
+pairwise flow between clinical actions, and (2) per-video
+recognition metrics (MOF, mIoU, F1), which summarize
+how well the classifier fits each session.
+Stage 3: Competency Analysis.Given the small sample
+size (N= 22) and the pedagogical requirement for trans-
+parent feedback, we map sequence features to competency
+scores using Spearman rank association. To disentangle
+action detection errors from the intrinsic limits of vision-
+based assessment, we evaluate under both oracle (features
+from ground-truthy ∗i ) and predicted (features fromˆyi) con-
+ditions. Per-item analysis examines which expected be-
+haviors are captured by action sequences alone, and com-
+parison of ground-truth action transition graphs across per-
+formance groups identifies discriminative temporal patterns
+(RQ2, RQ3).
+4. Method
+We collect egocentric video from 22 nursing students, each
+performing a single standardized pediatric simulation on
+high-fidelity mannequins. Each session captures one stu-
+dent’s complete first-person view of the clinical encounter,
+--- PAGE 4 ---
+Egocentric
+VideoV i
+Few-Shot Temporal
+Action Modeling
+Predicted
+Timeline ˆyi
+Ground-Truth
+y∗i
+Stage 1: Action Recognition
+Segment
+Extraction
+Action
+Sequences i
+Stage 2: Sequence Analysis
+Pattern
+Analysis
+Competency
+Assessment
+Instructor
+Scoresc i
+Stage 3: Competency Analysis
+Figure 2. Overview of the proposed three-stage framework. Gray boxes denote inputs, orange boxes denote processing modules, green
+boxes denote outputs, and blue boxes denote supervision or reference signals. Solid arrows indicate the forward inference flow, while
+dashed arrows indicate supervision or oracle guidance. The three stages perform action timeline prediction, action sequence construction,
+and competency assessment, respectively.
+recorded via egocentric glasses at 25 FPS. Sessions range
+from 4 to 24 minutes (mean 10.5 min, total 3.8 hours). All
+human subjects’ data were collected under IRB-approved
+protocols (#211801) with informed consent.
+Each session is annotated across three temporal layers by
+a trained coder using the NOV A annotation system: (1) Be-
+haviors (3 classes: Introduction, Assessment, Administra-
+tion), (2) Actions (K= 16fine-grained clinical classes plus
+one background classa ∅ for unannotated frames, yield-
+ing 17 labels total; see App. C), and (3) Communication
+(Patient, Family, Provider). The Action layer, containing
+493 annotated clinical segments, serves as the primary tar-
+get for few-shot recognition. Each session is independently
+rated by an expert instructor across 23 expected behaviors
+using the C-CEI rubric (App. B), of which the 11 video-
+observable items yield the overall competency percentage
+used throughout this study. Inter-rater reliability was as-
+sessed on 3 stratified videos (low/median/high competency)
+independently annotated by a second rater, yielding sub-
+stantial agreement (mean Cohen’sκ= 0.708; App. F).
+4.1. Stage 1: Action Recognition
+Feature extraction.We extract frame-level features from
+each video using a frozen backbone encoder. For each
+framef (t)i , we obtain a feature vectorz(t)i =ϕ  f (t)i  ∈R D,
+followed by L2 normalization:z (t)i ←z (t)i /∥z(t)i ∥. We
+evaluate three backbones: (1) ResNet-50 [10] (ImageNet-
+supervised,D= 2048), (2) DINOv2 ViT-B/14 [18] (Im-
+ageNet self-supervised,D= 768), and (3) CLIP ViT-
+B/16 [21] (vision-language contrastive,D= 512). All
+backbones are frozen with no fine-tuning.
+Prototype computation.In the cross-sample (leave-
+one-out) setting, we construct class prototypes from the
+N−1support sessions following the prototypical network
+paradigm. For each support sessionV j and each class
+kpresent in that session, we randomly samplenlabeled
+frames and compute a per-session centroidµ k,j, which is
+then L2-normalized. Because not every session contains
+every action class, the global prototype for classkis ob-
+tained by averaging the normalized centroids only over ses-
+sions that contain that class:p k = 1|Jk| Pj∈Jk µk,j∥µk,j ∥,
+whereJ k is the set of sessions containing classk. The
+per-session normalization ensures each session contributes
+a unit-direction vector, preventing sessions whose sampled
+frames are more self-consistent from dominating the pro-
+totype direction. The aggregated prototype is then L2-
+normalized again to ensure it lies on the unit sphere, since
+the mean of unit vectors is not itself unit-length in gen-
+eral. As an alternative, we also evaluate a clustered strat-
+egy in which all support frames for each class are pooled
+and partitioned intok=3sub-centroids viak-means; each
+query frame is then assigned to the class of its nearest sub-
+centroid.
+Classification.Each query frame is scored against all pro-
+totypes (including the background classa ∅) via cosine sim-
+ilarity. Rather than committing to a hard per-frame label at
+this stage, the continuous similarity scores are passed di-
+rectly to the temporal smoothing step below, which jointly
+optimizes over the entire sequence.
+Temporal smoothing.We applyHMM Viterbi decod-
+ing[20] to enforce temporally coherent label sequences.
+The transition matrixAis learned from support session la-
+bel sequences with Laplace smoothing, prior probabilities
+πare estimated from action start frequencies, and emis-
+sion log-probabilities are computed as temperature-scaled
+(τ= 5, selected via grid search on held-out folds; values in
+the range 5–10 are standard for cosine-prototype matching
+in few-shot settings [24]) log-softmax of cosine similarities:
+logP(z (t)i |a k) =τ·cos  z(t)i ,p k
+−log
+X
+k′
+exp
+
+τ·cos
+ 
+z(t)i ,p k′. (2)
+The Viterbi algorithm [20] then recovers the optimal la-
+bel sequence ˆyi = (ˆy(1)i , . . . ,ˆy(Ti)i )by selecting, at each
+time step, the action label that jointly maximizes the cu-
+mulative sum of emission log-probabilities and transition
+log-probabilities over the entire sequence, thereby enforc-
+ing clinically plausible transitions rather than treating each
+frame independently. This smoothed timeline is the final
+--- PAGE 5 ---
+output of Stage 1 (Sec. 4.1) and the prediction used in all
+subsequent analyses (Sec. 4.2–4.3).
+4.2. Stage 2: Sequence Analysis
+From the frame-level predictions ˆyi, we collapse contigu-
+ous same-label frames into an ordered sequence of action
+segments via run-length encoding, discarding segments be-
+low a minimum duration threshold and removing back-
+ground segments. From the resulting clinical action se-
+quence we compute two families of features. First, we tab-
+ulate pairwise action transition frequencies, which record
+how often each action class is followed by every other class
+within a session; these frequencies form the basis of the pro-
+cess model comparison in Sec. 5.3. Second, we retain the
+per-video frame-level recognition metrics (MOF, mIoU, F1)
+computed during Stage 1, which serve as summary mea-
+sures of how well the classifier fits each session and are used
+in the competency analysis (Sec. 5.2).
+4.3. Stage 3: Competency Analysis
+Given the small sample size and the pedagogical need for
+transparency, we employ Spearman’s rank correlation to
+test the relationship between sequence-level features and
+video-observable competency scores (11 items). To assess
+robustness, we compute partial associations controlling for
+potential confounds (annotation coverage, video duration,
+segment count). Per-item analysis examines which of the 23
+expected behaviors are most reflected in recognition accu-
+racy. Process model analysis (Heuristics Miner) visualizes
+action transition graphs for higher- and lower-competency
+groups to identify differences in clinical workflows.
+5. Evaluation Results
+5.1. RQ1: Few-Shot Clinical Action Recognition
+We evaluate few-shot action recognition under two set-
+tings:within-sample, where support and query frames are
+drawn from the same video, andcross-sample(leave-one-
+out), where the model must generalize to entirely unseen
+sessions. We report three standard temporal action segmen-
+tation metrics: mean-over-frames accuracy (MOF), mean
+intersection-over-union (mIoU), and segmental F1 score.
+5.1.1. Within-Sample Evaluation
+In the within-sample setting, for each of the 22 videos,n
+frames per action class are randomly sampled as support
+prototypes (wherendenotes the shot count); the remain-
+ing frames serve as the query set. Tab. 1 reports within-
+sample performance across five shot counts. Recognition
+quality improves substantially with more support examples,
+with the largest gain between 1 and 3 shots. Performance
+plateaus around 10–15 shots, indicating that even a mod-
+est number of labeled exemplars enables reliable within-
+sample segmentation and that the bottleneck lies in cross-
+session generalization rather than representation capacity.
+5.1.2. Cross-Sample Evaluation
+The more challenging and practically relevant setting is
+cross-sample evaluation, where the model must generalize
+to entirely unseen sessions with unseen participants. We
+adopt a leave-one-out protocol across all 22 sessions: in
+each of 22 folds, one session is held out as the query video,
+and class prototypes are constructed from the remaining 21
+support sessions using prototype computation (Sec. 4.1).
+We vary the shot countn∈ {1,3,5,10,15}frames sam-
+pled per class per session to examine how prototype quality
+scales with the support budget. The query video is classified
+frame-by-frame via cosine similarity followed by HMM
+Viterbi decoding.
+Tab. 2 reports cross-sample performance for DINOv2,
+ResNet-50 and CLIP across five shot counts (1, 3, 5,
+10, 15), comparing mean and clustered prototype strate-
+gies. DINOv2 with mean prototypes consistently outper-
+forms all other configurations, achieving its best perfor-
+mance at 10 shots (65.6% MOF, 45.1% mIoU, 41.9% F1).
+Mean prototypes substantially outperform clustered proto-
+types across both backbones, indicating that splitting each
+class into multiple sub-centroids introduces false matches
+under the few-shot budget. DINOv2 consistently outper-
+forms ResNet-50 and CLIP across all shot counts and met-
+rics, suggesting that self-supervised vision transformer fea-
+tures offer better discrimination of fine-grained hand-object
+interactions in clinical settings.
+Comparing Tab. 2 with Tab. 1, the cross-sample set-
+ting shows substantially lower performance than within-
+sample at the same nominal shot countn. Importantly, these
+are not directly comparable in terms of total support data:
+within-sample usesnframes per class from a single video,
+whereas cross-sample poolsnframes per class from each
+of 21 sessions, yielding20times more support frames per
+class overall. Despite this21×larger support budget, cross-
+sample performance lags behind, underscoring that the gap
+is driven by participant-level domain shift (differences in
+student appearance, camera angle, pace, and workflow or-
+dering across individuals) rather than insufficient support
+data. Yet the following sections show that this recognition
+variability is itself pedagogically informative.
+5.2. RQ2: Action Sequences, Competency, and Per-
+Item Analysis
+To investigate whether extracted action recognition metrics
+carry information related to instructor-rated competency,
+we compute Spearman rank associations between per-video
+recognition metrics obtained from cross-sample (leave-one-
+out) evaluation using the best model (DINOv2 + HMM,
+10-shot) and the overall competency score (mean of the 11
+video-observable rubric items; see Sec. 3).
+--- PAGE 6 ---
+Table 1. Within-sample few-shot action recognition. For each video,nframes per action class are sampled as prototypes, and the remaining
+frames serve as the query set. Results are reported as mean±std over 22 videos. For all backbones,boldindicates the best-performing
+configuration per metric and underlined indicates the second-best. Higher is better for all metrics.
+Shots (n) DINOv2 ResNet50 CLIP (ViT-B/16)
+MOF mIoU F1 MOF mIoU F1 MOF mIoU F1
+1 0.555±0.125 0.419±0.108 0.522±0.115 0.559±0.150 0.416±0.130 0.514±0.140 0.556±0.135 0.393±0.113 0.495±0.124
+3 0.783±0.083 0.632±0.088 0.736±0.077 0.786±0.075 0.637±0.078 0.737±0.072 0.797±0.081 0.642±0.086 0.744±0.076
+5 0.847±0.072 0.715±0.099 0.805±0.076 0.836±0.079 0.699±0.106 0.791±0.084 0.828±0.082 0.685±0.104 0.779±0.086
+10 0.905±0.054 0.797±0.081 0.852±0.067 0.896±0.056 0.795±0.074 0.852±0.065 0.908±0.041 0.798±0.069 0.850±0.067
+150.930±0.042 0.846±0.077 0.869±0.078 0.923±0.044 0.833±0.090 0.856±0.090 0.931±0.030 0.844±0.066 0.858±0.064
+Table 2. Cross-sample few-shot action recognition (leave-one-out, 22 folds). For each held-out video,nframes per action class are sampled
+from the 21 support sessions to construct prototypes, and the held-out session is classified via HMM Viterbi decoding. Results are reported
+as mean±std over 22 folds.Boldindicates the best-performing configuration per metric within each backbone, and underlined indicates
+the second-best. Higher is better for all metrics.
+Shots (n) Proto. DINOv2 ResNet50 CLIP (ViT-B/16)
+MOF mIoU F1 MOF mIoU F1 MOF mIoU F1
+1 Mean 0.574±0.121 0.337±0.088 0.341±0.092 0.467±0.139 0.255±0.083 0.256±0.073 0.533±0.134 0.306±0.098 0.322±0.095Clust. 0.472±0.111 0.280±0.088 0.245±0.061 0.397±0.126 0.225±0.084 0.195±0.055 0.464±0.160 0.292±0.105 0.255±0.073
+3 Mean 0.622±0.128 0.433±0.122 0.412±0.106 0.507±0.113 0.302±0.078 0.287±0.058 0.580±0.137 0.405±0.132 0.373±0.111Clust. 0.569±0.104 0.403±0.103 0.342±0.084 0.445±0.106 0.257±0.064 0.226±0.063 0.502±0.112 0.337±0.108 0.279±0.081
+5 Mean 0.640±0.119 0.436±0.109 0.411±0.0960.508±0.139 0.327±0.111 0.304±0.0870.596±0.115 0.405±0.099 0.390±0.099Clust. 0.594±0.134 0.423±0.115 0.372±0.107 0.394±0.110 0.247±0.086 0.224±0.061 0.540±0.136 0.371±0.098 0.333±0.083
+10 Mean0.656±0.152 0.451±0.128 0.419±0.1000.473±0.138 0.298±0.085 0.279±0.0760.618±0.124 0.439±0.098 0.414±0.104Clust. 0.612±0.131 0.433±0.117 0.407±0.112 0.428±0.123 0.282±0.101 0.268±0.089 0.574±0.116 0.400±0.084 0.374±0.076
+15 Mean 0.644±0.148 0.446±0.128 0.417±0.106 0.496±0.163 0.299±0.116 0.290±0.109 0.612±0.134 0.426±0.097 0.407±0.088Clust. 0.594±0.128 0.399±0.106 0.391±0.099 0.433±0.146 0.256±0.090 0.249±0.078 0.550±0.149 0.385±0.096 0.364±0.087
+5.2.1. Overall Trends
+Tab. 3 presents a notable pattern: all three recognition ac-
+curacy metrics show a negative trend as video-observable
+competency increases. The strongest observed relationship
+is for mIoU (ρ=−0.524,p= 0.012), which measures
+per-class balance. MOF (ρ=−0.439,p= 0.041) and F1
+(ρ=−0.433,p= 0.044) show similar patterns. Neither
+the number of ground-truth action classes nor the number
+of labeled query frames shows any significant relationship
+with competency, ruling out annotation-count artifacts as a
+confounding explanation.
+Table 3. Spearmanρbetween per-video recognition metrics and
+overall video-observable competency score (11 items,N= 22).
+All accuracy metrics show a negative trend with competency.
+Feature Spearmanρ p-value Pearsonr
+mIoU (per-class accuracy)−0.524 0.012−0.469
+MOF (frame accuracy)−0.439 0.041−0.436
+F1 (macro)−0.433 0.044−0.407
+Frame error rate (1−MOF)+0.439 0.041 +0.436
+# Action classes in GT−0.087 0.701−0.043
+# Labeled query frames−0.071 0.754 +0.016
+This pattern is consistent with Moravec’s insight: the
+classifier performs better on the mechanical, templated
+workflows of lower-performing students, whereas the fluid,
+adaptive behaviors of higher-performing students are harder
+to recognize. When sessions are split by median compe-
+tency score, lower-performing students have 9.5% higher
+MOF and 8.3% higher mIoU than higher-performing stu-
+dents (Fig. 3). One plausible interpretation, consistent with
+the motor learning principle of abundance [22], is that more
+competent students perform more diverse workflows with
+additional safety checks and fluid task transitions, produc-
+ing greater visual diversity that makes classification harder
+while earning higher instructor marks. This converges with
+surgical skill assessment findings where classifiers achieve
+lower accuracy on higher-skilled practitioners, suggesting
+that the negative trend in recognition accuracymaycarry a
+pedagogically informative signal. We note, however, that
+withN= 22sessions, this interpretation remains ex-
+ploratory. Importantly, simple sequence features (screen
+time ratio, transition count, unique action count) extracted
+from both oracle and predicted timelines show no signifi-
+cant relationship with competency (allp >0.10).
+5.2.2. Per-Item Analysis
+To identify which facets of clinical competency are most ac-
+cessible through vision-based action analysis, we examine
+--- PAGE 7 ---
+Competency MOF mIoU
+0
+20
+40
+60
+80
+100
+78.6
+49.8
+32
+64.8
+59.3
+40.3
+Score (%)
+Higher (≥69.5%)
+Lower (<69.5%)
+Figure 3. Group-level comparison: sessions split by median video-
+observable competency score (11 items). Despite higher instructor
+ratings, higher-performing students exhibitlowerclassification ac-
+curacy. Error bars show±1 std.
+Spearman associations between per-video MOF and each of
+the 23 instructor rubric items. Tab. 4 reports the five items
+with the strongest associations, ordered by magnitude.
+Table 4. Top-5 Spearmanρbetween per-video MOF and individ-
+ual rubric items, ordered by magnitude. Except for communica-
+tion, the remaining behaviors are visually observable.Nvaries
+across items because instructors may omit ratings when a behav-
+ior is not observed or not applicable during a particular session.
+# Rubric Itemρ p N
+4 Communicates effectively with team−0.4700.04918
+18 Uses patient identifiers−0.4550.03322
+19 Utilizes standardized practices−0.377 0.08322
+21 Manages technology and equipment−0.350 0.11022
+12 Prioritizes appropriately−0.343 0.11822
+The per-item trends are broadly similar in magnitude
+across items, consistent with the expectation that withN=
+22sessions, individual rubric items lack sufficient power to
+differentiate statistically from one another. Two items reach
+nominal significance: Item 18 (“Uses patient identifiers,”
+ρ=−0.455,p= 0.033) and Item 4 (“Communicates ef-
+fectively with team,”ρ=−0.470,p= 0.049). Patient
+safety protocols may produce the strongest pattern because
+students who excel in this expected behavior tend to per-
+form additional wristband-checking and verification steps,
+generating visually diverse frame sequences that are inher-
+ently harder to classify.
+Items related to purely procedural tasks performed in
+a static, repetitive manner (e.g., Item 1 “Obtains pertinent
+data,”ρ≈0) show no association, consistent with the ex-
+pectation that these actions appear visually similar regard-
+less of competency level. Overall, these patterns suggest
+that vision-based analysis is most informative for expected
+behaviors tied to procedural diversity and protocol com-
+plexity, but is fundamentally limited in capturing thecon-
+tentof verbal communication and clinical reasoning.
+5.3. RQ3: Temporal Patterns of Higher vs. Lower
+Performers
+To understand what distinguishes higher- from lower-
+performing students, we partition sessions by median com-
+petency score and construct process models from ground-
+truth action sequences (Fig. 4).
+Several structural differences emerge (detailed analy-
+sis in App. D). Lower performers show a higher Screen
+self-loop (48% vs. 41%), reflecting more time lingering
+on the bedside monitor, a visually uniform action that in-
+flates MOF. Higher-performing students distribute transi-
+tions more evenly across Examination, Writing, and Cal-
+culator. The medication pathway also differs: higher per-
+formers show a direct Prep Med→Apply Med transi-
+tion (46%), while low performers route through Screen
+(38%), suggesting workflow hesitation. Higher-performing
+students engage in more Examination actions (36 vs.
+29), which involve diverse movements that are inher-
+ently harder to classify, consistent with the observed neg-
+ative trend between accuracy and competency. Further-
+more, the lower-performing students model contains more
+group-unique (red) transitions, indicating irregular work-
+flow paths, while higher-performing students follow a more
+protocol-consistent progression. Finally, higher-performing
+students exhibit a strong Hygiene→Screen transition
+(76%), suggesting more consistent infection-control prac-
+tices.
+To rule out annotation artifacts as the source of this
+negative trend, we perform a partial association analysis
+controlling for six potential confounders (annotation cov-
+erage, segment count, unique action types, average seg-
+ment duration, video duration, and total annotations). The
+MOF–competency association persists across all controls
+andstrengthenswhen controlling for annotation coverage
+(ρ:−0.439→ −0.546,p= 0.009); full results are reported
+in App. E.
+6. Discussion
+Our findings raise the question of whether higher frame-
+level accuracy is always the appropriate optimization target
+for action recognition in educational settings. In our data,
+the classifier tends to perform better on sessions with repeti-
+tive actions, whereas the more fluid and adaptive workflows
+associated with higher instructor-rated competency appear
+harder to recognize. This asymmetry is partly rooted in
+the prototype-based design: each action class is represented
+by a single centroid, which favors within-class visual con-
+sistency. Students who perform an action similarly across
+instances produce tighter feature clusters that are easier to
+match, whereas students who vary their approach across in-
+stances produce more dispersed features that weaken proto-
+type fit. One interpretation is that competency, as assessed
+--- PAGE 8 ---
+Screen
+Exam-
+ination
+Writing
+Calcu-
+lator
+Med
+Bottle
+Pre
+Med
+Apply
+Med
+Hygiene
+41%
+39%
+46%
+25%
+51%
+44%
+9%
+22%
+17%
+44%
+23%
+75%
+9%
+14%
+(a) Higher-Performing Group
+Screen
+Exam-
+ination
+Writing
+Calcu-
+lator
+Med
+Bottle
+Pre
+Med
+Apply
+Med
+Hygiene
+48%
+29%
+12%
+38%
+12%
+45%60%
+14%
+54%
+12%
+54%
+22%17%
+38%
+17%
+18%
+(b) Lower-Performing Group
+Figure 4. Process models comparing the higher-performing group (video-observable competency score≥69.5%, the median on 22 ses-
+sions) and the lower-performing group (<69.5%) from ground-truth actions. The 16 clinical actions (App. C; background excluded) are
+aggregated into 8 macro-categories: Examination (Palpate Wrist, Apical Pulse, Lung Sounds, Temperature, Blood Pressure), Hygiene
+(Hand Hygiene, Gloves), Screen (Patient History, Vital Signs), Writing, Calculator, Med Bottle, Prep Med, and Apply Med. Green edges
+denote transitions shared by both groups; Red edges are unique to one group. Percentages mean transition probabilities along each arrow.
+by clinical educators, includes behavioral diversity and pro-
+cedural flexibility that current vision models do not fully
+capture. This view also aligns with broader work suggest-
+ing that the extent to which an individual’s responses align
+with a group can relate to learning and memory outcomes;
+here, the analogous notion of “fit” is between a student’s
+action sequence and a prototype-based model constructed
+from peers through leave-one-out cross-sample prototypes.
+This observation suggests a practical two-tier approach
+to automated assessment: (1) the predicted action time-
+line provides a coarse behavioral summary of what the stu-
+dent did, and (2) the recognitiondifficultyof each session,
+quantified by mIoU or F1, may serve as a complementary
+signal of holistic competency. For medication administra-
+tion, where competency is inherently sequential and correct
+actions performed in the wrong order can still constitute
+clinical error, this perspective may help educators identify
+students whose workflows deviate from the expected pro-
+cedural pathway even when checklist ratings appear simi-
+lar. The limited variability in instructor C-CEI ratings fur-
+ther suggests that checklist-based instruments may lack the
+granularity to distinguish students with clustered overall
+scores; recognition accuracy may complement such instru-
+ments by capturing differences inhowworkflows are ex-
+ecuted. More broadly, both rubric-based assessment and
+vision-based analysis are limited to observable behavior
+and do not capture the clinical reasoning behind procedu-
+ral choices. Combining recognition accuracy with post-
+simulation reflection data, such as structured debriefs or
+self-assessments, may therefore provide a more complete
+view of student ability across behavioral and cognitive di-
+mensions. However, with onlyN= 22sessions, this obser-
+vation remains exploratory, and accuracy should be viewed
+as one potential indicator.
+7. Conclusion
+We presented a three-stage framework for automated com-
+petency assessment from egocentric nursing simulation
+videos. Our results suggest that recognition accuracy may
+itself carry a meaningful assessment signal: more compe-
+tent students produce diverse workflows that are systemat-
+ically harder to classify. This points to a two-tier assess-
+ment perspective, in which predicted action timelines pro-
+vide a behavioral summary, while recognition difficulty of-
+fers a complementary signal of learner competency, clar-
+ifying both the promise and the limits of video-based as-
+sessment. The primary limitation of this study is the small
+sample size, reflecting the constraints of privacy-regulated
+data collection and expert annotation. Future work will in-
+vestigate protocol-aware competency monitoring using for-
+mal methods, where predicted action timelines are checked
+against procedural specifications to detect missing steps,
+order violations, and safety-critical deviations. Another
+important direction is personalized competency trajectory
+mining, to characterize how different learners develop dis-
+tinct yet effective behavioral pathways over repeated sim-
+ulations. More broadly, extending video-based assessment
+toward multi-level modeling of behavior, communication,
+and clinical reasoning remains an important open challenge.
+--- PAGE 9 ---
+Acknowledgment
+This work was supported in part by the National Science
+Foundation under grants 2418602 and 2443803. Any opin-
+ions, findings, and conclusions or recommendations ex-
+pressed in this material are those of the authors and do not
+necessarily reflect the views of the National Science Foun-
+dation.
+References
+[1] Brandon M Booth, Nigel Bosch, and Sidney K D’Mello. En-
+gagement detection and its applications in learning: a tuto-
+rial and selective review.Proceedings of the IEEE, 111(10):
+1398–1422, 2023. 1
+[2] Nigel Bosch, Sidney D’Mello, Ryan Baker, Jaclyn
+Ocumpaugh, Valerie Shute, Matthew Ventura, Lubin Wang,
+and Weinan Zhao. Automatic detection of learning-centered
+affective states in the wild. InProceedings of the 20th in-
+ternational conference on intelligent user interfaces, pages
+379–388, 2015. 2
+[3] Clayton Cohn, Eduardo Davalos, Caleb Vatral, Joyce Horn
+Fonteles, Hanchen David Wang, Austin Coursey, Surya Ray-
+ala, Meiyi Ma, Gautam Biswas, et al. Multimodal meth-
+ods for analyzing learning and training environments: A sys-
+tematic literature review.arXiv preprint arXiv:2408.14491,
+2024. 2
+[4] Guodong Ding, Fadime Sener, and Angela Yao. Tempo-
+ral action segmentation: An analysis of modern techniques.
+IEEE Transactions on Pattern Analysis and Machine Intelli-
+gence, 46(2):1011–1030, 2024. 3
+[5] K Anders Ericsson, Ralf Th Krampe, and Clemens Tesch-
+R¨omer. The role of deliberate practice in the acquisition of
+expert performance.Psychological Review, 100(3):363–406,
+1993. 1
+[6] Joyce Horn Fonteles, Clayton Cohn, Efrat Ayalon, Mengxi
+Zhou, Ashwin TS, Eduardo Davalos, Zhijian Li, Surya Ray-
+ala, Divya Mereddy, Austin Coursey, et al. Analyzing em-
+bodied learning in classroom settings: A human-in-the-loop
+ai approach for multimodal learning analytics.Learning and
+Instruction, 103:102274, 2026. 2
+[7] Isabel Funke, Sjoerd T Mees, J ¨urgen Weitz, and Stefanie
+Speidel. Video-based surgical skill assessment using 3D con-
+volutional neural networks.International Journal of Com-
+puter Assisted Radiology and Surgery, 14(7):1217–1225,
+2019. 2
+[8] Daniel A. Hashimoto, Guy Rosman, Daniela Rus, and
+Ozanan R. Meireles. Artificial intelligence in surgery:
+Promises and perils.Annals of Surgery, 268(1), 2018. 2
+[9] Jennifer K Hayden, Richard A Smiley, Maryann Alexander,
+Suzan Kardong-Edgren, and Pamela R Jeffries. The NCSBN
+national simulation study: A longitudinal, randomized, con-
+trolled study replacing clinical hours with simulation in pre-
+licensure nursing education.Journal of Nursing Regulation,
+5(2):C1–S64, 2014. 1
+[10] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+Deep residual learning for image recognition. InProceed-
+ings of the IEEE/CVF Conference on Computer Vision and
+Pattern Recognition (CVPR), pages 770–778, 2016. 4
+[11] Sissel Eikeland Husebø, Febe Friberg, Eldar Søreide, and
+Hans Rystedt. Instructional problems in briefings: How
+to prepare nursing students for simulation-based cardiopul-
+monary resuscitation training.Clinical Simulation in Nurs-
+ing, 9(8):e307–e318, 2013. 1
+[12] Stephen Hutt, Kristina Krasich, Caitlin Mills, Nigel Bosch,
+Shelby White, James R Brockmole, and Sidney K D’Mello.
+Automated gaze-based mind wandering detection during
+computerized learning in classrooms: S. hutt et al.User
+Modeling and User-Adapted Interaction, 29(4):821–867,
+2019. 1
+[13] Pamela R Jeffries. A framework for designing, implement-
+ing, and evaluating: Simulations used as teaching strategies
+in nursing.Nursing education perspectives, 26(2):96–103,
+2005. 1, 2
+[14] Ahmad Khalifa, Owais Tahhan, Mohammed Albazooni, Mo-
+hammed Saeed, Ruha Hamdi, Megan Stanners, Amman Ma-
+lik, and Adnan Malik. Automated and artificial intelligence
+(ai)-derived performance assessment in surgical simulation:
+A systematic review.Cureus, 17(12), 2025. 2
+[15] J. Richard Landis and Gary G. Koch. The measurement of
+observer agreement for categorical data.Biometrics, 33(1):
+159–174, 1977. 3
+[16] Kathie Lasater. Clinical judgment development: Using sim-
+ulation to create an assessment rubric.Journal of Nursing
+Education, 46(11):496–503, 2007. 1
+[17] Yilin Liu, Hanchen David Wang, Haowei Fu, Madison Lee
+Mason, Fanjie Li, Gautam Biswas, Daniel Levin, Alyssa
+Wise, and Meiyi Ma. Smartseg: A non-parametric approach
+for wearable camera video segmentation.Pervasive and Mo-
+bile Computing, 2025. 2
+[18] Maxime Oquab, Timoth ´ee Darcet, Th ´eo Moutakanni, Huy
+V o, Marc Szafraniec, Vasil Khalidov, Pierre Fernandez,
+Daniel Haziza, Francisco Massa, Alaaeldin El-Nouby, et al.
+DINOv2: Learning robust visual features without supervi-
+sion.TMLR, 2024. 3, 4
+[19] James W. Pellegrino, Naomi Chudowsky, and Robert Glaser.
+Knowing What Students Know: The Science and Design of
+Educational Assessment. National Academies Press, 2001.
+1
+[20] Lawrence R Rabiner. A tutorial on hidden Markov models
+and selected applications in speech recognition.Proceedings
+of the IEEE, 77(2):257–286, 1989. 3, 4
+[21] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya
+Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry,
+Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen
+Krueger, and Ilya Sutskever. Learning transferable visual
+models from natural language supervision. InProceedings
+of the 38th International Conference on Machine Learning
+(ICML), pages 8748–8763, 2021. 4
+[22] Rajiv Ranganathan, Mei-Hua Lee, and Karl M Newell. Rep-
+etition without repetition: Challenges in understanding be-
+havioral flexibility in motor skill.Frontiers in Psychology,
+11:2018, 2020. 6
+[23] Ginger Schroers and Jill Pfieffer. Tool development and test-
+ing: An objective measurement of medication administration
+--- PAGE 10 ---
+competency.Nursing Education Perspectives, 46(5):E37–
+E39, 2025. 2, 1
+[24] Jake Snell, Kevin Swersky, and Richard Zemel. Prototypi-
+cal networks for few-shot learning. InAdvances in Neural
+Information Processing Systems (NeurIPS), 2017. 3, 4
+[25] Abed Soleymani, Ali Akbar Sadat Asl, Mojtaba Yegane-
+jou, Scott Dick, Mahdi Tavakoli, and Xingyu Li. Surgical
+skill evaluation from robot-assisted surgery recordings. In
+2021 International Symposium on Medical Robotics (ISMR),
+pages 1–6. IEEE, 2021. 2
+[26] Ekta Sood, Fabian K ¨ogel, Philipp M ¨uller, Dominike
+Thomas, Mihai Bˆace, and Andreas Bulling. Multimodal inte-
+gration of human-like attention in visual question answering.
+InProceedings of the IEEE/CVF Conference on Computer
+Vision and Pattern Recognition, pages 2648–2658, 2023. 2
+[27] Michael Todd, Julie A. Manz, Kathleen S. Hawkins,
+Michele E. Parsons, and Mary Hercinger. The develop-
+ment of a quantitative evaluation tool for simulations in nurs-
+ing education.International Journal of Nursing Education
+Scholarship, 5(1), 2008. 1
+[28] Hanchen David Wang and Meiyi Ma. Physiq: Off-site qual-
+ity assessment of exercise in physical therapy.Proceedings
+of the ACM on Interactive, Mobile, Wearable and Ubiquitous
+Technologies, 6(4):1–25, 2023. 1
+[29] Hung-Hsuan Yen, Ming-Chih Ho, Yi-Hsiang Hsiao, and
+Chun-Chieh Huang. Surgical video-based temporal action
+analysis algorithm and competency assessment in laparo-
+scopic cholecystectomy: development and exploratory eval-
+uation.Surgical Endoscopy, 2025. 2
+--- PAGE 11 ---
+AI-Assisted Competency Assessment from Egocentric Video in Simulation-Based
+Nursing Education
+Supplementary Material
+A. Simulation Scenario Summary
+Scenario Context and SettingThe simulation scenario
+and debrief were created by a nursing teaching instruc-
+tor and have been used in nursing school classroom set-
+tings. The simulation scenario takes place in a high-
+fidelity pediatric emergency room bay. A standardized pe-
+diatric manikin representing a toddler and a faculty facilita-
+tor acting as the patient’s caregiver are present at the bed-
+side. The scenario is designed to evaluate pediatric assess-
+ment, weight-based medication administration, and care-
+giver communication competencies.
+Anonymized Patient ProfileThe simulated patient is a
+16-month-old toddler (9.6 kg, 76 cm) presenting with a pri-
+mary diagnosis of croup (laryngotracheobronchitis). The
+caregiver reports a 3-day history of upper respiratory infec-
+tion symptoms, with sudden overnight onset of a barking
+cough, hoarse voice, and inspiratory stridor. On arrival, the
+patient is placed on continuous pulse oximetry, heart rate,
+and respiratory rate monitoring, and maintained on humidi-
+fied oxygen at 1 LPM via pediatric face mask.
+Simulation Learning ObjectivesThe scenario targets
+four core nursing competencies: (1) performing a focused
+pediatric assessment while maintaining age-appropriate pa-
+tient safety; (2) recognizing pediatric fever and calculating
+accurate weight-based dosages for oral antipyretic medica-
+tions; (3) preparing and administering pediatric oral sus-
+pensions safely; and (4) providing clear, developmentally
+appropriate education to caregivers regarding at-home med-
+ication administration.
+Scenario Progression and Key InterventionsThe sim-
+ulation unfolds across three phases. InPhase 1, the stu-
+dent initiates care by performing hand hygiene, verifying
+patient identification using two identifiers, and introducing
+themselves to the caregiver. Initial vitals reflect tachypnea
+and tachycardia consistent with the patient’s respiratory dis-
+tress. InPhase 2, the student performs a focused respiratory
+assessment, noting mild expiratory wheezing and intermit-
+tent barking cough. A bedside temperature check reveals a
+fever of102.6 ◦F, prompting the student to review physician
+orders and perform a weight-based medication calculation
+for oral acetaminophen suspension (160mg/5mL):
+15mg/kg×9.6kg= 144mg,
+144mg× 5mL160mg = 4.5mL.(3)
+InPhase 3, after preparing the medication in an amber oral
+dosing syringe, the student engages in targeted caregiver ed-
+ucation. Key instructional points include advising against
+using household spoons for measuring, demonstrating cor-
+rect syringe administration technique to prevent choking,
+and establishing safe guidelines for dosing frequency at
+home.
+B. Instructor Competency Rubric
+The instructor rubric is an adapted version of the Creighton
+Competency Evaluation Instrument (C-CEI) [27], which
+maps 23 expected behaviors to broader concepts of com-
+petency (e.g., clinical judgment, patient safety, communi-
+cation). Each item is rated on a 1–5 scale (Poor to Excep-
+tional). Because our study uses egocentric video without
+audio, only the11 video-observable items(highlighted in
+Tab. 5) contribute to each student’s competency percentage.
+The remaining 12 items require verbal or cognitive assess-
+ment not accessible from visual data alone.
+Rationale for the video-observable subset.Items re-
+quiring verbal content (e.g., “Communicates effectively
+with team,” “Provides evidence-based rationale”) or inter-
+nal cognitive processes (e.g., “Reflects on clinical experi-
+ence”) cannot be assessed from silent egocentric video. The
+11 retained items correspond to physical actions and proce-
+dural behaviors that produce visible evidence in the video
+stream: checking wristbands, performing hand hygiene,
+documenting on screens, measuring vital signs, adminis-
+tering medications, and following safety protocols. This
+principled subset ensures that the competency score reflects
+only expected behaviors that our vision-based system could
+plausibly detect. Note that in the per-item association anal-
+ysis (Tab. 4), we report associations for all 23 items to ex-
+plore whether vision-based features carry any indirect sig-
+nal for non-observable behaviors.
+C. Action Annotation Rubric
+The following is from our annotation codebook, used by
+trained coders to produce ground-truth action annotations,
+and is inspired by [23]. Actions represent discrete, observ-
+--- PAGE 12 ---
+Table 5. Full 23-item C-CEI rubric. Each item specifies an ex-
+pected behavior; highlighted rows (✓) are the 11 video-observable
+items used for competency scoring.
+# Item Description Video?
+1 Obtains pertinent data ✓
+2 Performs follow-up assessments as needed ✓
+3 Assesses the environment×
+4 Communicates effectively with team×
+5 Communicates effectively with patient×
+6 Documents clearly, concisely, and accurately ✓
+7 Responds to abnormal findings appropriately×
+8 Promotes professionalism×
+9 Interprets vital signs ✓
+10 Interprets laboratory results×
+11 Interprets subjective/objective data×
+12 Prioritizes appropriately ✓
+13 Performs evidence-based interventions ✓
+14 Provides evidence-based rationale for interventions×
+15 Evaluates evidence-based interventions and outcomes×
+16 Reflects on clinical experience×
+17 Delegates appropriately×
+18 Uses patient identifiers ✓
+19 Utilizes standardized practices and precautions ✓
+20 Administers medications safely ✓
+21 Manages technology and equipment ✓
+22 Performs procedures correctly ✓
+23 Reflects on potential hazards and errors×
+able physical behaviors; verbal introductions are captured
+separately by the Communication layer.
+General coding rules.
+1. Code only what is directly observable; do not infer in-
+tent.
+2. When in doubt, leave the segment unlabeled.
+3. Annotations must not overlap within the Action layer.
+4. Start when the action begins (first observable move-
+ment); end when it concludes (hands leave the object,
+body repositions away).
+5. Brief interruptions (<2 s): code as one continuous seg-
+ment.
+Action definitions.Tab. 6 lists theK=16fine-grained clin-
+ical action classes. Frames that do not correspond to any
+of these classes (e.g., walking, adjusting equipment, idle
+periods between clinical actions) are left unannotated and
+treated as the background classa ∅, yieldingK+1=17la-
+bels in total for recognition.
+Disambiguation guidelines.Several action pairs are visu-
+ally similar and require explicit decision rules:
+Lung Sounds (#8) vs. Apical Pulse (#9):Stethoscope on the
+back or moved across multiple chest positions is coded as
+#8. Stethoscope held at the left chest apex in one position
+for≥15 s is coded as #9. If placement is unclear, default to
+#8 and flag for review.
+Calculator (#13) vs. Phone (#14):Tapping numbers on a
+Table 6. TheK=16clinical action classes used for temporal anno-
+tation and few-shot recognition, with brief operational definitions.
+An additional background classa ∅ (not shown) captures all non-
+clinical frames, yielding 17 labels total.
+ID Action Class Definition
+1 Perform Hand Hygiene Uses hand sanitizer or washes hands at sink
+2 Put on Gloves Retrieves and dons disposable gloves
+3 Check Patient Wristband Visually inspects or scans patient wristband
+4 Check Patient History Screen Reads electronic health record on screen
+5 Examine Med Bottle Picks up and reads medication label
+6 Review Vital Signs Screen Reads the vital signs monitor (HR, BP, SpO 2)
+7 Assess Vital Signs (Palpate Wrist) Manually palpates radial pulse
+8 Auscultate Lung Sounds Places stethoscope on chest/back for breath sounds
+9 Measure Apical Pulse Places stethoscope at heart apex, held≥15 s
+10 Measure Temperature Uses thermometer (oral, tympanic, temporal)
+11 Measure Blood Pressure Initiates BP reading via monitor or manual cuff
+12 Writing Pen-to-paper: notes, calculations, forms
+13 Use Calculator Computes dosage on physical or phone calculator
+14 Check Phone Interacts with phone for non-calculator purposes
+15 Prepare Medication Draws syringe, crushes tablet, mixes solution
+16 Apply Medication to Patient Administers medication: oral, IV , injection, topical
+calculator app or physical calculator is #13. Scrolling, read-
+ing, or swiping on a phone (non-calculator) is #14.
+Patient History Screen (#4) vs. Vital Signs Screen (#6):If
+the screen shows waveforms or real-time numeric readings,
+code as #6. If it shows text-based records, history, or med-
+ication orders, code as #4. Pressing a button on the vitals
+monitor to initiate a BP measurement is coded as #11.
+D. Process Model Details
+The five key structural differences between higher- and
+lower-performing students process models (Fig. 4) are elab-
+orated below.
+Screen self-loop.Lower-performing students exhibit a
+higher self-loop on the Screen action (48% vs. 41%), spend-
+ing proportionally more time returning to the bedside mon-
+itor without transitioning to other clinical actions. Higher
+performing students distribute transitions away from Screen
+more evenly across Examination, Writing, and Calculator,
+reflecting a more fluid workflow. Screen actions are visu-
+ally static and uniform, making them easy for the classifier
+and inflating MOF for the lower group.
+Medication pathway.Higher-performing students show
+a strong direct Prep Med→Apply Med transition (46%),
+indicating a coherent prepare-then-administer sequence.
+Lower-performing students lack this link; instead, Prep
+Med routes back to Screen (38
+Examination frequency.Higher performers engage in
+more Examination actions (36 vs. 29), while lower-
+performing students produce more Writing and Screen ac-
+tions (42 and 79 vs. 37 and 74). Physical examination (lung
+sounds, blood pressure, palpation) involves diverse move-
+ments inherently harder to classify, consistent with the ob-
+served negative trend between accuracy and competency.
+Transition irregularity.The lower-performing students
+model contains more group-unique (red) transitions, indi-
+--- PAGE 13 ---
+cating irregular workflow paths. Higher performers follow
+a more protocol-consistent progression with fewer idiosyn-
+cratic transitions.
+Hygiene compliance.Hygiene actions connect to Screen
+with 76% probability in higher performing students, sug-
+gesting consistent hand hygiene before engaging with the
+patient monitor. This transition is less prominent in lower-
+performing students, pointing to less consistent infection
+control practices.
+These process model comparisons offer actionable in-
+sight for clinical educators: the transition graphs visualize
+where each student’s workflow diverges from the expected
+clinical pathway, enabling targeted remediation of specific
+procedural gaps.
+E. Annotation Confound Analysis
+A potential concern is that annotation artifacts drive the
+negative trend between classification accuracy and compe-
+tency, since higher-competency sessions have lower anno-
+tation coverage (40% vs. 50%). We perform partial as-
+sociation analysis, controlling for six potential confounds
+(Tab. 7). If any drove the observed pattern, controlling for
+it would weaken or eliminate the effect.
+Table 7. Robustness analysis.Partialρ: Spearman association
+between MOF and competency after controlling for each vari-
+able.Var↔MOF: bivariate association between each variable
+and MOF. The MOF–competency association persists across all
+controls andstrengthenswhen controlling for annotation coverage
+(bolded). No control variable independently predicts MOF (all
+p >0.46).
+Control Variable Partialρ pVar↔MOFρ p
+None (baseline)−0.439 0.041— —
+Annotation coverage−0.546 0.009−0.032 0.887
+# GT action segments−0.427 0.047 +0.115 0.611
+# Unique GT action types−0.438 0.041 +0.027 0.907
+Avg segment duration−0.437 0.042−0.165 0.462
+Video duration−0.454 0.034 +0.074 0.744
+# All annotations−0.427 0.047 +0.115 0.611
+The pattern persists across all controls. When con-
+trolling for annotation coverage, the effectstrengthens(ρ:
+−0.439→ −0.546), and no control variable independently
+predicts MOF (allp >0.46), confirming that the negative
+trend reflects workflow complexity rather than annotation
+density.
+F. Inter-Rater Reliability
+A second rater independently annotated 3 stratified videos
+(low / median / high competency) to assess annotation relia-
+bility. Agreement was measured using frame-level Cohen’s
+κat 1 Hz resolution. To avoid inflation from unannotated
+frames,κwas computed only over frames where at least
+one rater placed a label.
+Meanκ= 0.708±0.199(substantial agreement; [15]).
+As a secondary metric, mean per-class IoU= 0.697±0.143,
+and both raters identified identical action type sets in all
+3 videos (Jaccard= 1.0). Disagreements were predomi-
+nantly in segment boundary placement, particularly action
+endpoints (mean|∆|= 3.4s), rather than action identifica-
+tion or ordering. This pattern indicates that raters agree on
+whichactions occur andin what order, with variability con-
+fined to the precise temporal boundaries, consistent with the
+known difficulty of endpoint annotation in temporal action
+segmentation [4].

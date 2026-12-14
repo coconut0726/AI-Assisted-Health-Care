@@ -2,9 +2,10 @@ import http.client
 import json
 import threading
 import unittest
+from unittest import mock
 import urllib.error
 
-from verification_bridge import MAX_REQUEST_BYTES, BackendRouter, create_server
+from verification_bridge import MAX_REQUEST_BYTES, BackendRouter, create_server, ollama_request
 
 
 class BridgeTests(unittest.TestCase):
@@ -68,6 +69,19 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.calls[0][0]["store"])
         self.assertNotIn("x-goog-api-key", self.calls[0][0])
 
+    def test_temporal_samples_reach_provider_in_order(self):
+        payload = self.valid_payload()
+        payload["input"] = [
+            {"type": "text", "text": "Completion: f2. Execution-rule window: f1, f2."},
+            {"type": "text", "text": "Execution-rule sample f1, captured 2026-12-08T00:00:01Z."},
+            {"type": "image", "mime_type": "image/jpeg", "data": "AQ=="},
+            {"type": "text", "text": "CURRENT frame f2, captured 2026-12-08T00:00:02Z."},
+            {"type": "image", "mime_type": "image/jpeg", "data": "Ag=="},
+        ]
+        status, _ = self.request(payload=payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.calls[0][0]["input"], payload["input"])
+
     def test_malformed_json_does_not_call_provider(self):
         self.assertEqual(self.request(raw="{")[0], 400)
         self.assertEqual(self.calls, [])
@@ -88,6 +102,13 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(status, 502)
         self.assertEqual(answer["provider_status"], 429)
 
+    def test_bad_gemini_key_reports_auth_failure_without_echoing_provider_details(self):
+        self.upstream_error = urllib.error.HTTPError("https://provider.invalid", 401, "private detail", {}, None)
+        status, answer = self.request()
+        self.assertEqual(status, 401)
+        self.assertIn("VLM Backend", answer["error"])
+        self.assertNotIn("private detail", str(answer))
+
     def test_unknown_route_does_not_call_provider(self):
         self.assertEqual(self.request(path="/other")[0], 404)
         self.assertEqual(self.calls, [])
@@ -101,6 +122,27 @@ class BridgeTests(unittest.TestCase):
         self.release.set()
         first.join(2)
         self.assertEqual(len(self.calls), 1)
+
+
+class OllamaTemporalPackingTests(unittest.TestCase):
+    def test_frame_labels_images_and_frame_id_schema_stay_aligned(self):
+        schema = {"type": "object", "properties": {"frame_ids": {"type": "array", "items": {"enum": ["f1", "f2"]}}}}
+        payload = {"system_instruction": "Check the assigned views only.", "response_format": {"schema": schema}, "input": [
+            {"type": "text", "text": "Action context"},
+            {"type": "text", "text": "Rule-only f1 at 00:00:01"},
+            {"type": "image", "data": "AQ=="},
+            {"type": "text", "text": "Current f2 at 00:00:02"},
+            {"type": "image", "data": "Ag=="},
+        ]}
+        packed = ollama_request(payload, {"model": "qwen-test:4b"})
+        self.assertEqual(packed["messages"][2], {"role": "user", "content": "Rule-only f1 at 00:00:01", "images": ["AQ=="]})
+        self.assertEqual(packed["messages"][3], {"role": "user", "content": "Current f2 at 00:00:02", "images": ["Ag=="]})
+        self.assertNotIn("images", packed["messages"][1])
+        self.assertEqual(packed["format"], schema)
+
+    def test_a_sampled_window_does_not_silently_enable_raw_video(self):
+        with self.assertRaisesRegex(ValueError, "video"):
+            ollama_request({"system_instruction": "Test", "input": [{"type": "video", "data": "not-supported"}]}, {"model": "qwen-test:4b"})
 
 
 class MissingKeyTests(unittest.TestCase):
@@ -201,6 +243,107 @@ class BackendSwitchTests(unittest.TestCase):
         self.assertEqual(self.request("/shutdown", {})[0], 403)
         self.assertEqual(self.request("/health")[1]["provider"], "ollama")
 
+    def test_probe_exercises_real_bridge_without_model_or_images(self):
+        import benchmark_dual_query as probe
+        from unittest.mock import patch
+        def factory(config):
+            def reply(body, key):
+                request = json.loads(body)
+                self.assertIn(sum(x["type"] == "image" for x in request["input"]), [1, 4, 5])
+                return json.dumps({"status": "completed", "steps": [{"content": [{"text": '{"status":"yes"}'}]}]}).encode()
+            return reply
+        self.router.ollama_factory = factory
+        with patch.object(probe.shutil, "which", return_value=None):
+            report = probe.benchmark(self.server.server_port, b"a", [b"b"] * 4, 2, .05)
+        self.assertEqual(report["parallel"]["round"]["success"], 2)
+        self.assertEqual(report["scheduled"]["lane_latency"]["temporal"]["success"], 1)
+        self.assertNotIn("input", report)
+
+    def test_lane_pair_overlaps_but_duplicate_legacy_and_management_are_exclusive(self):
+        a, b = ({"X-HomeCare-Lane": lane} for lane in ("static", "temporal"))
+        self.assertEqual(self.request(headers={"X-HomeCare-Lane": "bogus"})[0], 400)
+        self.release.clear()
+        completed = []
+        worker = threading.Thread(target=lambda: completed.append(self.request(headers=a)[0]), daemon=True)
+        worker.start()
+        self.assertTrue(self.started.wait(2))
+        try:
+            self.assertEqual(self.request(headers=a)[0], 429)
+            self.assertEqual(self.request()[0], 429)
+            self.assertEqual(self.configure("ollama")[0], 409)
+            self.assertEqual(self.request("/shutdown", {}, authorized=True)[0], 409)
+            # Independent handshakes so the temporal response can finish first.
+            self.router.ollama_factory = lambda _config: lambda _body, _key: b'{"model":"test"}'
+            self.assertEqual(self.request(headers=b)[0], 200)
+            health = self.request("/health")[1]
+            self.assertTrue(health["busy"])
+            self.assertEqual(health["active_lanes"], ["static"])
+            self.assertEqual(self.configure("ollama")[0], 409)
+        finally:
+            self.release.set()
+            worker.join(3)
+        self.assertEqual(completed, [200])
+        self.assertEqual(self.request("/health")[1]["active_lanes"], [])
+
+    def test_flash_lite_bounds_are_per_lane_and_follow_the_active_model(self):
+        static = {"X-HomeCare-Lane": "static", "X-HomeCare-Provider": "gemini",
+                  "X-HomeCare-Model": "gemini-3.5-flash-lite"}
+        temporal = dict(static, **{"X-HomeCare-Lane": "temporal"})
+        self.assertEqual(self.configure("gemini", "fake-session-key")[0], 200)
+        self.assertEqual(self.request("/health")[1]["lane_limits"], {"static": 1, "temporal": 1})
+        self.assertEqual(self.request(headers=static)[0], 409)
+        self.config["gemini_model"] = "gemini-3.5-flash-lite"
+        self.assertEqual(self.configure("gemini")[0], 200)
+        health = self.request("/health")[1]
+        self.assertEqual((health["bridge_version"], health["lane_limits"]), (4, {"static": 3, "temporal": 2}))
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 409)
+
+        ready = threading.Barrier(6, timeout=4)
+        finish = [threading.Event() for _ in range(5)]
+        completed = []
+
+        def hold(body, key):
+            payload = json.loads(body)
+            self.calls.append((payload["model"], payload["store"]))
+            index = int(payload["system_instruction"])
+            ready.wait()
+            finish[index].wait(4)
+            return b'{"status":"completed"}'
+
+        self.router.gemini_forward = hold
+
+        def send(i):
+            body = BridgeTests.valid_payload()
+            body["system_instruction"] = str(i)
+            completed.append(self.request(payload=body, headers=static if i < 3 else temporal)[0])
+
+        workers = [threading.Thread(target=send, args=(i,), daemon=True) for i in range(5)]
+        for worker in workers:
+            worker.start()
+        try:
+            ready.wait()
+            self.assertEqual(self.request("/health")[1]["active_counts"], {"static": 3, "temporal": 2})
+            for headers in (static, temporal, {}):
+                self.assertEqual(self.request(headers=headers)[0], 429)
+            self.assertEqual(self.configure("ollama")[0], 409)
+            self.assertEqual(self.request("/shutdown", {}, authorized=True)[0], 409)
+            self.assertEqual(self.calls, [("gemini-3.5-flash-lite", False)] * 5)
+            finish[1].set()
+            workers[1].join(2)
+            self.assertEqual(self.request("/health")[1]["active_counts"], {"static": 2, "temporal": 2})
+            self.router.gemini_forward = lambda body, key: b'{"status":"completed"}'
+            self.assertEqual(self.request(headers=static)[0], 200)
+            self.assertEqual(self.request(headers=temporal)[0], 429)
+        finally:
+            for event in finish:
+                event.set()
+            for worker in workers:
+                worker.join(3)
+        self.assertEqual(completed, [200] * 5)
+        self.assertEqual(self.request("/health")[1]["active_counts"], {})
+        self.assertEqual(self.configure("ollama")[0], 200)
+        self.assertEqual(self.request("/health")[1]["lane_limits"], {"static": 1, "temporal": 1})
+
     def test_active_inference_blocks_switch_and_shutdown(self):
         self.release.clear()
         worker = threading.Thread(target=self.request, daemon=True)
@@ -234,6 +377,18 @@ class BackendSwitchTests(unittest.TestCase):
         status, answer = self.request(headers={"X-HomeCare-Provider": "gemini"})
         self.assertEqual(status, 503)
         self.assertFalse(any(call[0] == "gemini" for call in self.calls))
+
+    def test_local_only_guard_accepts_both_local_providers_and_rejects_cloud(self):
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 200)
+        self.router.molmo_factory = lambda config: mock.Mock(return_value=json.dumps({
+            "provider": "Molmo2", "model": "allenai/Molmo2-4B", "status": "completed", "steps": []}).encode())
+        self.assertEqual(self.configure("molmo2")[0], 200)
+        status, answer = self.request(headers={"X-HomeCare-Provider": "local"})
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["provider"], "Molmo2")
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "ollama"})[0], 409)
+        self.assertEqual(self.configure("gemini", "fake-session-key")[0], 200)
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 409)
 
     def test_health_does_not_disclose_api_or_control_keys(self):
         self.configure("gemini", "fake-session-key")

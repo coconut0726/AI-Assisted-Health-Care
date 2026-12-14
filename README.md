@@ -1,4 +1,4 @@
-# Home Care Requirements Prototype
+t# Home Care Requirements Prototype
 
 This project explores an AI-assisted augmented reality system for home healthcare procedure guidance and verification. The system converts urse-provided instructions into structured procedural requirements, provides step-by-step AR guidance, and evaluates user execution.
 
@@ -25,22 +25,14 @@ Start a working Quest Link session on the same PC. Use OpenXR for the real heads
 
 # V3: Periodical Sampling with LocalVLM (`VRGuidanceDemo_V3.unity`)
 
-V3 adds **periodical sampling** and **Action-level verification**. 
+V3 adds **periodical sampling** and **Action-level verification**.
 
-1. In **AHC → VLM Backend**, select **Qwen** and click **Apply & Start**.
+1. In **AHC → VLM Backend**, select **Qwen**/**Gemini** and click **Apply & Start**.
 2. Open **AHC → Open V3 Demo**, or `Assets/_Project/Scenes/VRGuidanceDemo_V3.unity`, then Play and **Begin**.
-3. The app first checks the current Action's applicability and preconditions, then checks its completion requirements and applicable execution rules together. New polling slots occur every **1 second**; a busy request skips slots without a queue. Model inference can take much longer than one second.
-4. For an applicable Action, **Next Action** requires all active checks, any required manual completion, and graph prerequisites to be confirmed. `unknown` never confirms a check. Verification continues until you advance: a later `not_satisfied`, `unknown`, or failed request removes an earlier VLM pass for the affected checks.
+3. V3 checks preconditions when present, then schedules completion checks and any configured process checks separately. The default request targets are **1 second** for a full image and **2 seconds** for a hand-crop window.
+4. V3 defaults to **Auto advance** after the required checks pass. Turn it off to use **Next Action** manually.
 
-**Detected error-criteria violations.** An error criterion defines an execution rule, checked as a positive `compliance_condition` (for example, "The red block is on the blue pad"). If the VLM returns `not_satisfied` for that rule, the application records a `rule_violation` event and blocks progression. A later compliant image does not erase this earlier violation. Choose **Retry Action** to start a new attempt of the current Action. Its local violation block and current check results are reset.
-
-**Conditional Actions.** When an Action with a nonempty `applicability_condition` becomes current, the app first sends that trigger and one fresh RGB frame to the VLM with `phase = Applicability`. It does not check that Action's preconditions, postconditions or error criteria in this request. The result determines what happens next:
-
-**Automatic skipping is optional.** In the `ActionGuidanceSession` Inspector, **Auto Skip Not Applicable** is **off by default**, so a `not_applicable` decision waits for the user to select **Skip Action**. Enable it to advance automatically after that decision, while the app is running and unpaused and the session permits progression. 
-
-**Current verification logic:** Current Action → preconditions satisfied → postconditions and error criteria checked together → Next Action. Conditional Actions first require applicability confirmation; Actions without preconditions enter postcondition/error checks directly. The Session maintains the current Action rather than recognizing it from the image. Passed preconditions are recorded and are not continuously rechecked in the next phase. Actions with no image postcondition use **Confirm Action completed** before **Next Action**; they never pass automatically because their check list is empty. Each verification request contains the task goal, current Step and Action, current phase and its active requirements, the established Action applicability, one current RGB frame with its capture time, and run/request/Step/Action identifiers. 
-
-V3 also adds a nurse review feature.
+V3 also adds a nurse review feature. New generation first produces an ordered Action list, then drafts `pre`, `post`, `execution_rules`, and `manual_confirmations` for each Action. The preparation request still separates applicability from readiness. Execution rules in new drafts are visible violation-only checks. The authoring tool saves them in the existing plan format for compatibility. Newly generated plans follow the saved order and still allow the current Action to be skipped when it explicitly does not apply.
 
 1. **Generate and upload.** In **AHC → Requirement Generation**, generate the plan and choose **Save & publish to server…**. Check the server version, then publish. For an existing JSON, use **AHC → Cloud Plan → Publish JSON…**.
 2. **Nurse reviews.** Refresh the phone plan. Requirements appear under **Before**, **Done when**, **Watch out**, and **Safety Rules**. Edit as needed and choose **Save & sync** to save a new server version.

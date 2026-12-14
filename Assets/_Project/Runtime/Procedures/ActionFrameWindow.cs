@@ -51,12 +51,15 @@ namespace HomeCare.Procedures.Actions
         }
 
         // Use the last successfully returned window as the exclusive cursor. Failed requests can retry.
-        public ActionObservationFrame[] Unchecked(double now, double through, out bool expired)
+        public double? LatestAtOrBefore(double time) =>
+            _frames.LastOrDefault(f => f.CapturedAtRealtime <= time)?.CapturedAtRealtime;
+
+        public ActionObservationFrame[] Unchecked(double now, double through, out bool expired, double end = double.PositiveInfinity)
         {
             expired = LastEvictedTime > through || _frames.Any(f => f.CapturedAtRealtime > through &&
-                f.CapturedAtRealtime < now - DurationSeconds);
+                f.CapturedAtRealtime <= end && f.CapturedAtRealtime < now - DurationSeconds);
             var candidates = _frames.Where(f => f.CapturedAtRealtime > through &&
-                f.CapturedAtRealtime >= now - DurationSeconds && f.CapturedAtRealtime <= now).ToArray();
+                f.CapturedAtRealtime >= now - DurationSeconds && f.CapturedAtRealtime <= Math.Min(now, end)).ToArray();
             return Uniform(candidates, 4);
         }
 

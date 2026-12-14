@@ -126,6 +126,7 @@ namespace HomeCare.Procedures.Actions
                     throw new ArgumentException("Do not generate start or end conditions.");
             foreach (var row in batch.Descendants().OfType<JObject>().Where(o => o["vqa_question"] != null))
             {
+                if ((string)row["mode"] == ProcessReview.Manual && row["error_assistance"] == null) continue;
                 ValidateAssistanceFields(row["error_assistance"], true);
                 var draft = row["error_assistance"].ToObject<ErrorAssistance>();
                 string quote = draft.source_reference;
@@ -264,12 +265,80 @@ namespace HomeCare.Procedures.Actions
             if (source == "inferred" && !review) throw new ArgumentException("Inferred requirements need expert review.");
         }
 
-        public static JObject TaskGraph(ActionProcedure p)
+        public static JObject TaskGraph(ActionProcedure p) => JObject.FromObject(new
         {
-            var root = JObject.FromObject(p); root.Remove("schema_version"); root.Remove("task_goal"); root.Remove("procedure_error_criteria");
-            foreach (var action in root["steps"].SelectMany(s => s["actions"]))
-                foreach (var key in new[] { "preconditions", "postconditions", "error_criteria", "manual_completion_required", "process_reviews", "attempt_conditions" }) ((JObject)action).Remove(key);
-            return root;
+            p.procedure_title, p.instruction, p.context_notes, p.review_notes,
+            steps = p.steps.Select(s => new
+            {
+                s.step_id, s.step_name, s.step_description,
+                actions = s.actions.Select(a => new
+                {
+                    a.action_id, a.instruction, a.original_text, a.applicability_condition,
+                    a.actor, a.tools, a.materials, a.contact_media, a.targets, a.associated_constraints
+                })
+            })
+        });
+
+        // Keep the published v1 plan compatible with existing Unity and mobile readers.
+        // Derived flags stay out of the model response.
+        public static JObject NormalizeLinearUpdate(JObject response, ProcedureAction action)
+        {
+            void RequireFields(JObject obj, params string[] fields)
+            {
+                if (obj == null || obj.Count != fields.Length || fields.Any(name => !obj.ContainsKey(name)))
+                    throw new ArgumentException("Expected fields: " + string.Join(", ", fields) + ".");
+            }
+            JArray ArrayField(JObject obj, string name) =>
+                obj[name] as JArray ?? throw new ArgumentException("Missing " + name + " array.");
+
+            RequireFields(response, "action_updates", "review_notes");
+            var updates = ArrayField(response, "action_updates");
+            if (updates.Count != 1 || !(updates[0] is JObject update) ||
+                update["action_id"]?.Type != JTokenType.String || (string)update["action_id"] != action.action_id)
+                throw new ArgumentException("The response must contain only the requested Action " + action.action_id + ".");
+            RequireFields(update, "action_id", "pre", "post", "execution_rules", "manual_confirmations", "review_notes");
+            var pre = update["pre"] as JObject;
+            RequireFields(pre, "applies_if", "readiness_checks");
+            if (pre["applies_if"]?.Type != JTokenType.String ||
+                (string)pre["applies_if"] != (action.applicability_condition ?? ""))
+                throw new ArgumentException("pre.applies_if must exactly preserve the Action's applicability condition.");
+
+            var readiness = ArrayField(pre, "readiness_checks");
+            var post = ArrayField(update, "post");
+            var reviews = new JArray();
+            foreach (var row in ArrayField(update, "execution_rules"))
+            {
+                var item = row as JObject;
+                RequireFields(item, "description", "source", "source_reference", "vqa_question", "error_assistance");
+                var process = (JObject)item.DeepClone();
+                process["mode"] = ProcessReview.ViolationOnly;
+                reviews.Add(process);
+            }
+            foreach (var row in ArrayField(update, "manual_confirmations"))
+            {
+                var item = row as JObject;
+                RequireFields(item, "description", "source", "source_reference");
+                var process = (JObject)item.DeepClone();
+                process["mode"] = ProcessReview.Manual;
+                process["vqa_question"] = "";
+                reviews.Add(process);
+            }
+
+            return new JObject
+            {
+                ["action_updates"] = new JArray(new JObject
+                {
+                    ["action_id"] = action.action_id,
+                    ["preconditions"] = readiness.DeepClone(),
+                    ["postconditions"] = post.DeepClone(),
+                    ["error_criteria"] = new JArray(),
+                    ["manual_completion_required"] = post.Count == 0,
+                    ["process_reviews"] = reviews,
+                    ["review_notes"] = ArrayField(update, "review_notes").DeepClone()
+                }),
+                ["procedure_error_criteria"] = new JArray(),
+                ["review_notes"] = ArrayField(response, "review_notes").DeepClone()
+            };
         }
 
         public static ActionProcedure Merge(ActionProcedure graph, IEnumerable<string> batches)
@@ -388,7 +457,6 @@ namespace HomeCare.Procedures.Actions
         static JObject Choice(params string[] values) => new JObject { ["type"] = "string", ["enum"] = new JArray(values) };
         static JObject List(JObject item) => new JObject { ["type"] = "array", ["items"] = item };
         static JObject Strings() => List(Text());
-        static JObject NoStepDependencies() { var schema = Strings(); schema["maxItems"] = 0; return schema; }
         static JObject Obj(params object[] pairs)
         {
             var props = new JObject(); for (int i = 0; i < pairs.Length; i += 2) props[(string)pairs[i]] = (JToken)pairs[i + 1];
@@ -407,11 +475,26 @@ namespace HomeCare.Procedures.Actions
         static JObject Assistance() => Obj("error", Text(), "correction", Text(),
             "recovery_type", Choice(ErrorAssistance.Modes), "source_reference", Text());
         public static string GraphSchema => Obj("procedure_title", Text(), "instruction", Text(), "steps", List(Obj(
-            "step_id", Text(), "step_name", Text(), "step_description", Text(), "dependencies", NoStepDependencies(), "actions", List(Obj(
-                "action_id", Text(), "instruction", Text(), "original_text", Text(), "dependencies", Strings(),
-                "conditional_dependencies", List(Obj("action_id", Text(), "condition", Text())), "applicability_condition", Text(),
+            "step_id", Text(), "step_name", Text(), "step_description", Text(), "actions", List(Obj(
+                "action_id", Text(), "instruction", Text(), "original_text", Text(), "applicability_condition", Text(),
                 "actor", Strings(), "tools", Strings(), "materials", Strings(), "contact_media", Strings(), "targets", Strings(), "associated_constraints", Strings())))),
             "context_notes", Strings(), "review_notes", Strings()).ToString(Formatting.None);
+        public static string LinearUpdateSchema(ProcedureAction action)
+        {
+            var sources = Choice("explicit_instruction", "expert_prior");
+            var stateCheck = Requirement();
+            stateCheck["properties"]["source"] = sources.DeepClone();
+            var updates = List(Obj("action_id", Choice(action.action_id),
+                "pre", Obj("applies_if", Choice(action.applicability_condition ?? ""), "readiness_checks", List(stateCheck)),
+                "post", List((JObject)stateCheck.DeepClone()),
+                "execution_rules", List(Obj("description", Text(), "source", sources, "source_reference", Text(),
+                    "vqa_question", Text(), "error_assistance", Assistance())),
+                "manual_confirmations", List(Obj("description", Text(), "source", sources, "source_reference", Text())),
+                "review_notes", Strings()));
+            updates["minItems"] = updates["maxItems"] = 1;
+            return Obj("action_updates", updates, "review_notes", Strings()).ToString(Formatting.None);
+        }
+
         public static string EnrichmentSchema => Obj("action_updates", List(Obj("action_id", Text(), "manual_completion_required", Bool(), "preconditions", List(Requirement()),
             "postconditions", List(Requirement()), "error_criteria", List(Error(false)),
             "process_reviews", List(Obj("mode", Choice(ProcessReview.ViolationOnly, ProcessReview.Manual), "description", Text(), "vqa_question", Text(), "error_assistance", Assistance(),
@@ -440,8 +523,13 @@ namespace HomeCare.Procedures.Actions
         {
             var requirements = ticket.Checks.Where(c => !c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
             var events = ticket.Checks.Where(c => c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
+            var separate = ticket.SeparateProcessEvidence;
+            var processIds = ticket.Checks.Where(c => c.IsProcess).Select(c => c.requirement_id).ToArray();
+            var statuses = separate && ticket.Checks.All(c => c.IsProcess)
+                ? Choice("satisfied", "not_satisfied", "not_applicable")
+                : Choice("satisfied", "not_satisfied", "unknown", "not_applicable");
             var results = List(Obj("requirement_id", requirements.Length == 0 ? Text() : Choice(requirements),
-                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", Choice("satisfied", "not_satisfied", "unknown", "not_applicable")));
+                "frame_ids", FrameIdsSchema(ticket), "reason", Text(), "status", statuses));
             var schema = Obj("request_id", Choice(ticket.RequestId), "step_id", Choice(ticket.StepId),
                 "action_id", Choice(ticket.ActionId), "phase", Choice(ticket.Phase), "action_applicability", Choice("applies", "not_applicable", "unknown"),
                 "results", results);
@@ -454,10 +542,19 @@ namespace HomeCare.Procedures.Actions
             {
                 if (requirements.Length == 0) results["maxItems"] = 0;
                 var observations = List(Obj("requirement_id", Choice(events), "frame_ids", FrameIdsSchema(ticket), "reason", Text(),
-                    "status", Choice(ActionRequirementSession.Observed, ActionRequirementSession.NotObserved, ActionRequirementSession.Unknown)));
-                observations["minItems"] = observations["maxItems"] = events.Length;
+                    "status", separate ? Choice(ActionRequirementSession.Observed, ActionRequirementSession.NotObserved) :
+                        Choice(ActionRequirementSession.Observed, ActionRequirementSession.NotObserved, ActionRequirementSession.Unknown)));
+                observations["maxItems"] = events.Length;
+                if (!separate) observations["minItems"] = events.Length;
                 schema["properties"]["violation_observations"] = observations;
                 ((JArray)schema["required"]).Add("violation_observations");
+            }
+            if (separate && processIds.Length > 0)
+            {
+                var gaps = List(Obj("requirement_id", Choice(processIds), "reason", Text()));
+                gaps["maxItems"] = processIds.Length;
+                schema["properties"]["unassessed_process_checks"] = gaps;
+                ((JArray)schema["required"]).Add("unassessed_process_checks");
             }
             return schema.ToString(Formatting.None);
         }

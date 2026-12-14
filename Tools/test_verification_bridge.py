@@ -102,6 +102,13 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(status, 502)
         self.assertEqual(answer["provider_status"], 429)
 
+    def test_bad_gemini_key_reports_auth_failure_without_echoing_provider_details(self):
+        self.upstream_error = urllib.error.HTTPError("https://provider.invalid", 401, "private detail", {}, None)
+        status, answer = self.request()
+        self.assertEqual(status, 401)
+        self.assertIn("VLM Backend", answer["error"])
+        self.assertNotIn("private detail", str(answer))
+
     def test_unknown_route_does_not_call_provider(self):
         self.assertEqual(self.request(path="/other")[0], 404)
         self.assertEqual(self.calls, [])
@@ -277,6 +284,65 @@ class BackendSwitchTests(unittest.TestCase):
             worker.join(3)
         self.assertEqual(completed, [200])
         self.assertEqual(self.request("/health")[1]["active_lanes"], [])
+
+    def test_flash_lite_bounds_are_per_lane_and_follow_the_active_model(self):
+        static = {"X-HomeCare-Lane": "static", "X-HomeCare-Provider": "gemini",
+                  "X-HomeCare-Model": "gemini-3.5-flash-lite"}
+        temporal = dict(static, **{"X-HomeCare-Lane": "temporal"})
+        self.assertEqual(self.configure("gemini", "fake-session-key")[0], 200)
+        self.assertEqual(self.request("/health")[1]["lane_limits"], {"static": 1, "temporal": 1})
+        self.assertEqual(self.request(headers=static)[0], 409)
+        self.config["gemini_model"] = "gemini-3.5-flash-lite"
+        self.assertEqual(self.configure("gemini")[0], 200)
+        health = self.request("/health")[1]
+        self.assertEqual((health["bridge_version"], health["lane_limits"]), (4, {"static": 3, "temporal": 2}))
+        self.assertEqual(self.request(headers={"X-HomeCare-Provider": "local"})[0], 409)
+
+        ready = threading.Barrier(6, timeout=4)
+        finish = [threading.Event() for _ in range(5)]
+        completed = []
+
+        def hold(body, key):
+            payload = json.loads(body)
+            self.calls.append((payload["model"], payload["store"]))
+            index = int(payload["system_instruction"])
+            ready.wait()
+            finish[index].wait(4)
+            return b'{"status":"completed"}'
+
+        self.router.gemini_forward = hold
+
+        def send(i):
+            body = BridgeTests.valid_payload()
+            body["system_instruction"] = str(i)
+            completed.append(self.request(payload=body, headers=static if i < 3 else temporal)[0])
+
+        workers = [threading.Thread(target=send, args=(i,), daemon=True) for i in range(5)]
+        for worker in workers:
+            worker.start()
+        try:
+            ready.wait()
+            self.assertEqual(self.request("/health")[1]["active_counts"], {"static": 3, "temporal": 2})
+            for headers in (static, temporal, {}):
+                self.assertEqual(self.request(headers=headers)[0], 429)
+            self.assertEqual(self.configure("ollama")[0], 409)
+            self.assertEqual(self.request("/shutdown", {}, authorized=True)[0], 409)
+            self.assertEqual(self.calls, [("gemini-3.5-flash-lite", False)] * 5)
+            finish[1].set()
+            workers[1].join(2)
+            self.assertEqual(self.request("/health")[1]["active_counts"], {"static": 2, "temporal": 2})
+            self.router.gemini_forward = lambda body, key: b'{"status":"completed"}'
+            self.assertEqual(self.request(headers=static)[0], 200)
+            self.assertEqual(self.request(headers=temporal)[0], 429)
+        finally:
+            for event in finish:
+                event.set()
+            for worker in workers:
+                worker.join(3)
+        self.assertEqual(completed, [200] * 5)
+        self.assertEqual(self.request("/health")[1]["active_counts"], {})
+        self.assertEqual(self.configure("ollama")[0], 200)
+        self.assertEqual(self.request("/health")[1]["lane_limits"], {"static": 1, "temporal": 1})
 
     def test_active_inference_blocks_switch_and_shutdown(self):
         self.release.clear()

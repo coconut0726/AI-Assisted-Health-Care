@@ -10,15 +10,49 @@ namespace HomeCare.Procedures.Actions
         public const string Yes = "satisfied", No = "not_satisfied", Unknown = "unknown", NotApplicable = "not_applicable";
         public const string Observed = "observed", NotObserved = "not_observed";
         public const int UnknownsBeforeRecovery = 2;
+        public const double PostconditionRecheckDelay = 1;
+        double _postconditionResumeAt = double.NegativeInfinity;
+        public bool CanCapturePostconditions(double now) => now >= _postconditionResumeAt;
         public bool TimingRecovery { get; private set; }
         public bool ResultVisibleDuringRecovery => TimingRecovery && _posts.Length > 0 && _posts.All(CheckAccepted);
         public ActionProcedure Procedure { get; }
         public ActionCheckPhase Phase { get; private set; }
         public int Revision { get; private set; }
         public int ActionIndex { get; private set; }
-        public bool Busy => _pending != null || _temporal != null;
-        public bool StaticBusy => _pending != null;
-        public bool TemporalBusy => _temporal != null;
+        public bool Busy => _pending.Count != 0;
+        public bool StaticBusy => _pending.Any(t => t.Lane != VerificationLane.Temporal);
+        public bool TemporalBusy => _pending.Any(t => t.Lane == VerificationLane.Temporal);
+        public bool BoundedInference { get; private set; }
+        public bool ParallelPreparation => BoundedInference && Phase == ActionCheckPhase.Preconditions;
+        public bool StateFull => _pending.Count(t => t.Lane != VerificationLane.Temporal) >=
+            (BoundedInference && (SplitMonitoring || ParallelPreparation) ? 3 : 1);
+        // Keep the reservation until each earlier window has been accounted for. A fast
+        // response must never move the coverage watermark past a slow or failed request.
+        sealed class HandWindow
+        {
+            public ActionVerificationTicket Ticket;
+            public ActionObservationFrame[] Frames;
+            public double Through;
+        }
+        readonly List<HandWindow> _windows = new();
+        public double ReservedThrough => _windows.Count == 0 ? TemporalThrough : _windows[_windows.Count - 1].Through;
+        public ActionObservationFrame[] RetryWindow => _windows.FirstOrDefault(w => w.Ticket == null)?.Frames;
+        public bool ProcessFull => !BoundedInference ? TemporalBusy :
+            _pending.Any(t => t.Lane == VerificationLane.Temporal && t.CurrentFrameId == null) ||
+            (_windows.Count >= 2 && RetryWindow == null);
+        public bool WaitingForProcess => BoundedInference && ProcessTarget.HasValue &&
+            ReservedThrough >= ProcessTarget.Value && _windows.Count != 0;
+        double? _processCutoffThrough;
+        public double? CompletionCutoff => _processCutoffThrough.HasValue ? CandidateTime : null;
+        double? ProcessTarget => _processCutoffThrough ?? CandidateTime;
+        double _lastProcessTime = double.NegativeInfinity;
+
+        public void ConfigureInference(bool bounded)
+        {
+            if (Busy || _windows.Count != 0) throw new InvalidOperationException("Cannot change inference policy during verification.");
+            BoundedInference = bounded && _splitVerification;
+        }
+
         readonly bool _splitVerification;
         public bool SplitMonitoring => _splitVerification && !Completed && !UsesTiming &&
             Phase == ActionCheckPhase.Completion && Applicability == "applies" && !HasLatchedViolation;
@@ -27,11 +61,16 @@ namespace HomeCare.Procedures.Actions
         public double TemporalThrough { get; private set; } = double.NegativeInfinity;
         public double? CandidateTime { get; private set; }
         public bool NeedsTemporalDrain => SplitMonitoring && HasTemporalChecks &&
-            CandidateTime.HasValue && TemporalThrough < CandidateTime.Value;
-        bool Synchronized => !SplitMonitoring || (!Busy && (!HasTemporalChecks ||
-            (CandidateTime.HasValue && TemporalThrough >= CandidateTime.Value)));
+            ProcessTarget.HasValue && TemporalThrough < ProcessTarget.Value;
+        bool Synchronized => !SplitMonitoring || (!Busy && _windows.Count == 0 && (!HasTemporalChecks ||
+            (ProcessTarget.HasValue && TemporalThrough >= ProcessTarget.Value)));
         public bool Completed => Phase == ActionCheckPhase.Completed;
         public bool ActionCompletionConfirmed { get; private set; }
+        public string[] ManualConfirmationItems => Procedure.linear_execution
+            ? CurrentAction.process_reviews.Where(r => r.mode == ProcessReview.Manual).Select(r => r.description).ToArray()
+            : Array.Empty<string>();
+        public bool RequiresManualConfirmation => CurrentAction.manual_completion_required ||
+            (Procedure.linear_execution && CurrentAction.process_reviews.Any(r => r.mode == ProcessReview.Manual));
         public ProcedureAction CurrentAction => _actions[ActionIndex];
         public ActionStep CurrentStep => _owners[CurrentAction.action_id];
         public int StepIndex => Array.IndexOf(Procedure.steps, CurrentStep);
@@ -47,7 +86,7 @@ namespace HomeCare.Procedures.Actions
         public IReadOnlyList<ActiveActionCheck> RequiredSupplies => _supplies[CurrentAction.action_id];
         public bool UsesTiming => _initiation != null || _end != null;
         public bool HasViolationChecks => _execution.Length > _rules.Length;
-        public bool PendingViolationCheck => TemporalBusy || _pending != null && _pending.Checks.Any(q => q.IsViolationOnly);
+        public bool PendingViolationCheck => _windows.Count != 0 || _pending.Any(t => t.Lane == VerificationLane.Temporal || t.Checks.Any(q => q.IsViolationOnly));
         public bool RecheckingResult => Phase == ActionCheckPhase.NeedsCorrection && !HasLatchedViolation;
         public bool AfterEnd => Phase == ActionCheckPhase.AttemptEnded || RecheckingResult;
         public bool CanResumeAttempt => AfterEnd && !HasLatchedViolation;
@@ -61,7 +100,7 @@ namespace HomeCare.Procedures.Actions
             DisplayChecks.Any(q => !q.IsTiming && Result(q.requirement_id)?.status == No) ? No : Unknown;
         public bool CanAdvance => Synchronized && CheckingResult && !RecheckingResult && !PendingViolationCheck &&
             _globalViolations.Count == 0 && (Applicability == NotApplicable || (DependenciesMet() && _localViolations.Count == 0 &&
-             (!CurrentAction.manual_completion_required || ActionCompletionConfirmed) &&
+             (!RequiresManualConfirmation || ActionCompletionConfirmed) &&
              _posts.All(CheckAccepted) && _rules.All(CheckAccepted)));
 
         readonly ProcedureAction[] _actions;
@@ -84,7 +123,7 @@ namespace HomeCare.Procedures.Actions
         readonly HashSet<string> _manual = new(), _reviewableCorrections = new();
         readonly Dictionary<string, ActionHistoryEvent> _corrections = new(), _localViolations = new(), _globalViolations = new();
         readonly List<ActionHistoryEvent> _history = new();
-        ActionVerificationTicket _pending, _temporal;
+        readonly HashSet<ActionVerificationTicket> _pending = new();
 
         public ActionRequirementSession(ActionProcedure procedure, bool splitVerification = false)
         {
@@ -198,8 +237,9 @@ namespace HomeCare.Procedures.Actions
         }
         public bool CanConfirmRequirement(string id) => !CheckingApplicability && !HasLatchedViolation && !PendingViolationCheck && !(Busy && RecheckingResult) &&
             (!_corrections.ContainsKey(id) || _reviewableCorrections.Contains(id));
-        public ProcedureAction[] ConditionalActions => _actions.Where(a => !string.IsNullOrWhiteSpace(a.applicability_condition) &&
-            (!_finished.TryGetValue(a.action_id, out var state) || state == NotApplicable)).ToArray();
+        public ProcedureAction[] ConditionalActions => Procedure.linear_execution ? Array.Empty<ProcedureAction>() :
+            _actions.Where(a => !string.IsNullOrWhiteSpace(a.applicability_condition) &&
+                (!_finished.TryGetValue(a.action_id, out var state) || state == NotApplicable)).ToArray();
 
         public object[] DependencySummary() => CurrentAction.dependencies.Concat(CurrentAction.conditional_dependencies.Select(d => d.action_id))
             .Concat(CurrentStep.dependencies.SelectMany(id => Procedure.steps.First(s => s.step_id == id).actions).Select(a => a.action_id))
@@ -220,7 +260,7 @@ namespace HomeCare.Procedures.Actions
         {
             bool temporal = lane == VerificationLane.Temporal;
             if (SplitMonitoring != (lane != VerificationLane.Combined) ||
-                (temporal ? TemporalBusy : StaticBusy) || (!SplitMonitoring && Busy) || (_splitVerification && HasLatchedViolation))
+                (temporal ? ProcessFull : StateFull) || (!SplitMonitoring && !ParallelPreparation && Busy) || (_splitVerification && HasLatchedViolation))
                 throw new InvalidOperationException("Inactive or busy verification lane.");
             var checks = temporal ? _execution : lane == VerificationLane.Static ? _posts : CurrentChecks;
             if (Completed || Applicability == NotApplicable || (!CheckingApplicability && checks.Length == 0))
@@ -228,26 +268,94 @@ namespace HomeCare.Procedures.Actions
             var ticket = new ActionVerificationTicket { RequestId = Guid.NewGuid().ToString("N"), StepId = CurrentStep.step_id,
                 ActionId = CurrentAction.action_id, AttemptId = AttemptId, FrameScope = FrameScope, Lane = lane,
                 Phase = Phase.ToString(), Revision = Revision, TimingRecovery = TimingRecovery, Checks = checks, PromptMode = mode,
+                SeparateProcessEvidence = _splitVerification,
                 RecheckIds = RecheckingResult ? _corrections.Keys.ToArray() : Array.Empty<string>() };
             if (mode == ActionVerificationMode.AtomicVQA)
                 foreach (var q in checks)
                     if (_reviewedQuestions.TryGetValue(q.requirement_id, out var question))
                         ticket.Questions.Add(q.requirement_id, question);
-            if (temporal) _temporal = ticket;
-            else _pending = ticket;
+            _pending.Add(ticket);
             return ticket;
         }
 
-        void Release(ActionVerificationTicket ticket)
+        internal void ReserveWindow(ActionVerificationTicket ticket, ActionObservationFrame[] frames)
         {
-            if (ticket.Lane == VerificationLane.Temporal) _temporal = null;
-            else _pending = null;
+            if (!BoundedInference || ticket.CurrentFrameId != null) return;
+            if (!IsCurrent(ticket)) throw new ArgumentException("Obsolete hand window.");
+            var retry = _windows.FirstOrDefault(w => w.Ticket == null);
+            if (retry != null)
+            {
+                if (!retry.Frames.SequenceEqual(frames)) throw new ArgumentException("Retry the entire unresolved hand window first.");
+                retry.Ticket = ticket;
+                return;
+            }
+            if (_windows.Count >= 2 || frames[0].CapturedAtRealtime <= ReservedThrough)
+                throw new ArgumentException("Hand windows must be disjoint and ordered.");
+            _windows.Add(new HandWindow { Ticket = ticket, Frames = frames, Through = frames.Last().CapturedAtRealtime });
+        }
+
+        void ResolveWindow(ActionVerificationTicket ticket, bool complete)
+        {
+            if (!BoundedInference)
+            {
+                if (complete) TemporalThrough = ticket.CurrentFrameTime;
+                return;
+            }
+            int index = _windows.FindIndex(w => w.Ticket == ticket);
+            if (index < 0) return; // Capture or validation failed before reservation.
+            var window = _windows[index];
+            if (!complete) { window.Ticket = null; return; }
+            // Fold a completed suffix into the preceding unresolved interval. This frees
+            // the slot immediately, even when the oldest request is still in flight.
+            if (index == 0) TemporalThrough = window.Through;
+            else _windows[index - 1].Through = window.Through;
+            _windows.RemoveAt(index);
+        }
+
+        // Retire redundant state calls once a result can actually be committed.
+        // Never retire a process request just because a later interval came back first.
+        void RetireIfReady()
+        {
+            if (BoundedInference && SplitMonitoring && CandidateTime.HasValue && !NeedsTemporalDrain &&
+                !PendingViolationCheck && _rules.All(CheckAccepted) && DependenciesMet())
+                _pending.Clear();
+        }
+
+        void BlockAttempt()
+        {
+            // Stop scene checks immediately. A different, already submitted window
+            // may still report a second breach (including a procedure-wide rule).
+            _pending.RemoveWhere(t => t.Lane != VerificationLane.Temporal);
+            CandidateTime = null;
+            if (TemporalBusy) return;
+            Invalidate();
+            Phase = ActionCheckPhase.NeedsCorrection;
+        }
+
+        // The caller supplies the last tracked sample at or before the completion image,
+        // once no older capture can still arrive. Keep any window that starts before or at the boundary.
+        public bool TryLimitProcessToCompletion(double? lastSample, double maxSampleAge)
+        {
+            if (!SplitMonitoring || !HasTemporalChecks || !CandidateTime.HasValue || CompletionCutoff.HasValue ||
+                !CurrentAction.HasReviewedCompletionBoundary() ||
+                !_posts.All(q => !_manual.Contains(q.requirement_id) && Result(q.requirement_id)?.status == Yes)) return false;
+            double cutoff = CandidateTime.Value;
+            // Keep the conservative path if a later window already influenced a process result.
+            if (_lastProcessTime > cutoff || !lastSample.HasValue || lastSample.Value > cutoff ||
+                cutoff - lastSample.Value > maxSampleAge || double.IsNaN(lastSample.Value) || double.IsInfinity(lastSample.Value) ||
+                double.IsNaN(maxSampleAge) || double.IsInfinity(maxSampleAge) || maxSampleAge <= 0) return false;
+            _processCutoffThrough = lastSample.Value;
+            _pending.RemoveWhere(t => t.Lane != VerificationLane.Temporal ||
+                (t.RecentFrameTimes.Length != 0 && t.RecentFrameTimes[0] > cutoff));
+            _windows.RemoveAll(w => w.Frames[0].CapturedAtRealtime > cutoff);
+            RetireIfReady();
+            return true;
         }
 
         void UpdateCandidate(double time)
         {
             if (!SplitMonitoring) return;
-            CandidateTime = _posts.All(CheckAccepted) && (!CurrentAction.manual_completion_required || ActionCompletionConfirmed)
+            CandidateTime = _posts.All(CheckAccepted) && (!RequiresManualConfirmation || ActionCompletionConfirmed)
                 ? time : (double?)null;
         }
 
@@ -255,15 +363,16 @@ namespace HomeCare.Procedures.Actions
         // unknown. It cannot create a positive rule result or erase a witnessed breach.
         public void MissingHandWindow(double through)
         {
-            if (!SplitMonitoring || !HasTemporalChecks || TemporalBusy || through <= TemporalThrough ||
+            if (!SplitMonitoring || !HasTemporalChecks || CompletionCutoff.HasValue || TemporalBusy || _windows.Count != 0 || through <= TemporalThrough ||
                 double.IsInfinity(through) || double.IsNaN(through)) return;
             TemporalThrough = through;
             foreach (var q in _execution.Where(q => !_manual.Contains(q.requirement_id)))
             {
                 if (!q.IsViolationOnly && CheckAccepted(q)) continue;
-                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id, status = Unknown,
+                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id,
                     reason = "No usable hand crop. Show the hands and target together." };
             }
+            RetireIfReady();
         }
 
         public bool ExpireStaticCandidate(double now)
@@ -273,7 +382,7 @@ namespace HomeCare.Procedures.Actions
             foreach (var q in _posts.Where(q => !_manual.Contains(q.requirement_id)))
                 _results.Remove(q.requirement_id);
             if (_posts.All(CheckAccepted)) return false;
-            CandidateTime = null;
+            CandidateTime = _processCutoffThrough = null;
             return true;
         }
 
@@ -282,7 +391,7 @@ namespace HomeCare.Procedures.Actions
             if (SplitMonitoring) Add("observation_gap", "", Unknown, "camera", reason);
         }
 
-        public bool Accept(ActionVerificationTicket ticket, ActionVerificationReply reply)
+        public bool Accept(ActionVerificationTicket ticket, ActionVerificationReply reply, double? receivedAt = null)
         {
             if (!IsCurrent(ticket)) return false;
             if (reply == null || reply.request_id != ticket.RequestId || reply.step_id != ticket.StepId || reply.action_id != ticket.ActionId || reply.phase != ticket.Phase)
@@ -298,17 +407,34 @@ namespace HomeCare.Procedures.Actions
                 foreach (var result in items)
                 {
                     if (result?.requirement_id == null || !wanted.TryGetValue(result.requirement_id, out var check) ||
-                        check.IsViolationOnly != events || incoming.ContainsKey(result.requirement_id) || !statuses.Contains(result.status))
+                        check.IsViolationOnly != events || incoming.ContainsKey(result.requirement_id) || !statuses.Contains(result.status) ||
+                        (ticket.SeparateProcessEvidence && check.IsProcess && result.status == Unknown))
                         throw new ArgumentException("Unknown or duplicate check, incorrect result group or invalid status.");
                     incoming.Add(result.requirement_id, result);
                 }
             }
             ReadResults(reply.results, false);
             ReadResults(reply.violation_observations, true);
+            var unassessed = new Dictionary<string, string>();
+            if (reply.unassessed_process_checks == null) throw new ArgumentException("Expected a process evidence array.");
+            foreach (var item in reply.unassessed_process_checks)
+            {
+                if (!ticket.SeparateProcessEvidence || item?.requirement_id == null ||
+                    !wanted.TryGetValue(item.requirement_id, out var check) || !check.IsProcess ||
+                    incoming.ContainsKey(item.requirement_id) || string.IsNullOrWhiteSpace(item.reason) ||
+                    unassessed.ContainsKey(item.requirement_id))
+                    throw new ArgumentException("Invalid or duplicate unassessed process check.");
+                unassessed.Add(item.requirement_id, item.reason);
+            }
             ActionSupplyChecks.ValidateBoxes(ticket, reply);
-            if (ticket.Lane != VerificationLane.Combined && ticket.CurrentFrameId == null)
+            if ((ticket.Lane != VerificationLane.Combined || ParallelPreparation) && ticket.CurrentFrameId == null)
                 throw new ArgumentException("Split verification requires a bound camera observation.");
-            Release(ticket);
+            _pending.Remove(ticket);
+            if (BoundedInference && (ticket.Lane == VerificationLane.Static || ParallelPreparation))
+            {
+                _pending.RemoveWhere(t => t.Lane == ticket.Lane && t.CurrentFrameId != null && t.CurrentFrameTime <= ticket.CurrentFrameTime);
+            }
+            bool historical = ticket.Lane == VerificationLane.Temporal && ticket.CurrentFrameTime < _lastProcessTime;
             if (CheckingApplicability)
             {
                 SetApplicability(reply.action_applicability, "VLM", "Conditional trigger and preparation checked together.");
@@ -329,7 +455,7 @@ namespace HomeCare.Procedures.Actions
             int usableFrames = ticket.RecentFrameIds.Length;
             foreach (var q in ticket.Checks)
             {
-                bool execution = q.category == "error_compliance" || q.IsViolationOnly;
+                bool execution = q.IsProcess;
                 int from = execution ? Math.Max(0, firstExecution) : 0;
                 if (_manual.Contains(q.requirement_id))
                 {
@@ -337,7 +463,9 @@ namespace HomeCare.Procedures.Actions
                         string.IsNullOrWhiteSpace(later.reason) || !ValidFrameReferences(ticket, q, later.frame_ids, usableFrames, from)) continue;
                     _manual.Remove(q.requirement_id); // A later direct contradiction cannot be hidden by an older confirmation.
                 }
-                string status = Unknown, reason = "The model omitted this requirement.";
+                string status = Unknown;
+                string reason = unassessed.TryGetValue(q.requirement_id, out string gapReason)
+                    ? gapReason : "The model omitted this requirement.";
                 string[] frameIds = Array.Empty<string>();
                 incoming.TryGetValue(q.requirement_id, out var supplied);
                 if (scopeKnown && supplied != null)
@@ -349,6 +477,15 @@ namespace HomeCare.Procedures.Actions
                     { status = Unknown; reason = "The cited frames do not match this check's observation scope."; frameIds = Array.Empty<string>(); }
                     if (status == Yes && q.category == "error_compliance" && ticket.CurrentFrameId != null && usableFrames - from < 2)
                     { status = Unknown; reason = "Waiting for at least two recent Action frames before confirming an execution rule."; }
+                    bool clearsProcessCheck = (Accepted(status) && q.category == "error_compliance") || status == NotObserved;
+                    if (ticket.Lane == VerificationLane.Temporal && clearsProcessCheck &&
+                        CompletionCutoff is double cutoff && ticket.CurrentFrameTime > cutoff &&
+                        ((q.category == "error_compliance" && ticket.RecentFrameTimes.Count(t => t <= cutoff) < 2) ||
+                         frameIds.Any(id => ticket.RecentFrameTimes[Array.IndexOf(ticket.RecentFrameIds, id)] > cutoff)))
+                    {
+                        status = Unknown;
+                        reason = "The process check needs evidence from before the end of the action.";
+                    }
                     if (status == NotApplicable && string.IsNullOrWhiteSpace(q.applicability_condition))
                     { status = Unknown; reason = "An unconditional requirement cannot be marked not applicable."; }
                     if (q.requires_expert_review && status != Unknown)
@@ -388,6 +525,7 @@ namespace HomeCare.Procedures.Actions
                     if (!frameIds.Any(id => ticket.RecentFrameTimes[Array.IndexOf(ticket.RecentFrameIds, id)] < releaseTime))
                     { status = Unknown; reason = "An execution rule needs evidence from before disengagement."; frameIds = Array.Empty<string>(); }
                 }
+                if (ticket.SeparateProcessEvidence && execution && status == Unknown) status = null;
                 var observation = new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = reason, frame_ids = frameIds };
                 ticket.Observations[q.requirement_id] = observation;
                 bool breach = (q.category == "error_compliance" && status == No) || (q.IsViolationOnly && status == Observed);
@@ -397,7 +535,7 @@ namespace HomeCare.Procedures.Actions
                     !string.IsNullOrWhiteSpace(supplied.reason) && frameIds.Length <= 1 && frameIds.All(id => id == ticket.CurrentFrameId) &&
                     ticket.CurrentFrameId != null && ticket.CurrentFrameId != _lastResultFrame && ticket.CurrentFrameTime > LastResultTime)
                     _reviewableCorrections.Add(q.requirement_id);
-                _results[q.requirement_id] = observation;
+                if (breach || (!historical && !HasLatchedViolation)) _results[q.requirement_id] = observation;
                 if (breach)
                 {
                     var violations = q.is_global ? _globalViolations : _localViolations;
@@ -411,28 +549,46 @@ namespace HomeCare.Procedures.Actions
                 _lastResultFrame = ticket.CurrentFrameId;
                 UpdateCandidate(ticket.CurrentFrameTime);
             }
-            // An omitted check or a contradictory scope must not consume the window. A
-            // genuine unknown is still an observation, though it cannot certify a rule.
-            if (ticket.Lane == VerificationLane.Temporal && scopeKnown &&
-                ticket.Checks.All(q => incoming.TryGetValue(q.requirement_id, out var item) &&
-                    !string.IsNullOrWhiteSpace(item.reason) &&
-                    (item.status == Unknown || _manual.Contains(q.requirement_id) ||
-                     ticket.Observations[q.requirement_id].status != Unknown)))
-                TemporalThrough = ticket.CurrentFrameTime;
+            DelayPostconditionRecheck(ticket, receivedAt);
+            // An acknowledged gap closes the sampled window without certifying a rule.
+            // A missing check or invalid evidence keeps that window open for retry.
+            if (ticket.Lane == VerificationLane.Temporal)
+            {
+                bool complete = scopeKnown && ticket.Checks.All(q => unassessed.ContainsKey(q.requirement_id) ||
+                    (incoming.TryGetValue(q.requirement_id, out var item) && !string.IsNullOrWhiteSpace(item.reason) &&
+                     (_manual.Contains(q.requirement_id) || ticket.Observations[q.requirement_id].status != null)));
+                if (complete) _lastProcessTime = Math.Max(_lastProcessTime, ticket.CurrentFrameTime);
+                ResolveWindow(ticket, complete);
+            }
             if (ticket.Lane == VerificationLane.Temporal && HasLatchedViolation)
             {
-                // A result still in flight cannot reopen this attempt.
-                Invalidate();
-                Phase = ActionCheckPhase.NeedsCorrection;
+                BlockAttempt();
                 return true;
             }
             if (Phase == ActionCheckPhase.Preconditions) ProgressPreconditions();
             else if (UsesTiming || HasViolationChecks) ProgressAttempt(ticket, cue, unclear, firstExecution);
+            if (ticket.Revision != Revision) _pending.Clear();
+            RetireIfReady();
             return true;
         }
 
-        bool IsCurrent(ActionVerificationTicket t) => t != null &&
-            ReferenceEquals(t, t.Lane == VerificationLane.Temporal ? _temporal : _pending) && Revision == t.Revision && t.AttemptId == AttemptId && t.FrameScope == FrameScope &&
+        void DelayPostconditionRecheck(ActionVerificationTicket ticket, double? receivedAt)
+        {
+            if (!ticket.SeparateProcessEvidence || !receivedAt.HasValue || ticket.CurrentFrameId == null ||
+                double.IsNaN(receivedAt.Value) || double.IsInfinity(receivedAt.Value) ||
+                receivedAt.Value < ticket.CurrentFrameTime ||
+                !ticket.Checks.Any(q => q.category == "postcondition" &&
+                    ticket.Observations.TryGetValue(q.requirement_id, out var outcome) && outcome.status == Unknown)) return;
+            _postconditionResumeAt = receivedAt.Value + PostconditionRecheckDelay;
+            // Earlier state replies were already retired by capture time. Retire the other
+            // state captures from this interval, including an acquisition still in progress.
+            _pending.RemoveWhere(t => t.Lane != VerificationLane.Temporal &&
+                t.Checks.Any(q => q.category == "postcondition") &&
+                (t.CurrentFrameId == null || t.CurrentFrameTime <= receivedAt.Value));
+        }
+
+        public bool IsCurrent(ActionVerificationTicket t) => t != null &&
+            _pending.Contains(t) && Revision == t.Revision && t.AttemptId == AttemptId && t.FrameScope == FrameScope &&
             !Completed && t.ActionId == CurrentAction.action_id && t.Phase == Phase.ToString();
 
         bool ValidFrameReferences(ActionVerificationTicket ticket, ActiveActionCheck check, string[] ids, int usableFrames, int from)
@@ -642,15 +798,22 @@ namespace HomeCare.Procedures.Actions
         public void Fail(ActionVerificationTicket ticket, string reason)
         {
             if (!IsCurrent(ticket)) return;
-            Release(ticket);
-            if (ticket.Lane == VerificationLane.Static) CandidateTime = null;
+            _pending.Remove(ticket);
+            if (ticket.Lane == VerificationLane.Temporal)
+            {
+                ResolveWindow(ticket, false);
+                if (HasLatchedViolation) { BlockAttempt(); return; }
+                if (ticket.CurrentFrameTime < _lastProcessTime) return;
+            }
+            if (ticket.Lane == VerificationLane.Static) CandidateTime = _processCutoffThrough = null;
             _previousFailures.Clear();
             _reviewableCorrections.Clear();
             BreakTimingSequence();
             foreach (var q in ticket.Checks.Where(q => !_manual.Contains(q.requirement_id)))
             {
                 if (RecheckingResult && q.UsesRecentFrames) continue;
-                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id, status = Unknown, reason = reason };
+                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id,
+                    status = ticket.SeparateProcessEvidence && q.IsProcess ? null : Unknown, reason = reason };
             }
         }
 
@@ -685,18 +848,29 @@ namespace HomeCare.Procedures.Actions
             if (!CheckingApplicability) throw new InvalidOperationException("This action is not awaiting applicability.");
             Invalidate(); SetApplicability(applies ? "applies" : NotApplicable, "human_confirmation", "Explicit operator assessment of the source condition.");
         }
+        public bool CanConfirmActionCompletion => CheckingResult && !HasLatchedViolation &&
+            (Procedure.linear_execution || !PendingViolationCheck) && Applicability == "applies" &&
+            RequiresManualConfirmation && !ActionCompletionConfirmed && DependenciesMet();
         public void ConfirmActionCompletion() => ConfirmActionCompletion(0);
         public void ConfirmActionCompletion(double observedAt)
         {
-            if (!CheckingResult || HasLatchedViolation || PendingViolationCheck || Applicability != "applies" ||
-                !CurrentAction.manual_completion_required || !DependenciesMet())
+            if (!CanConfirmActionCompletion)
                 throw new InvalidOperationException("This Action is not ready for manual completion.");
-            Invalidate(); ActionCompletionConfirmed = true; UpdateCandidate(observedAt);
-            Add("action_completion_confirmed", "", Yes, "human_confirmation", "Operator confirmed the Action; no image completion claim was generated.");
+            if (!Procedure.linear_execution) Invalidate();
+            ActionCompletionConfirmed = true;
+            double verificationTime = HasStaticChecks && !double.IsNegativeInfinity(LastResultTime) &&
+                !_posts.Any(q => _manual.Contains(q.requirement_id)) ? LastResultTime : observedAt;
+            UpdateCandidate(verificationTime);
+            RetireIfReady();
+            var items = ManualConfirmationItems;
+            Add("action_completion_confirmed", "", Yes, "human_confirmation", items.Length == 0
+                ? "Operator confirmed the Action; no image completion claim was generated."
+                : "Operator confirmed: " + string.Join(" | ", items));
         }
         void SetApplicability(string value, string source, string reason)
         {
             if (value == Unknown) return;
+            _pending.Clear();
             Applicability = value;
             Add("applicability_confirmed", "", value, source, reason);
             Phase = value == NotApplicable ? ActionCheckPhase.Completion : HasPreconditions ? ActionCheckPhase.Preconditions : MonitoringPhase;
@@ -757,7 +931,7 @@ namespace HomeCare.Procedures.Actions
             Add("procedure_restarted", "", Unknown, "human_confirmation", "A new run was explicitly started.");
             StartAction();
         }
-        public void Invalidate() { Revision++; _pending = _temporal = null; }
+        public void Invalidate() { Revision++; _pending.Clear(); _windows.Clear(); _processCutoffThrough = null; }
         public void RefreshAfterPause()
         {
             Invalidate(); ResetFrameScope(keepResultBoundary: AfterEnd); _reviewableCorrections.Clear();
@@ -790,7 +964,8 @@ namespace HomeCare.Procedures.Actions
         void ResetFrameScope(bool keepResultBoundary = false)
         {
             ResetTimingRecovery();
-            TemporalThrough = double.NegativeInfinity; CandidateTime = null;
+            TemporalThrough = _lastProcessTime = _postconditionResumeAt = double.NegativeInfinity;
+            CandidateTime = _processCutoffThrough = null;
             FrameScope = RunId + "/" + CurrentAction.action_id + "/" + AttemptId + "/" + Guid.NewGuid().ToString("N");
             _previousFailures.Clear();
             if (keepResultBoundary)

@@ -100,8 +100,7 @@ namespace AHC.VR
                  _care.CameraSource.captureViewCameraInEditor && Application.isEditor ? " · EDITOR VIRTUAL CAMERA" : " · HEADSET RGB") +
                 (_care.RuleWindowStatus == null ? "" : "\n" + _care.RuleWindowStatus);
             if (_next != null) _next.interactable = !_care.Paused && session?.CanAdvance == true;
-            if (_completeManually != null) _completeManually.interactable = !_care.Paused && !session.PendingViolationCheck &&
-                !session.ActionCompletionConfirmed && session.DependenciesMet();
+            if (_completeManually != null) _completeManually.interactable = !_care.Paused && session.CanConfirmActionCompletion;
             if (_checkNow != null) _checkNow.interactable = !_care.Paused && !_care.InFlight && !session.HasLatchedViolation &&
                 session.Applicability != ActionRequirementSession.NotApplicable &&
                 (session.CheckingApplicability || session.CurrentChecks.Length > 0);
@@ -111,16 +110,25 @@ namespace AHC.VR
                 item.button.interactable = !_care.Paused && session.CanConfirmRequirement(item.id) &&
                     (!(session.UsesTiming || session.HasViolationChecks) || session.DependenciesMet());
             foreach (var button in _conditionalButtons) button.interactable = !session.HasLatchedViolation;
+            var displayChecks = session.DisplayChecks;
             foreach (var pair in _labels)
             {
                 var result = session.Result(pair.Key);
-                bool waiting = result?.status == ActionRequirementSession.No &&
-                    session.CurrentChecks.Any(q => q.requirement_id == pair.Key && q.IsTiming);
+                var check = displayChecks.FirstOrDefault(q => q.requirement_id == pair.Key);
+                if (check?.IsViolationOnly == true && result?.status == null)
+                {
+                    pair.Value.text = "—";
+                    pair.Value.color = Theme.Muted;
+                    continue;
+                }
+                bool waiting = result?.status == ActionRequirementSession.No && check?.IsTiming == true;
                 string status = result?.status switch
                 {
                     ActionRequirementSession.Observed => "Violation observed",
                     ActionRequirementSession.NotObserved => "Not seen in these views",
-                    _ => waiting ? "waiting" : result?.status ?? "unknown"
+                    _ => waiting ? "waiting" : result?.status ?? (check?.IsProcess == true
+                        ? result == null ? "Awaiting observation" : "No process verdict"
+                        : "unknown")
                 };
                 pair.Value.text = status + (_care.Session.IsHumanConfirmed(pair.Key) ? " · operator confirmed" : "") +
                     (string.IsNullOrEmpty(result?.reason) ? "" : " — " + result.reason);
@@ -238,7 +246,7 @@ namespace AHC.VR
                     var row = Ui.Card(checksParent, q.requirement_id, 0, color, new RectOffset(12, 12, 8, 8), 4, 12);
                     Ui.Text(row.transform, q.category + " · " + q.requirement_id + (q.requires_expert_review ? " · author review required" : ""), 13, Theme.Muted);
                     Ui.Text(row.transform, q.condition, 18, Theme.Text);
-                    _labels[q.requirement_id] = Ui.Text(row.transform, "unknown", 14, Theme.Muted);
+                    _labels[q.requirement_id] = Ui.Text(row.transform, q.IsProcess ? "Awaiting observation" : "unknown", 14, Theme.Muted);
                     _labels[q.requirement_id].richText = false;
                     if (q.IsViolationOnly || s.HasLatchedViolation) continue;
                     string id = q.requirement_id;
@@ -251,10 +259,16 @@ namespace AHC.VR
                 if (!s.DependenciesMet() && s.Applicability != ActionRequirementSession.NotApplicable)
                     Ui.Note(panel.transform, "A graph prerequisite has not been confirmed. The session will not infer it from the goal or a missing observation.", Theme.Amber, Theme.AmberBg);
                 if (s.AfterEnd) _resumeAttempt = Ui.Button(panel.transform, "Still working", false, _care.ResumeAttempt);
-                if (s.CheckingResult && !s.HasLatchedViolation && s.Applicability != ActionRequirementSession.NotApplicable && s.CurrentAction.manual_completion_required)
+                if (s.CheckingResult && !s.HasLatchedViolation && s.Applicability != ActionRequirementSession.NotApplicable && s.RequiresManualConfirmation)
                 {
-                    Ui.Note(panel.transform, "No reliable completion claim can be judged from one image. Perform the instruction, then explicitly confirm completion. This is recorded as human confirmation.", Theme.Amber, Theme.AmberBg);
-                    _completeManually = Ui.Button(panel.transform, "Confirm Action completed", false, _care.ConfirmActionCompletion);
+                    var items = s.ManualConfirmationItems;
+                    string note = items.Length == 0
+                        ? "No reliable completion claim can be judged from one image. Perform the instruction, then explicitly confirm completion."
+                        : "Confirm these items yourself:\n" + string.Join("\n", items.Select(item => "• " + item));
+                    var confirmation = Ui.Note(panel.transform, note, Theme.Amber, Theme.AmberBg);
+                    confirmation.GetComponentInChildren<TextMeshProUGUI>().richText = false;
+                    _completeManually = Ui.Button(panel.transform, s.HasStaticChecks ? "Confirm manual checks" : "Confirm Action completed",
+                        false, _care.ConfirmActionCompletion);
                 }
                 var controls = Ui.Row(panel.transform, "Controls", 10);
                 if (!notApplicable && !s.HasLatchedViolation)

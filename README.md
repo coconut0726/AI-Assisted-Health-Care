@@ -1,4 +1,4 @@
-# Home Care Requirements Prototype
+t# Home Care Requirements Prototype
 
 This project explores an AI-assisted augmented reality system for home healthcare procedure guidance and verification. The system converts urse-provided instructions into structured procedural requirements, provides step-by-step AR guidance, and evaluates user execution.
 
@@ -9,14 +9,8 @@ The main workflow is **VRGuidanceDemo + Quest Link + local Qwen/API**. Follow st
 ### 1. Connect the local VLM or API
 
 1. Open **AHC → VLM Backend** in Unity.
-2. Select **Qwen3-VL-4B-Instruct**, **Qwen3.5-4B**, **Molmo2-4B**, or **Gemini** (enter your model ID and API key), then click **Apply & Start**.
+2. Select **Qwen** (`qwen3-vl:4b-instruct`) / select **Gemini** (enter your model ID and API key) and click **Apply & Start**.
 3. Wait for **Applied** and confirm **Running** shows `ollama / qwen3-vl:4b-instruct`. Unity is now connected to the local model.
-
-**Additional local models.** Qwen3.5 uses Ollama's `qwen3.5:4b`, the vision-capable post-trained [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B) model (the official name has no `VL` or `Instruct` suffix). Molmo2 uses [allenai/Molmo2-4B](https://huggingface.co/allenai/Molmo2-4B) through Transformers. **Running** shows the selected provider and exact model ID. All scene bridge requests and Editor tools using **ProjectBackend** follow this choice. V3's **Local Only** accepts both Ollama and Molmo2 and continues to reject Gemini.
-
-**Automatic preparation.** **Apply & Start** or `Start-LocalVlm.cmd` downloads missing dependencies and weights on the computer running the backend; no manual model download is needed. Existing caches are reused. Qwen models use the active Ollama model store (the bundled service uses `LocalVlm/models`). Molmo2 uses project-local Python packages under `LocalVlm/runtime/molmo2/` and the Hugging Face cache under `LocalVlm/huggingface/`, all git-ignored. Molmo2 first-use preparation requires access to PyPI, `download.pytorch.org`, and `huggingface.co`; it uses the official model's custom Transformers code. The image/text adapter preserves sampled-frame labels and order, requests JSON, and rejects invalid or schema-incompatible output. Raw video uploads remain unsupported by this bridge. The model weights are larger than the quantized Ollama Qwen models; GPU mode uses automatic device placement/offloading, and **Use CPU** remains available.
-
-For command-line overrides, use `Start-LocalVlm.cmd -Provider ollama -Model qwen3.5:4b` or `Start-LocalVlm.cmd -Provider molmo2 -Model allenai/Molmo2-4B`. The override applies to that launch; save the selection in the Editor to make it the project default. `-CheckOnly` checks existing dependencies/cache without downloading or running inference. The normal startup performs a real image/JSON inference readiness check. To run offline adapter/router tests without downloading weights, use `LocalVlm/runtime/python/python.exe -m unittest discover -s Tools -p "test_*backend.py"` and `LocalVlm/runtime/python/python.exe -m unittest discover -s Tools -p "test_*bridge.py"`.
 
 ### 2. Connect the headset through Quest Link
 
@@ -31,157 +25,18 @@ Start a working Quest Link session on the same PC. Use OpenXR for the real heads
 
 # V3: Periodical Sampling with LocalVLM (`VRGuidanceDemo_V3.unity`)
 
-V3 opens the bundled **Burn Care (6)** simulation. It works without a care-plan account or a published plan.
+V3 adds **periodical sampling** and **Action-level verification**.
 
-1. Start the PC bridge in **AHC → VLM Backend**. Select **Qwen** and click **Apply & Start**.
-2. Prepare the nine simulation props shown on the start panel. Open **AHC → Open V3 Demo**, point the headset at the table and press **Play**. The default setup uses headset RGB and local inference. In the Editor, **After Step Camera → Editor Test Image** can supply a still image for an interface check.
-3. Review the startup scan. **Look again** or **F** takes a fresh picture. **Begin** or **A** starts the six steps. Starting during a scan cancels it and dismisses the markers. Check the props yourself if any are unconfirmed or the scan is unavailable.
-4. Show the result of each step and use **Next Action** when the visible checks pass. **Restart procedure** returns to preparation.
+1. In **AHC → VLM Backend**, select **Qwen**/**Gemini** and click **Apply & Start**.
+2. Open **AHC → Open V3 Demo**, or `Assets/_Project/Scenes/VRGuidanceDemo_V3.unity`, then Play and **Begin**.
+3. V3 checks preconditions when present, then schedules completion checks and any configured process checks separately. The default request targets are **1 second** for a full image and **2 seconds** for a hand-crop window.
+4. V3 defaults to **Auto advance** after the required checks pass. Turn it off to use **Next Action** manually.
 
-**What the demo checks**
-
-`burn_care_action_requirements.json` preserves the six steps, eight visible outcome checks and closing reminder from `burn_care_procedure.json`. Each step has one Action. This case uses the static lane only. The copied VQA questions await human review. The default **Condition** mode runs immediately. The previous **Burn (actions)**, wound and tabletop examples remain selectable. Use **Cloud plan** to load a remote plan explicitly. The saved V3 scene disables automatic cloud loading.
-
-**Supply scan**
-
-On loading a plan or starting a new run, V3 deduplicates the named tools and materials across all Actions. Each scan uses one full image and its depth samples. The nine Burn Care props take three sequential requests of four, four and one. The scan uses the selected bridge under the same **Local Only** setting as verification. The markers describe positions at capture time and can be inaccurate. A missing match means unconfirmed. A match never satisfies an Action.
-
-V3 issues no per-Action item searches or bounding-box requests. Authored preconditions and conditional triggers still use a single current image when present. Other plans can also use process checks, manual confirmations and violation handling. **Next Action** requires applicable prerequisites and the relevant checks. A witnessed violation blocks progression.
-
-**Asynchronous V3 verification**
-
-| Lane | Input | Target cadence | If the previous call is still running |
-|---|---|---|---|
-| Static | One new RGB image for all postconditions | 1 s | Capture the latest view when free. A request running from 1 s to 4 s is followed by a new view at 4 s. |
-| Temporal | Up to four chronological hand crops for execution rules and approved visible violations | Sample every 0.5 s, submit every 2 s | Continue sampling. Select up to four evenly spaced new views including the oldest and newest available in the last five seconds. |
-
-Each lane has one slot and may finish first. The headset disables an unused lane. **Verification Interval**, **ROI Sample Interval** and **Temporal Query Interval** set targets, not guaranteed throughput. An accepted result waits for pending process checks through its capture time. A short final window can run early. A five-second-old automatic result needs a fresh view. Pause, retry and action changes revoke both pending requests. Sampling gaps and omitted answers never prove compliance.
-
-The temporal lane projects tracked joints into camera coordinates, pads each visible hand and combines the two regions into one crop. It expands immediately and contracts gradually. The default longest edge is 384 pixels. A single visible hand is identified in the request. No valid crop means no process image and no scene-image fallback. Keep the target and hands in view. Use the headset camera for real tracking. An Editor still photo has no matching hand poses.
-
-**Local inference and the RTX 4080 probe**
-
-Apply & Start uses bridge version 3. Project-launched Ollama defaults to two parallel slots unless the parent environment sets `OLLAMA_NUM_PARALLEL`. Restart an older Ollama service with that setting to change its slots. The bridge accepts one static and one temporal call at a time. Molmo2 serializes generation on its shared Transformers model. Unlabelled requests and model changes remain exclusive.
-
-With a local model selected, run this from the project root using a full image and four chronological JPEG crops of a simulated task. Substitute your file paths.
-
-~~~powershell
-python Tools/benchmark_dual_query.py --full scene.jpg --roi r1.jpg r2.jpg r3.jpg r4.jpg --rounds 5 --seconds 20
-~~~
-
-The tool talks to the local bridge on port 8765 by default, refuses cloud routes and prints JSON. It warms up the model, then measures each lane separately, a combined prompt, simultaneous pairs and independent 1 s / 2 s schedules. Compare per-lane mean and p95 latency, successful calls and sampled whole-GPU memory. Repeated inputs may benefit from caching. This probes throughput and transport, not clinical accuracy or live headset performance.
-
-**Nurse-reviewed error assistance**
-
-New Action generation drafts `error_assistance` alongside each visual check. Open **Questions & guidance** in the nurse app, or edit the check in Unity. Verify the possible error, correction and supporting quote. Choose `correct_and_recheck`, `retry_action` or `human_confirmation`. Missing support leaves the correction empty and unapproved. Only a human may approve it. A change to the underlying claim clears both approvals. Question and correction edits each reset their own approval. These drafts stay in the plan. They do not change headset assistance, trigger a recovery or become evidence in a verification request.
-
-**Detected error-criteria violations.** An error criterion defines an execution rule, checked as a positive `compliance_condition` (for example, "The red block is on the blue pad"). If the VLM returns `not_satisfied` for that rule, the application records a `rule_violation` event and blocks progression. A later compliant image does not erase this earlier violation. Choose **Retry Action** to start a new attempt of the current Action. Its local violation block and current check results are reset.
-
-**Conditional Actions.** The preparation request uses phase `Preconditions`. An unmet authored readiness condition keeps the Action open. The start-screen inventory never blocks progression. Only an explicitly false conditional trigger permits a skip. If insufficient evidence leaves the trigger unknown, the system waits for another view or an operator decision.
-
-**Automatic skipping is optional.** In the `ActionGuidanceSession` Inspector, **Auto Skip Not Applicable** is **off by default**, so a `not_applicable` decision waits for the user to select **Skip Action**. Enable it to advance automatically after that decision, while the app is running and unpaused and the session permits progression. 
-
-**Verification scope.** The program supplies the current Action. Only a fresh full image may verify a postcondition. Actions without an image postcondition require **Confirm Action completed** before **Next Action**. A pending result alone does not establish an execution error.
-
-V3 also adds a nurse review feature.
+V3 also adds a nurse review feature. New generation first produces an ordered Action list, then drafts `pre`, `post`, `execution_rules`, and `manual_confirmations` for each Action. The preparation request still separates applicability from readiness. Execution rules in new drafts are visible violation-only checks. The authoring tool saves them in the existing plan format for compatibility. Newly generated plans follow the saved order and still allow the current Action to be skipped when it explicitly does not apply.
 
 1. **Generate and upload.** In **AHC → Requirement Generation**, generate the plan and choose **Save & publish to server…**. Check the server version, then publish. For an existing JSON, use **AHC → Cloud Plan → Publish JSON…**.
 2. **Nurse reviews.** Refresh the phone plan. Requirements appear under **Before**, **Done when**, **Watch out**, and **Safety Rules**. Edit as needed and choose **Save & sync** to save a new server version.
 3. **Load the reviewed version.** Open V3, select **Cloud plan** before **Begin**, and confirm **Cloud plan vN** matches the nurse's saved version. If loading fails, V3 can use an offline copy or the assigned local JSON; check the source label before starting.
-
-**Visual questions in V3**
-
-**Generate Action requirements and criteria** drafts a yes/no question alongside each visual check in the existing generation requests. For a plan you already reviewed, use **Generate missing VQA questions** in **AHC → Requirement Generation**. This fills empty question fields in a copy, keeps existing questions and approvals, and leaves the current plan intact if a batch fails. Review the draft and save when ready.
-
-| Check | Meaning of Yes | Example question |
-|---|---|---|
-| Precondition or postcondition | The state is visible in the current image | Is the blue pad on the tray? |
-| Initiation or end | The ordered change is visible | Does the hand go from guiding the strap to releasing it? |
-| Local or shared execution rule | The rule is followed during visible work | Is the red block on the pad while the strap is being wrapped? |
-| Visible violation only | The wrong event is observed | Is the person wrapping a different strap around the block? |
-
-In Unity, edit the question beneath the check. In the nurse app, open the patient's **Questions & guidance** to review the claim, source and meaning of Yes. Check one observable claim per question, including any quantity, exception or spatial qualifier. The format check only verifies a single question ending in `?` or `？`. A reviewer checks the meaning. Editing the wording or the underlying check resets its question approval. Human confirmation notes have no visual question.
-
-The optional `vqa_question` and `vqa_reviewed` fields belong to each check. Generated questions start pending. Reviewing a question leaves the underlying expert review, timing approval and violation detection settings unchanged. A question-only edit does not flag the patient's step as changed.
-
-**Choosing the V3 verification prompt**
-
-Select **Condition** or **Atomic VQA** on the headset before **Begin**. Set the initial selection in the Unity Inspector under **Action Guidance Session → Verification Mode**. The selection stays fixed for the run. Use **Restart procedure** to return to the selection screen.
-
-- **Condition** is the default. It uses the existing verification prompt and original checks.
-- **Atomic VQA** substitutes the reviewed question for each eligible check in the request. Missing or unreviewed questions fall back individually to the original wording. Applicability and timing recovery probes retain their existing wording. If no active check has a reviewed question, the entire verification prompt stays unchanged.
-
-Both modes use the same lane scheduling, frame selection, evidence review, `frame_ids`, `reason` and response schema. A Yes to a compliance question maps to `satisfied`. A Yes to a violation-only question maps to `observed` and can block the attempt. The panel and correction guidance continue to show the plan's original wording.
-
-The headset shows the number of questions used by the latest Atomic VQA check. In the JSON report, each accepted verification window records `verification_mode`, `vqa_ids`, `condition_ids`, `observed_statuses`, provider, model and `bridge_round_trip_ms`. The duration covers the request to the bridge through receipt of its response, including transport. Compare the actual ID lists when evaluating mixed runs.
-
-**Legacy plans with reviewed attempt timing**
-
-New generation omits start and end conditions. Existing reviewed cues select the original timing workflow for that Action. Removing both cues enables the two independent lanes. The following timing and post-end correction rules apply only to those older plans.
-
-Unity and the nurse app can review two optional visual changes for each Action. Under **Attempt timing**, describe the same interaction in an earlier view and a later view. Include either change, both, or neither.
-
-| Condition | Earlier view | Later view |
-|---|---|---|
-| Initiation | The user holds the strap beside the block. | The user draws the strap around the first edge. |
-| End | The hands guide the strap around the block. | The hands release the visible strap and withdraw. |
-
-An attempt may stop before the strap is wrapped. Keep the result in **Done when**. Omit a timing cue when a pause, an occlusion or a change of grip would look the same. The optional `attempt_conditions` array stores one entry per kind (`initiation` or `end`), with `earlier`, `later`, the source quote and the human review flag. Only entries with `reviewed: true` affect the headset. Editing either view resets its flag. Regenerating requirements on an existing graph preserves its timing entries.
-
-| Reviewed cues | What the headset checks after preparation |
-|---|---|
-| Neither | Independent result and hand-crop requests run when their corresponding checks exist. |
-| Initiation only | `Ready` watches for initiation. `InProgress` then checks the result and execution rules together. |
-| End only | `InProgress` watches for an end and checks execution rules. It makes no claim about when the attempt began. |
-| Both | `Ready` watches for initiation. `InProgress` then checks the end and execution rules together. |
-
-A directly observed transition needs two distinct frame IDs in capture order from the same window. Two successive explicit `unknown` answers on fresh multi-frame windows widen the next verification request. The headset uses the same image budget and polling interval. A clear `not_satisfied` restores the ordinary checks. An omitted verdict or failed request breaks the count.
-
-- **Start unclear.** While still in `Ready`, check execution rules and reviewed wrong events alongside initiation. Two views showing active manipulation, or a witnessed end that includes manipulation, can establish execution. The report records `initiation_missed`. A directly witnessed wrong event can block even when the start is unclear.
-- **End unclear.** Continue execution monitoring and preview the current result. Once execution is established, two successive fresh views clearly showing the reviewed disengaged state can trigger `end_inferred`. An end-only plan needs evidence of active manipulation before those two views count. An occluded or missing hand cannot establish disengagement.
-
-Both recovery events preserve the missed transition as `unknown`. A preview, elapsed time or an uncertain answer cannot complete an Action. If the camera misses a transition, select **I started** or **I stopped**. These controls record a human timing observation. The result, dependencies and applicable rules still need confirmation.
-
-With a reviewed end cue, `AttemptEnded` checks the result in a fresh view. The session retains execution rules from the attempt. If a rule remains unclear, confirm it only if you witnessed it, or retry. Select **Still working** to undo a premature end and resume the same attempt with fresh observations. **Retry Action** starts a separate attempt. The report associates events and observation windows with `attempt_id`.
-
-**Error assistance and rechecking in V3**
-
-After a confirmed or inferred end, two consecutive fresh observations contradicting the same postcondition trigger `NeedsCorrection`. Unclear evidence or a failed request interrupts the count. Without a reviewed end, a pending result stays visible as work in progress. An observed execution violation can block an attempt in either case.
-
-The headset highlights each affected requirement and shows the highest-priority item with the earlier observation. The expected state comes from the plan. The system does not generate new care instructions.
-
-| Situation | What happens next |
-|---|---|
-| A result needs correction | Show the result again. Automatic polling continues, or select **Recheck**. Each request checks the highlighted items first and all other results from the same fresh image. |
-| A fresh recheck explicitly returns `unknown` | The issue stays open. Show a clearer view or use **Confirm myself** only if you can verify the result. A failed request, missing answer or repeated contradiction cannot enable this override. |
-| Several results need correction | Each verified item leaves the highlighted list. All current results and required execution rules must pass before **Next Action** becomes available. |
-| The attempt was still in progress | Select **Still working** to resume observation of the same attempt. This discards result approvals and records the resumption. |
-| An execution violation is observed | The headset stops checking the blocked attempt and shows the rule or wrong event. **Retry Action** starts a new local attempt. A procedure-wide block persists until **Restart procedure** starts a new run. |
-
-When process checks exist, a correction request also includes recent images from a separate correction window. These can reveal an additional violation. They cannot certify an earlier, unclear execution rule. The headset keeps one verification request per poll. No earlier verdict or explanation is sent to the model as evidence.
-
-The JSON report stores open items in `active_assistance`, prioritized IDs and observations in `verification_windows`, and a `correction_needed` event for each repeated mismatch with both frame IDs. Each `result_corrected` event identifies the item and records either the new visual evidence or explicit human confirmation. A corrected result never erases a recorded process violation.
-
-**Process review and violation detection in V3**
-
-When generating Action requirements, review the optional `process_reviews` list in Unity or open the Action in the nurse app. Each item quotes the original instruction or a supplied nurse note.
-
-| Review mode | What to look for |
-|---|---|
-| Visible violation only (`violation_only`) | A visible event can show a breach. Seeing no breach in sampled images cannot establish full compliance. |
-| Needs human confirmation (`manual_confirmation`) | A person must assess a detail the camera cannot reliably establish. |
-
-Approving a `violation_only` item enables detection when the headset loads that plan. Editing its wording or classification resets approval. Unreviewed entries and `manual_confirmation` notes stay out of verification. The existing `manual_completion_required` flag still controls operator completion.
-
-The headset includes reviewed events in the existing verification request during execution and while recovering an unclear start. Without a reviewed initiation, monitoring starts after preparation. A recognized end limits evidence to the attempt. The model returns a separate `violation_observations` list. The session checks the explanation, cited frames and attempt scope.
-
-| Observation | Effect |
-|---|---|
-| `observed` | Record a local violation with its supporting frame IDs, block Next and require **Retry Action**. A later normal image cannot erase it. |
-| `not_observed` | The event was absent from the cited views. The interval between samples remains unverified. |
-| `unknown` | The evidence was unclear or missing. Keep the observation unresolved. |
-
-Neither `not_observed` nor `unknown` confirms compliance or independently blocks progression. Required result checks, execution rules and dependencies still apply. The session waits for pending violation observations before accepting Next or operator confirmation. Verification windows in the session report retain the observations by attempt. Older plans load without this list. Generating requirements again replaces draft reviews.
 
 # V2: Hands-only care guidance (`VRGuidanceDemo_V2.unity`)
 
@@ -230,7 +85,7 @@ Run `pwsh -NoProfile -File Tools/Test-RequirementsPrototype.ps1` for the require
 
 **Voice (Meta Voice SDK + Wit.ai, free).** The guide reads its lines aloud, and you can talk to it: press **V** (Editor), click the left thumbstick, or press **Talk**, then say one sentence: "next" / "check", "find the scissors", "repeat", "skip", or "home". Setup: create a Wit.ai app (English), paste its Server Access Token in **Meta → Voice SDK → Get Started**, then run **AHC → Set Up Voice (Meta Voice SDK)**. `ProjectSettings/wit.config` holds that token and is git-ignored. Do not commit it.
 
-This legacy demo uses exclusive bridge requests. The app waits for it (up to 60 s) instead of failing. In the Editor, turn off the console's **Error Pause**: a Pipeline/CLI timeout logs an error, and Error Pause then freezes Play mode. Screenshots of an Editor run are in `Reports/full_demo/`.
+The PC bridge handles one request at a time. The app waits for it (up to 60 s) instead of failing. In the Editor, turn off the console's **Error Pause**: a Pipeline/CLI timeout logs an error, and Error Pause then freezes Play mode. Screenshots of an Editor run are in `Reports/full_demo/`.
 
 ## Real-object detection (Find items)
 

@@ -79,7 +79,7 @@ namespace HomeCare.Authoring
                 EditorGUILayout.EndHorizontal();
                 if (instructionLoaded) GUIUtility.ExitGUI();
 #endif
-                if (GUILayout.Button("1. Generate Steps and atomic Actions", GUILayout.Height(28))) GenerateGraph();
+                if (GUILayout.Button("1. Generate an ordered Action sequence", GUILayout.Height(28))) GenerateGraph();
                 using (new EditorGUI.DisabledScope(_procedure == null))
                     if (GUILayout.Button("2. Generate Action requirements and criteria", GUILayout.Height(28))) GenerateRequirements();
                 EditorGUILayout.LabelField("Generating requirements replaces the current rubric. Use the form below for manual changes.", EditorStyles.wordWrappedMiniLabel);
@@ -158,10 +158,21 @@ namespace HomeCare.Authoring
             if (action.attempt_conditions.Length != 0) DrawAttemptConditions(action);
             DrawConditions(action, false);
             EditorGUILayout.LabelField(action.manual_completion_required ? "Completion: user confirms this Action (no image postconditions)." : "Completion: image postconditions must pass.", EditorStyles.wordWrappedMiniLabel);
-            DrawErrors(action, false);
+            if (!action.manual_completion_required && action.postconditions.Length > 0)
+            {
+                bool reviewed = action.HasReviewedCompletionBoundary();
+                bool next = EditorGUILayout.ToggleLeft("Passing the completion checks marks the end of this action", reviewed);
+                if (next != reviewed) { RecordEdit(); action.ReviewCompletionBoundary(next); Edited(); }
+                EditorGUILayout.LabelField("Enable only if all passing completion checks establish that the relevant interaction has ended.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
             DrawProcessReviews(action);
-            _showShared = EditorGUILayout.Foldout(_showShared, "Shared rules (" + _procedure.procedure_error_criteria.Length + ")", true);
-            if (_showShared) DrawErrors(action, true);
+            if (!_procedure.linear_execution)
+            {
+                DrawErrors(action, false);
+                _showShared = EditorGUILayout.Foldout(_showShared, "Shared rules (" + _procedure.procedure_error_criteria.Length + ")", true);
+                if (_showShared) DrawErrors(action, true);
+            }
         }
         void DrawAttemptConditions(ProcedureAction action)
         {
@@ -210,7 +221,8 @@ namespace HomeCare.Authoring
         {
             EditorGUILayout.Space(7);
             int pending = action.process_reviews.Count(r => !r.reviewed);
-            EditorGUILayout.LabelField($"Process review ({pending} pending)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(_procedure.linear_execution ? "Execution rules and manual confirmations" :
+                $"Process review ({pending} pending)", EditorStyles.boldLabel);
             EditorGUILayout.LabelField("Reviewed visible violations enable headset alerts and block progression when observed. Human confirmation notes stay in the plan.", EditorStyles.wordWrappedMiniLabel);
             foreach (var item in action.process_reviews)
             {

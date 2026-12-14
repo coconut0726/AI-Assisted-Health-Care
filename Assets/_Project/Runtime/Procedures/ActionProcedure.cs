@@ -6,6 +6,8 @@ namespace HomeCare.Procedures.Actions
     [Serializable] public sealed class ActionProcedure
     {
         public string schema_version = "action_requirements_v1";
+        public bool linear_execution;
+        public bool ShouldSerializelinear_execution() => linear_execution;
         public string procedure_title;
         public string task_goal;
         // Optional closing text from an imported step-based demo. Never a verification claim.
@@ -39,6 +41,24 @@ namespace HomeCare.Procedures.Actions
         public string[] associated_constraints = Array.Empty<string>();
         // No usable image postcondition: an explicit operator completion is required instead.
         public bool manual_completion_required;
+        // Tied to the reviewed wording. Editing the action or any postcondition revokes the review.
+        public string completion_boundary_review;
+        public bool ShouldSerializecompletion_boundary_review() => HasReviewedCompletionBoundary();
+        public bool HasReviewedCompletionBoundary() => !manual_completion_required && postconditions?.Length > 0 &&
+            !string.IsNullOrEmpty(completion_boundary_review) && completion_boundary_review == CompletionBoundarySignature();
+        public void ReviewCompletionBoundary(bool approved) =>
+            completion_boundary_review = approved ? CompletionBoundarySignature() : null;
+
+        string CompletionBoundarySignature()
+        {
+            var fields = Newtonsoft.Json.JsonConvert.SerializeObject(new {
+                instruction, applicability_condition,
+                conditions = Array.ConvertAll(postconditions, q => new { q.requirement_id, q.condition, q.vqa_question, q.vqa_reviewed })
+            });
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(fields)));
+        }
+
         public ActionRequirement[] preconditions = Array.Empty<ActionRequirement>();
         public ActionRequirement[] postconditions = Array.Empty<ActionRequirement>();
         public ActionErrorCriterion[] error_criteria = Array.Empty<ActionErrorCriterion>();
@@ -120,6 +140,7 @@ namespace HomeCare.Procedures.Actions
         [Newtonsoft.Json.JsonIgnore] public bool IsTiming => category == AttemptCondition.Initiation || category == AttemptCondition.End;
         [Newtonsoft.Json.JsonIgnore] public bool IsRecoveryProbe => category == Activity || category == Released;
         [Newtonsoft.Json.JsonIgnore] public bool IsViolationOnly => category == ProcessReview.ViolationOnly;
+        [Newtonsoft.Json.JsonIgnore] public bool IsProcess => category == "error_compliance" || IsViolationOnly;
         [Newtonsoft.Json.JsonIgnore] public bool UsesRecentFrames => observation_scope == "recent_action_frames";
     }
 
@@ -136,8 +157,14 @@ namespace HomeCare.Procedures.Actions
         public ActionCheckResult[] results;
         // An event observation is never a positive compliance verdict.
         public ActionCheckResult[] violation_observations = Array.Empty<ActionCheckResult>();
+        public UnassessedProcessCheck[] unassessed_process_checks = Array.Empty<UnassessedProcessCheck>();
         public ActionSupplyBox[] supply_boxes = Array.Empty<ActionSupplyBox>();
         [Newtonsoft.Json.JsonIgnore] public string provider, model;
+    }
+
+    [Serializable] public sealed class UnassessedProcessCheck
+    {
+        public string requirement_id, reason;
     }
 
     [Serializable] public sealed class ActionSupplyBox
@@ -158,6 +185,7 @@ namespace HomeCare.Procedures.Actions
     {
         public string RequestId, StepId, ActionId, AttemptId, FrameScope, Phase;
         public VerificationLane Lane { get; internal set; }
+        internal bool SeparateProcessEvidence;
         public ActionVerificationMode PromptMode { get; internal set; }
         // Only active, reviewed questions are selected. The UI and state machine keep the original checks.
         internal readonly System.Collections.Generic.Dictionary<string, string> Questions = new();

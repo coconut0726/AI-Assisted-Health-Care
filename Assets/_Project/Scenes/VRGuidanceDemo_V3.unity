@@ -4210,6 +4210,7 @@ MonoBehaviour:
   scanSuppliesOnOpen: 1
   autoVerify: 1
   verificationInterval: 1
+  autoAdvance: 1
   lineMaterial: {fileID: 2100000, guid: 97dc6cefbbc1c7249984056912dd963b, type: 2}
 --- !u!114 &1835049245
 MonoBehaviour:

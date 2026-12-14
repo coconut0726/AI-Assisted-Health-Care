@@ -23,6 +23,8 @@ namespace HomeCare.Procedures.Actions
                 ticket.AttemptId != session.AttemptId || ticket.FrameScope != session.FrameScope)
                 throw new ArgumentException("The capture belongs to an obsolete action or phase.");
             bool temporal = ticket.Lane == VerificationLane.Temporal;
+            if (ticket.Checks.Any(q => q.category == "postcondition") && !session.CanCapturePostconditions(current.CapturedAtRealtime))
+                throw new ArgumentException("Wait for a new frame after the postcondition recheck interval.");
             var a = session.CurrentAction;
             ValidateFrame(current);
             if (current.ScopeId == null || !current.ScopeId.StartsWith(session.RunId + "/" + ticket.ActionId + "/", StringComparison.Ordinal) ||
@@ -61,6 +63,9 @@ namespace HomeCare.Procedures.Actions
                 !ticket.RecentFrameIds.SequenceEqual(window.Select(f => f.FrameId)) ||
                 !ticket.RecentFrameTimes.SequenceEqual(window.Select(f => f.CapturedAtRealtime))))
                 throw new ArgumentException("The request's image context was already bound.");
+            if (temporal && session.CompletionCutoff is double cutoff && window[0].CapturedAtRealtime > cutoff)
+                throw new ArgumentException("The entire hand window is after the reviewed completion boundary.");
+            if (temporal) session.ReserveWindow(ticket, window);
             ticket.CurrentFrameId = current.FrameId; ticket.CurrentFrameTime = current.CapturedAtRealtime;
             ticket.RecentFrameIds = window.Select(f => f.FrameId).ToArray();
             ticket.RecentFrameTimes = window.Select(f => f.CapturedAtRealtime).ToArray();
@@ -123,6 +128,7 @@ namespace HomeCare.Procedures.Actions
             if (supplies.Length > 0) instructions += "\n" + RequirementsPrompts.LegacySupplyLocalization;
             if (ticket.TimingRecovery) instructions += RequirementsPrompts.TimingRecovery;
             if (session.RecheckingResult) instructions += RequirementsPrompts.VerifyCorrection;
+            if (ticket.SeparateProcessEvidence && ticket.Checks.Any(q => q.IsProcess)) instructions += RequirementsPrompts.SeparateProcessEvidence;
             return new JObject
             {
                 ["model"] = model, ["store"] = false,

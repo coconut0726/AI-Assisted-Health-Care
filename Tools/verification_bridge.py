@@ -28,6 +28,13 @@ ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 CONFIG_PATH = Path(__file__).with_name("local-vlm.json")
 LOCAL_PROVIDERS = ("ollama", "molmo2")
+FLASH_LITE = "gemini-3.5-flash-lite"
+
+
+def lane_limits(route):
+    if route["provider"] == "gemini" and route["model"] == FLASH_LITE:
+        return {"static": 3, "temporal": 2}
+    return {"static": 1, "temporal": 1}
 
 
 def selected_model(config, provider=None):
@@ -149,7 +156,7 @@ def make_ollama_forward(config, open_url=urllib.request.urlopen):
 
 def forward_to_gemini(body, api_key):
     request = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
-        "Content-Type": "application/json", "x-goog-api-key": api_key,
+        "Content-Type": "application/json", "x-goog-api-key": api_key, "Api-Revision": "2026-05-20",
     })
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
@@ -220,23 +227,27 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
     # Unlabelled clients and management operations remain exclusive. Admission, provider
     # changes and shutdown are mutually exclusive even when two workers finish out of order.
     gate = threading.Lock()
-    active = set()
+    active = {}
     stopping = threading.Event()
 
     def reserve(lane):
         with gate:
-            if stopping.is_set() or lane in active or "exclusive" in active or (lane == "exclusive" and active):
+            if stopping.is_set() or "exclusive" in active or (lane == "exclusive" and active):
                 return False
-            active.add(lane)
+            if lane != "exclusive" and active.get(lane, 0) >= lane_limits(route_snapshot())[lane]:
+                return False
+            active[lane] = active.get(lane, 0) + 1
             return True
 
     def release(lane):
         with gate:
-            active.remove(lane)
+            active[lane] -= 1
+            if active[lane] == 0:
+                del active[lane]
 
     def active_lanes():
         with gate:
-            return sorted(active)
+            return dict(active)
 
     def route_snapshot():
         return backend.snapshot() if backend else {"provider": provider, "model": model, "api_key": api_key}
@@ -267,11 +278,11 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
                 route = route_snapshot()
                 lanes = active_lanes()
                 self.reply(200, {"ok": True, "provider": route["provider"], "model": route["model"],
-                                 "bridge_version": 3,
+                                 "bridge_version": 4, "lane_limits": lane_limits(route), "active_counts": lanes,
                                  "cpu_only": route["provider"] in LOCAL_PROVIDERS and route.get("config", {}).get("num_gpu") == 0,
                                  "key_configured": bool(route["api_key"]) if route["provider"] == "gemini" else False,
                                  "gemini_key_configured": bool(route["api_key"]), "busy": bool(lanes),
-                                 "verification_lanes": ["static", "temporal"], "active_lanes": lanes,
+                                 "verification_lanes": ["static", "temporal"], "active_lanes": sorted(lanes),
                                  "serialized_generation": route["provider"] == "molmo2",
                                  "instance_id": instance_id, "managed": bool(control_token and backend)})
             else:
@@ -336,6 +347,9 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
             except (ProviderResponseError, MolmoBackendError) as error:
                 self.reply(502, {"error": str(error)})
             except urllib.error.HTTPError as error:
+                if request_provider == "gemini" and error.code == 401:
+                    self.reply(401, {"error": "Gemini rejected the API key. Replace it in AHC > VLM Backend and apply again."})
+                    return
                 failure = {"error": request_provider + " rejected the request", "provider_status": error.code}
                 if request_provider == "ollama":
                     try:

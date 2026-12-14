@@ -299,28 +299,51 @@ namespace HomeCare.Authoring
                 (string)oneActionSchema["properties"]["action_updates"]["items"]["properties"]["action_id"]["enum"][0] == "A1", "generation schema pins the selected Action");
             var sharedSchema = JObject.Parse(ActionProcedureJson.EnrichmentSchemaFor(Array.Empty<string>(), true));
             check((int)sharedSchema["properties"]["action_updates"]["maxItems"] == 0, "shared-rule schema cannot rewrite Actions");
+            authored.steps.SelectMany(s => s.actions).Last().applicability_condition = "The source condition applies.";
             Func<string, string, string, Task<string>> client = (prompt, inputJson, schema) =>
             {
-                calls++; var input = JObject.Parse(inputJson);
+                calls++;
+                var input = JObject.Parse(inputJson);
                 if (prompt == RequirementsPrompts.DecomposeActions)
-                    return Task.FromResult(ActionProcedureJson.TaskGraph(authored).ToString());
-                check(prompt == RequirementsPrompts.GenerateActionRequirements, "uses second-stage prompt");
-                check(input["task_graph"]["steps"][0]["actions"][0]["preconditions"] == null, "generation context excludes the previous rubric");
-                var ids = (JArray)input["requested_action_ids"];
-                var updates = new JArray();
-                if (ids.Count != 0)
                 {
-                    var a = authored.steps.SelectMany(s => s.actions).First(x => x.action_id == (string)ids[0]);
-                    updates.Add(WithQuestions(JObject.FromObject(new { action_id = a.action_id, manual_completion_required = a.manual_completion_required, preconditions = a.preconditions,
-                        postconditions = a.postconditions, error_criteria = a.error_criteria, attempt_conditions = new JArray(),
-                        process_reviews = new JArray(), review_notes = new[] { "Image scope reviewed." } })));
+                    check(!schema.Contains("dependencies"), "decomposition uses an ordered sequence without dependency fields");
+                    return Task.FromResult(ActionProcedureJson.TaskGraph(authored).ToString());
                 }
-                return Task.FromResult(new JObject { ["action_updates"] = updates, ["procedure_error_criteria"] = new JArray(), ["review_notes"] = new JArray() }.ToString());
+                check(prompt == RequirementsPrompts.GenerateActionRequirements, "uses second-stage prompt");
+                check(input["task_graph"]["steps"][0]["actions"][0]["preconditions"] == null &&
+                    !input.ToString().Contains("dependencies"), "generation context excludes the previous rubric and edges");
+                var a = authored.steps.SelectMany(s => s.actions).First(x => x.action_id == (string)input["requested_action_id"]);
+                var update = WithQuestions(JObject.FromObject(new { action_id = a.action_id,
+                    preconditions = a.preconditions, postconditions = a.postconditions, error_criteria = a.error_criteria,
+                    attempt_conditions = new JArray(), process_reviews = new JArray(), review_notes = new[] { "Image scope reviewed." } }));
+                return Task.FromResult(LinearFixture(a, update).ToString());
             };
             var graph = ActionRequirementAuthoring.Decompose(client, authored.instruction, authored.task_goal, CancellationToken.None).GetAwaiter().GetResult();
             check(graph.steps.SelectMany(s => s.actions).All(a => a.postconditions.Length == 0), "stage one does not generate requirements");
             var generated = ActionRequirementAuthoring.Enrich(client, graph, "", null, CancellationToken.None).GetAwaiter().GetResult();
-            check(calls == 5 && generated.steps.Sum(s => s.actions.Length) == 3, "two logical stages with bounded Action batches");
+            check(calls == 4 && generated.linear_execution && generated.steps.Sum(s => s.actions.Length) == 3 &&
+                generated.procedure_error_criteria.Length == 0 &&
+                generated.steps.SelectMany(s => s.actions).All(a => a.error_criteria.Length == 0 && a.dependencies.Length == 0),
+                "two logical stages with one per-Action check request and no shared generation pass");
+            var sequence = new ActionRequirementSession(generated);
+            check(sequence.ConditionalActions.Length == 0, "linear plans hide cross-Action shortcuts");
+            rejects(() => sequence.SelectConditionalAction("A3"), "linear plans reject conditional jumps");
+            var alteredTrigger = LinearFixture(authored.steps.SelectMany(s => s.actions).Last(),
+                JObject.FromObject(new { action_id = "A3", preconditions = new JArray(), postconditions = new JArray(), process_reviews = new JArray() }));
+            alteredTrigger["action_updates"][0]["pre"]["applies_if"] = "A changed trigger";
+            rejects(() => ActionProcedureJson.NormalizeLinearUpdate(alteredTrigger, authored.steps.SelectMany(s => s.actions).Last()),
+                "Stage 2 cannot change the conditional trigger");
+            if (sequence.Phase == ActionCheckPhase.Preconditions) Pass(sequence);
+            Pass(sequence);
+            sequence.Advance();
+            check(sequence.CurrentAction.action_id == "A2", "linear advancement follows authored order");
+            if (sequence.Phase == ActionCheckPhase.Preconditions) Pass(sequence);
+            Pass(sequence);
+            sequence.Advance();
+            check(sequence.CurrentAction.action_id == "A3" && sequence.CheckingApplicability && !sequence.CanAdvance,
+                "a conditional action checks its trigger only when the sequence reaches it");
+            sequence.ConfirmApplicability(false);
+            check(sequence.CanAdvance, "explicitly inapplicable actions can be skipped in order");
             check(ActionRequirementEditing.Actions(generated).SelectMany(ActionRequirementAuthoring.VisualChecks)
                 .All(x => ActionProcedureJson.IsSingleQuestion(x.item.vqa_question) && !x.item.vqa_reviewed),
                 "authoring includes pending visual questions in the original requests");
@@ -378,6 +401,37 @@ namespace HomeCare.Authoring
             catch (ArgumentException error) { authorRejected = error.Message.Contains("reserved for actual edits"); }
             check(authorRejected, "model cannot use the manual-edit provenance exception");
             return count;
+        }
+
+        static JObject LinearFixture(ProcedureAction action, JObject previous)
+        {
+            var events = new JArray();
+            var manual = new JArray();
+            foreach (var review in previous["process_reviews"].OfType<JObject>())
+            {
+                var item = (JObject)review.DeepClone();
+                item.Remove("mode");
+                if ((string)review["mode"] == ProcessReview.Manual)
+                {
+                    item.Remove("vqa_question");
+                    item.Remove("error_assistance");
+                    manual.Add(item);
+                }
+                else events.Add(item);
+            }
+            return new JObject
+            {
+                ["action_updates"] = new JArray(new JObject
+                {
+                    ["action_id"] = action.action_id,
+                    ["pre"] = new JObject { ["applies_if"] = action.applicability_condition ?? "", ["readiness_checks"] = previous["preconditions"].DeepClone() },
+                    ["post"] = previous["postconditions"].DeepClone(),
+                    ["execution_rules"] = events,
+                    ["manual_confirmations"] = manual,
+                    ["review_notes"] = previous["review_notes"]?.DeepClone() ?? new JArray()
+                }),
+                ["review_notes"] = new JArray()
+            };
         }
 
         static JObject WithQuestions(JObject update)
@@ -529,17 +583,14 @@ namespace HomeCare.Authoring
             int calls = 0;
             Func<string, string, string, Task<string>> client = (prompt, json, schema) =>
             {
-                var input = JObject.Parse(json); var updates = new JArray();
-                if (!(bool)input["include_procedure_error_criteria"])
-                {
-                    var spec = JObject.Parse(schema)["properties"]["action_updates"]["items"]["properties"]["attempt_conditions"];
-                    check(spec == null, "new authoring does not request timing");
-                    var candidate = WithQuestions(Update());
-                    if (++calls == 1) candidate["postconditions"][0]["error_assistance"]["reviewed"] = true;
-                    else check(input["review_feedback"].ToString().Contains("error_assistance"), "self-approved draft is rejected");
-                    updates.Add(candidate);
-                }
-                return Task.FromResult(new JObject { ["action_updates"] = updates, ["procedure_error_criteria"] = new JArray(), ["review_notes"] = new JArray() }.ToString());
+                var input = JObject.Parse(json);
+                var fields = JObject.Parse(schema)["properties"]["action_updates"]["items"]["properties"];
+                check(fields["attempt_conditions"] == null && fields["manual_completion_required"] == null,
+                    "timing and derived manual-completion fields stay out of the generation contract");
+                var candidate = WithQuestions(Update());
+                if (++calls == 1) candidate["postconditions"][0]["error_assistance"]["reviewed"] = true;
+                else check(input["review_feedback"].ToString().Contains("error_assistance"), "self-approved draft is rejected");
+                return Task.FromResult(LinearFixture(action, candidate).ToString());
             };
             var invalidDraft = WithQuestions(Update());
             invalidDraft["postconditions"][0]["error_assistance"]["source_reference"] = "Never supplied.";
@@ -569,9 +620,8 @@ namespace HomeCare.Authoring
             check(pending.Phase == ActionCheckPhase.Completion, "legacy plan still monitors completion directly");
             generated.attempt_conditions[0].reviewed = false;
             var session = new ActionRequirementSession(result);
-            check(session.Phase == ActionCheckPhase.Completion && session.CurrentChecks.Length == 2 &&
-                session.CurrentChecks.Select(q => q.category).SequenceEqual(new[] { "postcondition", "error_compliance" }),
-                "pending timing metadata changes neither the phase nor the active checks");
+            check(session.Phase == ActionCheckPhase.Completion && session.CurrentChecks.Select(q => q.category)
+                .SequenceEqual(new[] { "postcondition" }), "pending timing is ignored, and new plans have no positive process rule");
             var frame = new ActionObservationFrame { FrameId = "f1", ScopeId = session.RunId + "/A3/current",
                 CapturedAtUtc = "2026-01-01T00:00:00Z", Jpeg = new byte[] { 1 } };
             var request = ActionVerificationProtocol.CreateRequest(session, session.BeginVerification(), frame, Array.Empty<ActionObservationFrame>());
@@ -618,27 +668,20 @@ namespace HomeCare.Authoring
             Func<string, string, string, Task<string>> client = (prompt, json, schema) =>
             {
                 var input = JObject.Parse(json);
-                var updates = new JArray();
-                if ((bool)input["include_procedure_error_criteria"])
+                var fields = JObject.Parse(schema)["properties"]["action_updates"]["items"]["properties"];
+                check(fields["execution_rules"]["items"]["properties"]["reviewed"] == null &&
+                    fields["manual_confirmations"]["items"]["properties"]["vqa_question"] == null,
+                    "execution events have no model approvals and manual confirmations have no VQA fields");
+                var candidate = WithQuestions((JObject)update.DeepClone());
+                attempts++;
+                if (attempts == 1) candidate["process_reviews"][0]["source_reference"] = "not an instruction quote";
+                if (attempts == 2)
                 {
-                    check(input["existing_action_checks"][0]["process_reviews"].Count() == 3, "shared pass sees separate local review metadata");
+                    check(input["review_feedback"].ToString().Contains("source quotation"), "bad process quote retried locally");
+                    candidate["process_reviews"][2]["source_reference"] = "not a supplied nurse note";
                 }
-                else
-                {
-                    var fields = JObject.Parse(schema)["properties"]["action_updates"]["items"]["properties"]["process_reviews"]["items"]["properties"];
-                    check(fields["mode"]["enum"].Count() == 2 && fields["reviewed"] == null, "generation schema does not expose human review status");
-                    var candidate = WithQuestions((JObject)update.DeepClone());
-                    attempts++;
-                    if (attempts == 1) candidate["process_reviews"][0]["source_reference"] = "not an instruction quote";
-                    if (attempts == 2)
-                    {
-                        check(input["review_feedback"].ToString().Contains("source quotation"), "bad process quote retried locally");
-                        candidate["process_reviews"][2]["source_reference"] = "not a supplied nurse note";
-                    }
-                    if (attempts == 3) check(input["review_feedback"].ToString().Contains("nurse prior"), "nurse note must be supplied");
-                    updates.Add(candidate);
-                }
-                return Task.FromResult(new JObject { ["action_updates"] = updates, ["procedure_error_criteria"] = new JArray(), ["review_notes"] = new JArray() }.ToString());
+                if (attempts == 3) check(input["review_feedback"].ToString().Contains("nurse prior"), "nurse note must be supplied");
+                return Task.FromResult(LinearFixture(action, candidate).ToString());
             };
             var result = ActionRequirementAuthoring.Enrich(client, plan, note, null, CancellationToken.None).GetAwaiter().GetResult();
             var edited = result.steps[0].actions[0];
@@ -687,10 +730,35 @@ namespace HomeCare.Authoring
             rejects(() => session.Accept(ticket, reply), "a violation-only observation cannot be satisfied");
             observation.status = ActionRequirementSession.NotObserved;
             session.Accept(ticket, reply);
-            check(session.CanAdvance && !session.HasLatchedViolation, "no observed breach leaves existing completion checks in control");
+            check(!session.CanAdvance && !session.HasLatchedViolation && session.ManualConfirmationItems.Length == 2,
+                "visual completion still waits for the required manual items on a linear plan");
+            session.ConfirmActionCompletion();
+            check(session.CanAdvance, "manual items and visual completion can both be required");
             session.Advance();
             check(!session.History.Any(h => h.requirement_id == observation.requirement_id && h.event_type == "requirement_confirmed"),
                 "absence of observed violations is never logged as compliance");
+            var monitored = new ActionRequirementSession(saved, splitVerification: true);
+            monitored.ConfigureInference(true);
+            if (monitored.Phase == ActionCheckPhase.Preconditions) Pass(monitored);
+            ActionObservationFrame Observation(string id, double time, string hands = null) => new()
+            { FrameId = id, ScopeId = monitored.FrameScope, CapturedAtUtc = "2026-01-01T00:00:00Z",
+                CapturedAtRealtime = time, Jpeg = new byte[] { 1 }, VisibleHands = hands };
+            var process = monitored.BeginVerification(lane: VerificationLane.Temporal);
+            var crops = new[] { Observation("hands-1", 1, "both"), Observation("hands-2", 2, "both") };
+            ActionVerificationProtocol.CreateRequest(monitored, process, crops[1], crops);
+            var state = monitored.BeginVerification(lane: VerificationLane.Static);
+            ActionVerificationProtocol.CreateRequest(monitored, state, Observation("result-2", 2), null);
+            monitored.Accept(state, Reply(state, ActionRequirementSession.Yes));
+            check(monitored.CanConfirmActionCompletion, "linear manual confirmation remains available with a process window in flight");
+            monitored.ConfirmActionCompletion(3);
+            check(monitored.IsCurrent(process) && !monitored.CanAdvance,
+                "human confirmation does not cancel a pending violation check");
+            var breach = Reply(process, ActionRequirementSession.Observed);
+            breach.violation_observations = breach.results;
+            breach.results = Array.Empty<ActionCheckResult>();
+            check(monitored.Accept(process, breach) && monitored.HasLatchedViolation && !monitored.CanAdvance,
+                "a late violation still blocks a manually confirmed action");
+
             edited.postconditions = Array.Empty<ActionRequirement>();
             var manual = new ActionRequirementSession(ActionRequirementEditing.ReadyToSave(result));
             Pass(manual);

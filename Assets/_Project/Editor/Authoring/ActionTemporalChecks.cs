@@ -980,6 +980,294 @@ namespace HomeCare.Authoring
             s = Start(false, false);
             one = Static(s, 1);
             check(s.Accept(one, Answer(one)) && s.CanAdvance && !s.HasTemporalChecks, "static-only action has no temporal wait");
+
+            // The Flash-Lite backend can have three scene images and two disjoint hand windows in flight.
+            ActionRequirementSession Cloud(bool events = false, bool rules = true)
+            {
+                var session = Start(events, rules);
+                session.ConfigureInference(true);
+                return session;
+            }
+
+            void RejectFull(VerificationLane lane)
+            {
+                bool full = false;
+                try { s.BeginVerification(ActionVerificationMode.Condition, lane); }
+                catch (InvalidOperationException) { full = true; }
+                check(full, "bounded admission rejects overflow on " + lane);
+            }
+
+            s = Cloud();
+            var old = Static(s, 1);
+            var middle = Static(s, 2);
+            var newest = Static(s, 3);
+            var early = Temporal(s, .5, 1, 1.5, 2);
+            var late = Temporal(s, 2.5, 3, 3.5, 4);
+            check(s.StateFull && s.ProcessFull && s.ReservedThrough == 4, "3 + 2 outstanding requests");
+            RejectFull(VerificationLane.Static);
+            RejectFull(VerificationLane.Temporal);
+            var notDone = Answer(middle);
+            notDone.results[0].status = ActionRequirementSession.No;
+            check(s.Accept(middle, notDone) && !s.Accept(old, Answer(old)) && !s.StateFull &&
+                s.LastResultTime == 2 && s.Result(middle.Checks[0].requirement_id).status == ActionRequirementSession.No,
+                "a slower, older state image cannot overwrite an accepted observation");
+            s.Accept(newest, Answer(newest));
+            s.Fail(old, "late failure");
+            check(s.CandidateTime == 3 && !s.CanAdvance && s.WaitingForProcess, "stale failure cannot revoke the result");
+            check(s.Accept(late, Answer(late)) && !s.CanAdvance && double.IsNegativeInfinity(s.TemporalThrough),
+                "a newer process interval cannot close an earlier gap");
+            var earlierViolation = Answer(early);
+            earlierViolation.results[0].status = ActionRequirementSession.No;
+            check(s.Accept(early, earlierViolation) && s.HasLatchedViolation && !s.CanAdvance && !s.Busy,
+                "late breach overrides a newer compliant observation");
+
+            s = Cloud();
+            early = Temporal(s, .5, 1);
+            late = Temporal(s, 1.5, 2);
+            check(s.Accept(late, Answer(late)) && !s.ProcessFull && s.ReservedThrough == 2 &&
+                double.IsNegativeInfinity(s.TemporalThrough), "out-of-order completion frees a slot without releasing the gap");
+            var thirdWindow = Temporal(s, 2.5, 3);
+            s.Accept(thirdWindow, Answer(thirdWindow));
+            check(s.ReservedThrough == 3 && s.TemporalBusy, "completed suffix is coalesced behind the oldest window");
+            s.Accept(early, Answer(early));
+            check(s.TemporalThrough == 3 && !s.TemporalBusy && !s.PendingViolationCheck, "coverage includes the entire answered suffix");
+
+            s = Cloud(true, false);
+            var candidate = Static(s, 3);
+            early = Temporal(s, .5, 1, 1.5, 2);
+            late = Temporal(s, 2.5, 3, 3.5, 4);
+            s.Accept(candidate, Answer(candidate));
+            ActionVerificationReply EventReply(ActionVerificationTicket t, string value)
+            {
+                var reply = Answer(t);
+                reply.violation_observations = new[] { new ActionCheckResult { requirement_id = t.Checks.Single().requirement_id,
+                    status = value, frame_ids = new[] { t.RecentFrameIds[0] }, reason = "Sampled hand interaction." } };
+                return reply;
+            }
+            s.Accept(late, EventReply(late, ActionRequirementSession.NotObserved));
+            check(s.Accept(early, EventReply(early, ActionRequirementSession.Observed)) && s.HasLatchedViolation && !s.CanAdvance,
+                "late violation-only observation is never erased by a more recent clean interval");
+
+            s = Cloud(true, true);
+            early = Temporal(s, .5, 1);
+            late = Temporal(s, 1.5, 2);
+            var firstBreach = Answer(late);
+            firstBreach.results[0].status = ActionRequirementSession.No;
+            check(s.Accept(late, firstBreach) && s.HasLatchedViolation && s.TemporalBusy && !s.CanAdvance,
+                "a first breach blocks immediately while preserving other hand observations");
+            var secondBreach = Answer(early);
+            secondBreach.violation_observations = new[] { new ActionCheckResult {
+                requirement_id = early.Checks.Single(q => q.IsViolationOnly).requirement_id,
+                status = ActionRequirementSession.Observed, reason = "Different strap.", frame_ids = early.RecentFrameIds } };
+            check(s.Accept(early, secondBreach) && s.AssistanceChecks.Length == 2 && !s.Busy && !s.CanAdvance,
+                "distinct violations survive out-of-order results");
+            s = Cloud();
+            early = Temporal(s, .5, 1);
+            var duplicate = s.BeginVerification(ActionVerificationMode.Condition, VerificationLane.Temporal);
+            var overlap = Frame(s.FrameScope, 1);
+            overlap.VisibleHands = "both";
+            rejects(() => ActionVerificationProtocol.CreateRequest(s, duplicate, overlap, new[] { overlap }), "cannot reuse reserved crops");
+            s.Fail(duplicate, "overlap");
+            late = Temporal(s, 1.5, 2);
+            candidate = Static(s, 2);
+            s.Accept(candidate, Answer(candidate));
+            s.Accept(late, Answer(late));
+            s.Fail(early, "transport failure");
+            check(!s.CanAdvance && !s.ProcessFull && s.RetryWindow.Length == 2 && s.ReservedThrough == 2,
+                "failed earlier window retains its samples for retry");
+            ActionVerificationTicket RetryWindow()
+            {
+                var images = s.RetryWindow;
+                var retry = s.BeginVerification(ActionVerificationMode.AtomicVQA, VerificationLane.Temporal);
+                ActionVerificationProtocol.CreateRequest(s, retry, images.Last(), images);
+                return retry;
+            }
+            var retry = RetryWindow();
+            var missing = Answer(retry);
+            missing.results = Array.Empty<ActionCheckResult>();
+            check(s.Accept(retry, missing) && !s.CanAdvance && s.RetryWindow != null,
+                "incomplete response cannot advance the reservation cursor");
+            retry = RetryWindow();
+            check(s.Accept(retry, Answer(retry)) && s.CanAdvance && s.TemporalThrough == 2 && s.RetryWindow == null,
+                "retry closes the gap without losing the completed later window");
+
+            s = Cloud(false, false);
+            old = Static(s, 1);
+            newest = Static(s, 2);
+            check(s.Accept(old, Answer(old)) && s.CanAdvance && !s.Busy && !s.Accept(newest, Answer(newest)),
+                "once all required checks pass, redundant scene calls are retired");
+            s = Cloud();
+            one = Static(s, 1);
+            early = Temporal(s, .5, 1);
+            late = Temporal(s, 1.5, 2);
+            s.RetryCurrentAction();
+            check(!s.Accept(early, Answer(early)) && !s.Accept(late, Answer(late)) && !s.Accept(one, Answer(one)) &&
+                !s.Busy && s.RetryWindow == null && double.IsNegativeInfinity(s.ReservedThrough), "retry clears all pending requests and windows");
+            early = Temporal(s, .5, 1);
+            s.Fail(early, "network");
+            s.RefreshAfterPause();
+            check(!s.Busy && s.RetryWindow == null && !s.PendingViolationCheck, "pause clears retained crops");
+            s = Cloud();
+            var unclearPost = Static(s, 1);
+            var obsoleteState = Static(s, 2);
+            var otherState = Static(s, 3);
+            var pendingProcess = Temporal(s, 1, 2);
+            var unclearReply = Answer(unclearPost);
+            unclearReply.results[0].status = ActionRequirementSession.Unknown;
+            unclearReply.results[0].reason = "The target is occluded.";
+            check(s.Accept(unclearPost, unclearReply, receivedAt: 4) &&
+                !s.IsCurrent(obsoleteState) && !s.IsCurrent(otherState) && s.IsCurrent(pendingProcess),
+                "accepted Unknown retires redundant state replies while retaining the process window");
+            check(!s.Accept(otherState, Answer(otherState), receivedAt: 4.1) &&
+                s.Result(unclearPost.Checks[0].requirement_id).status == ActionRequirementSession.Unknown &&
+                !s.CanCapturePostconditions(4.99) && s.CanCapturePostconditions(5),
+                "only images captured at least one second after Unknown may be used for a recheck");
+            var premature = s.BeginVerification(ActionVerificationMode.Condition, VerificationLane.Static);
+            rejects(() => ActionVerificationProtocol.CreateRequest(s, premature, Frame(s.FrameScope, 4.9), null),
+                "a previously captured frame cannot bypass the recheck delay");
+            s.Fail(premature, "early frame");
+            check(s.Accept(pendingProcess, Answer(pendingProcess), receivedAt: 4.5),
+                "process verification continues while state verification is delayed");
+            var freshPost = Static(s, 5);
+            check(s.Accept(freshPost, Answer(freshPost), receivedAt: 6) &&
+                s.Result(freshPost.Checks[0].requirement_id).status == ActionRequirementSession.Yes,
+                "a fresh postcondition result can replace Unknown after the delay");
+            s.RetryCurrentAction();
+            check(s.CanCapturePostconditions(0), "a new attempt has no inherited postcondition delay");
+
+            s = Cloud(true, true);
+            var window = Temporal(s, .5, 1);
+            var schema = JObject.Parse(ActionProcedureJson.ReplySchema(window))["properties"];
+            check(!schema["results"].ToString().Contains("\"unknown\"") &&
+                !schema["violation_observations"].ToString().Contains("\"unknown\"") &&
+                schema["unassessed_process_checks"] != null, "process schema separates missing evidence from verdicts");
+            var noEvidence = Answer(window);
+            noEvidence.results[0].status = ActionRequirementSession.Unknown;
+            rejects(() => s.Accept(window, noEvidence), "execution rules reject an inline Unknown");
+            noEvidence.results = Array.Empty<ActionCheckResult>();
+            noEvidence.violation_observations = new[] { new ActionCheckResult {
+                requirement_id = window.Checks.Single(q => q.IsViolationOnly).requirement_id,
+                reason = "The target is hidden.", status = ActionRequirementSession.Unknown } };
+            rejects(() => s.Accept(window, noEvidence), "violation-only checks reject an inline Unknown");
+            noEvidence.violation_observations = Array.Empty<ActionCheckResult>();
+            noEvidence.unassessed_process_checks = window.Checks.Select(q => new UnassessedProcessCheck {
+                requirement_id = q.requirement_id, reason = "The target is hidden." }).ToArray();
+            check(s.Accept(window, noEvidence) && s.TemporalThrough == 1 && s.RetryWindow == null &&
+                window.Checks.All(q => s.Result(q.requirement_id).status == null) && !s.HasLatchedViolation && !s.CanAdvance,
+                "acknowledged gaps consume the sample without certifying compliance or reporting a violation");
+
+            ActionRequirementSession ReviewedBoundary(bool bounded = true, bool reviewed = true)
+            {
+                var plan = Start().Procedure;
+                plan.steps[0].actions[0].ReviewCompletionBoundary(reviewed);
+                var session = new ActionRequirementSession(plan, true);
+                session.ConfigureInference(bounded);
+                return session;
+            }
+
+            s = ReviewedBoundary();
+            early = Temporal(s, 1, 2, 3);
+            late = Temporal(s, 3.5, 4);
+            candidate = Static(s, 3);
+            var unusedState = Static(s, 4);
+            check(s.Accept(candidate, Answer(candidate)) && s.TryLimitProcessToCompletion(3, 1) &&
+                s.IsCurrent(early) && !s.IsCurrent(late) && !s.IsCurrent(unusedState) && !s.ShouldAutoAdvance(true, false),
+                "reviewed end retires only process windows wholly after the successful image");
+            check(s.Accept(early, Answer(early)) && s.ShouldAutoAdvance(true, false) && !s.ShouldAutoAdvance(false, false),
+                "automatic progression follows the last relevant window");
+            var obsoleteBreach = Answer(late);
+            obsoleteBreach.results[0].status = ActionRequirementSession.No;
+            check(!s.Accept(late, obsoleteBreach) && !s.HasLatchedViolation, "retired window cannot affect progression");
+            s.Advance();
+            check(s.Completed && !s.CompletionCutoff.HasValue, "the completion boundary is cleared on advance");
+
+            s = ReviewedBoundary();
+            early = Temporal(s, 1, 2.5);
+            late = Temporal(s, 3.5, 4);
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(s.TryLimitProcessToCompletion(2.5, 1) && s.IsCurrent(early) && !s.IsCurrent(late),
+                "completion waits for the last actual pre-boundary sample even if it is earlier than the state image");
+            var earlyBreach = Answer(early);
+            earlyBreach.results[0].status = ActionRequirementSession.No;
+            check(s.Accept(early, earlyBreach) && !s.ShouldAutoAdvance(true, false) && s.HasLatchedViolation,
+                "a relevant violation still blocks automatic progression");
+
+            s = ReviewedBoundary();
+            early = Temporal(s, 1, 2);
+            late = Temporal(s, 2.5, 3, 3.5);
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(s.TryLimitProcessToCompletion(3, 1) && s.IsCurrent(late), "a window crossing the boundary stays active");
+            s.Accept(early, Answer(early));
+            var lateEvidence = Answer(late);
+            lateEvidence.results[0].frame_ids = new[] { late.RecentFrameIds.Last() };
+            check(s.Accept(late, lateEvidence) && !s.ShouldAutoAdvance(true, false),
+                "evidence solely after the boundary cannot pass an execution rule");
+            late = RetryWindow();
+            var beforeEnd = Answer(late);
+            beforeEnd.results[0].frame_ids = late.RecentFrameIds.Take(2).ToArray();
+            check(s.Accept(late, beforeEnd) && s.ShouldAutoAdvance(true, false), "a retried crossing window can verify earlier evidence");
+
+            s = ReviewedBoundary(bounded: false);
+            early = Temporal(s, 1, 2.5);
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(s.TryLimitProcessToCompletion(2.5, 1) && s.Accept(early, Answer(early)) &&
+                s.ShouldAutoAdvance(true, false), "the local single-request stream uses the same evidence boundary");
+
+            s = ReviewedBoundary(reviewed: false);
+            early = Temporal(s, 1, 2);
+            late = Temporal(s, 3.5, 4);
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(!s.TryLimitProcessToCompletion(2, 1) && s.IsCurrent(late) && !s.ShouldAutoAdvance(true, false),
+                "a passing outcome alone does not establish an end");
+            s = ReviewedBoundary();
+            early = Temporal(s, .5, 1);
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(!s.TryLimitProcessToCompletion(1, 1), "tracking gap near completion keeps conservative monitoring");
+            s = ReviewedBoundary();
+            early = Temporal(s, 1, 2.5);
+            late = Temporal(s, 3.5, 4);
+            s.Accept(late, Answer(late));
+            candidate = Static(s, 3);
+            s.Accept(candidate, Answer(candidate));
+            check(!s.TryLimitProcessToCompletion(2.5, 1) && !s.CanAdvance,
+                "do not retroactively close a window that already influenced the process result");
+
+            var reviewedPlan = ReviewedBoundary().Procedure;
+            var reviewedAction = reviewedPlan.steps[0].actions[0];
+            check(reviewedAction.HasReviewedCompletionBoundary(), "completion review round-trips with the care plan");
+            reviewedAction.postconditions[0].condition += " Revised.";
+            check(!reviewedAction.HasReviewedCompletionBoundary(), "editing the completion criterion revokes its boundary review");
+            var clipBuffer = new ActionFrameWindow();
+            clipBuffer.Reset("cutoff");
+            foreach (double time in new[] { 1, 2, 3, 4, 5 }) clipBuffer.Add(Frame("cutoff", time));
+            check(clipBuffer.LatestAtOrBefore(3.5) == 3 &&
+                clipBuffer.Unchecked(5, 1, out _, 3.5).Select(f => f.CapturedAtRealtime).SequenceEqual(new[] { 2.0, 3.0 }),
+                "the final request only selects samples inside the completion boundary");
+
+            var preparation = Start(false, false).Procedure;
+            var prep = preparation.steps[0].actions[0];
+            prep.preconditions = prep.postconditions;
+            prep.postconditions = Array.Empty<ActionRequirement>();
+            prep.manual_completion_required = true;
+            s = new ActionRequirementSession(preparation, true);
+            s.ConfigureInference(true);
+            ActionVerificationTicket Prepare(double at)
+            {
+                var t = s.BeginVerification();
+                ActionVerificationProtocol.CreateRequest(s, t, Frame(s.FrameScope, at), null);
+                return t;
+            }
+            old = Prepare(1);
+            middle = Prepare(2);
+            newest = Prepare(3);
+            RejectFull(VerificationLane.Combined);
+            check(s.Accept(middle, Answer(middle)) && !s.ParallelPreparation && !s.Busy &&
+                !s.Accept(old, Answer(old)) && !s.Accept(newest, Answer(newest)), "preparation transition retires unfinished scene requests");
         }
 
         static ActionObservationFrame Frame(string scope, double time, string id = null) => new()

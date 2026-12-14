@@ -9,6 +9,33 @@ namespace HomeCare.AR
 {
     public static class VerificationBridgeClient
     {
+        public const string FlashLite = "gemini-3.5-flash-lite";
+
+        // Resolve the running bridge, not a possibly stale Editor configuration file.
+        public static async Task<(string provider, string model, bool bounded)> VerificationRouteAsync(
+            string endpoint, CancellationToken cancellation)
+        {
+            using var request = UnityWebRequest.Get(new Uri(new Uri(endpoint), "/health"));
+            request.timeout = 3;
+            var operation = request.SendWebRequest();
+            while (!operation.isDone)
+            {
+                if (cancellation.IsCancellationRequested) { request.Abort(); cancellation.ThrowIfCancellationRequested(); }
+                await Task.Yield();
+            }
+            cancellation.ThrowIfCancellationRequested();
+            if (request.result != UnityWebRequest.Result.Success)
+                throw new InvalidOperationException("Cannot reach the verification bridge. Use AHC > VLM Backend > Apply & Start.");
+            var route = Newtonsoft.Json.Linq.JObject.Parse(request.downloadHandler.text);
+            string provider = (string)route["provider"], model = (string)route["model"];
+            if (string.IsNullOrEmpty(provider) || string.IsNullOrEmpty(model))
+                throw new InvalidOperationException("Missing verification route. Restart the VLM bridge.");
+            bool bounded = provider == "gemini" && model == FlashLite;
+            if (bounded && ((int?)route["lane_limits"]?["static"] != 3 || (int?)route["lane_limits"]?["temporal"] != 2))
+                throw new InvalidOperationException("Restart the bridge in AHC > VLM Backend for Flash-Lite concurrency.");
+            return (provider, model, bounded);
+        }
+
         public static async Task<VerificationResponse> VerifyAsync(string endpoint, string requestJson, CancellationToken cancellation)
         {
             string raw = await PostAsync(endpoint, requestJson, cancellation);
@@ -40,6 +67,8 @@ namespace HomeCare.AR
                     await Task.Delay(750, cancellation);
                     continue;
                 }
+                if (code == 401)
+                    throw new UnauthorizedAccessException("Gemini authentication failed (401). Exit Play mode, replace the API key in AHC > VLM Backend and apply again.");
                 if (error != null)
                     throw new InvalidOperationException("Verification bridge HTTP " + code + ": " + error + " " + text);
                 return text;

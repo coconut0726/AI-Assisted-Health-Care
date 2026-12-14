@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using AHC.VR;
+using HomeCare.AR;
 using Newtonsoft.Json.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -76,7 +78,8 @@ namespace HomeCare.Authoring
 
     public sealed class VlmBackendWindow : EditorWindow
     {
-        enum Backend { Qwen, Gemini, Qwen35, Molmo2 }
+        enum Backend { Qwen, Gemini, Qwen35, Molmo2, FlashLite }
+        bool IsGemini => _selected == Backend.Gemini || _selected == Backend.FlashLite;
         Backend _selected;
         string _qwenModel, _geminiModel, _qwen35Model, _molmo2Model;
         [NonSerialized] string _apiKey = "";
@@ -103,7 +106,9 @@ namespace HomeCare.Authoring
                 _qwen35Model = (string)config["qwen35_model"] ?? "qwen3.5:4b";
                 if (_selected == Backend.Qwen35) _qwen35Model = localModel;
                 _molmo2Model = (string)config["molmo2_model"] ?? "allenai/Molmo2-4B";
-                _geminiModel = (string)config["gemini_model"] ?? "gemini-3.8-flash";
+                _geminiModel = (string)config["gemini_model"] ?? VerificationBridgeClient.FlashLite;
+                if (_selected == Backend.Gemini && _geminiModel == VerificationBridgeClient.FlashLite)
+                    _selected = Backend.FlashLite;
                 _cpuOnly = VlmBackendSettings.CpuOnly;
             }
             catch (Exception e) { _error = e.Message; }
@@ -129,17 +134,27 @@ namespace HomeCare.Authoring
         void OnGUI()
         {
             EditorGUILayout.LabelField("Project VLM backend", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox("Scene verifiers and Editor tools in ProjectBackend mode follow this selection. For Gemini in V3, also turn off ActionGuidanceSession > Local Only in the scene Inspector. Exit Play mode before applying changes.", MessageType.Info);
+            EditorGUILayout.HelpBox("Scene verifiers and Editor tools in ProjectBackend mode follow this selection. Exit Play mode before applying changes.", MessageType.Info);
             using (new EditorGUI.DisabledScope(_busy))
             {
                 _selected = (Backend)EditorGUILayout.Popup("Backend", (int)_selected,
-                    new[] { "Qwen3-VL-4B-Instruct (Ollama)", "Gemini", "Qwen3.5-4B (Ollama)", "Molmo2-4B (Transformers)" });
+                    new[] { "Qwen3-VL-4B-Instruct (Ollama)", "Gemini (custom model ID)", "Qwen3.5-4B (Ollama)", "Molmo2-4B (Transformers)", "Gemini 3.5 Flash-Lite (cloud)" });
                 if (_selected == Backend.Qwen) _qwenModel = EditorGUILayout.TextField("Ollama model", _qwenModel);
                 if (_selected == Backend.Qwen35) _qwen35Model = EditorGUILayout.TextField("Ollama model", _qwen35Model);
                 if (_selected == Backend.Molmo2) _molmo2Model = EditorGUILayout.TextField("Hugging Face model", _molmo2Model);
-                _cpuOnly = EditorGUILayout.Toggle("Use CPU (slower)", _cpuOnly);
-                EditorGUILayout.LabelField("CPU choice is saved only on this PC. First use downloads missing runtimes and model.", EditorStyles.wordWrappedMiniLabel);
-                _geminiModel = EditorGUILayout.TextField("Gemini model ID", _geminiModel);
+                if (!IsGemini)
+                {
+                    _cpuOnly = EditorGUILayout.Toggle("Use CPU (slower)", _cpuOnly);
+                    EditorGUILayout.LabelField("CPU choice is saved only on this PC. First use downloads missing runtimes and model.", EditorStyles.wordWrappedMiniLabel);
+                }
+                else
+                {
+                    if (_selected == Backend.Gemini) _geminiModel = EditorGUILayout.TextField("Gemini model ID", _geminiModel);
+                    else EditorGUILayout.LabelField("Gemini model ID", VerificationBridgeClient.FlashLite);
+                    if (_selected == Backend.FlashLite || _geminiModel?.Trim() == VerificationBridgeClient.FlashLite)
+                        EditorGUILayout.HelpBox("V3 bounded asynchronous inference: up to 3 state and 2 process requests in flight.", MessageType.Info);
+                    DrawV3CloudSetting();
+                }
                 _apiKey = EditorGUILayout.PasswordField("Gemini API key", _apiKey);
                 bool keyAvailable = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GEMINI_API_KEY")) ||
                     (bool?)_health?["gemini_key_configured"] == true;
@@ -157,8 +172,32 @@ namespace HomeCare.Authoring
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Running", _health == null ? "Bridge not running" :
                 (string)_health["provider"] + " / " + (string)_health["model"] + ((bool?)_health["cpu_only"] == true ? " (CPU)" : "") + ((bool?)_health["busy"] == true ? " (busy)" : ""));
+            if ((string)_health?["provider"] == "gemini" && (string)_health["model"] == VerificationBridgeClient.FlashLite &&
+                _health["active_counts"] is JObject active && _health["lane_limits"] is JObject limits)
+                EditorGUILayout.LabelField("In flight (V3)", $"State {(int?)active["static"] ?? 0}/{limits["static"]}   Process {(int?)active["temporal"] ?? 0}/{limits["temporal"]}");
             if (!string.IsNullOrEmpty(_status)) EditorGUILayout.HelpBox(_status, MessageType.Info);
             if (!string.IsNullOrEmpty(_error)) EditorGUILayout.HelpBox(_error, MessageType.Error);
+        }
+
+        static void DrawV3CloudSetting()
+        {
+            var session = UnityEngine.Object.FindFirstObjectByType<ActionGuidanceSession>(FindObjectsInactive.Include);
+            if (session == null)
+            {
+                EditorGUILayout.HelpBox("Open the V3 demo to configure its Local Only setting. Cloud inference sends headset images to Gemini.", MessageType.Info);
+                return;
+            }
+            using (new EditorGUI.DisabledScope(EditorApplication.isPlayingOrWillChangePlaymode))
+            using (var serialized = new SerializedObject(session))
+            {
+                var guard = serialized.FindProperty(nameof(ActionGuidanceSession.localOnly));
+                EditorGUILayout.PropertyField(guard, new GUIContent("V3 Local Only"));
+                serialized.ApplyModifiedProperties();
+                EditorGUILayout.HelpBox(session.localOnly
+                    ? "V3 blocks cloud inference. Clear V3 Local Only to allow the supply scan and verification images to be sent to Gemini."
+                    : "V3 will send headset images and criteria to the selected cloud model. Save the scene to keep this setting.",
+                    MessageType.Warning);
+            }
         }
 
         async void Apply()
@@ -169,14 +208,14 @@ namespace HomeCare.Authoring
             {
                 var savedConfig = VlmBackendSettings.Read(includeMachineSettings: false);
                 var config = (JObject)savedConfig.DeepClone();
-                string provider = _selected == Backend.Gemini ? "gemini" : _selected == Backend.Molmo2 ? "molmo2" : "ollama";
+                string provider = IsGemini ? "gemini" : _selected == Backend.Molmo2 ? "molmo2" : "ollama";
                 config["provider"] = provider;
                 if (_selected == Backend.Qwen) config["model"] = (_qwenModel ?? "").Trim();
                 if (_selected == Backend.Qwen35) config["model"] = (_qwen35Model ?? "").Trim();
                 config["qwen3_model"] = (_qwenModel ?? "").Trim();
                 config["qwen35_model"] = (_qwen35Model ?? "").Trim();
                 config["molmo2_model"] = (_molmo2Model ?? "").Trim();
-                config["gemini_model"] = (_geminiModel ?? "").Trim();
+                config["gemini_model"] = _selected == Backend.FlashLite ? VerificationBridgeClient.FlashLite : (_geminiModel ?? "").Trim();
                 if (string.IsNullOrWhiteSpace(VlmBackendSettings.Model(config, provider)))
                     throw new InvalidOperationException("Enter the selected backend's model ID.");
                 if (!string.IsNullOrWhiteSpace(_apiKey))
@@ -192,7 +231,7 @@ namespace HomeCare.Authoring
                 bool changingRoute = health != null && ((string)health["provider"] != provider ||
                     (string)health["model"] != VlmBackendSettings.Model(config, provider) ||
                     ((bool?)health["cpu_only"] == true) != _cpuOnly);
-                if (health != null && ((int?)health["bridge_version"] != 3 ||
+                if (health != null && ((int?)health["bridge_version"] != 4 ||
                     ((provider == "molmo2" || (string)health["provider"] == "molmo2") && changingRoute)))
                 {
                     if (provider == "gemini" && string.IsNullOrWhiteSpace(key))

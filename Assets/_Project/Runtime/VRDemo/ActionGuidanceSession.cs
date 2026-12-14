@@ -18,7 +18,7 @@ namespace AHC.VR
         public TextAsset procedureJson;
         public TextAsset[] examples = Array.Empty<TextAsset>();
         public string bridgeEndpoint = "http://127.0.0.1:8765/verify";
-        [Tooltip("Require the bridge to be routed to Qwen/Ollama; an accidental cloud selection is rejected before forwarding.")]
+        [Tooltip("Only use local models. Turn this off to follow the selected cloud backend for the supply scan and verification.")]
         public bool localOnly = true;
         [Tooltip("Selected at Begin for the entire run. Atomic VQA uses reviewed questions where available.")]
         public ActionVerificationMode verificationMode = ActionVerificationMode.Condition;
@@ -28,7 +28,7 @@ namespace AHC.VR
         public bool autoVerify = true;
         [Min(0.1f)] public float verificationInterval = 1f;
         [Tooltip("Advance once ALL current checks, dependencies and any required human confirmation pass. Also advances explicitly inapplicable Actions.")]
-        public bool autoAdvance;
+        public bool autoAdvance = true;
         [Tooltip("Automatically skip a conditional Action once it is explicitly not applicable and progression is allowed. Unknown never skips.")]
         public bool autoSkipNotApplicable;
         [Header("V3 hand interaction verification")]
@@ -62,8 +62,11 @@ namespace AHC.VR
         public string SupplyGuidanceStatus { get; private set; }
         public bool Started { get; private set; }
         public bool Paused { get; private set; }
-        public bool InFlight => _locatingItems || _staticSending || _temporalSending;
-        bool _staticSending, _temporalSending;
+        public bool InFlight => _locatingItems || _resolvingRoute || Session?.Busy == true;
+        bool _resolvingRoute, _authenticationFailed;
+        string _runProvider, _runModel;
+        double _retryRouteAt;
+        readonly Dictionary<ActionVerificationTicket, CancellationTokenSource> _requests = new();
         readonly VerificationPollingSchedule _temporalPolling = new();
         JointHandCrop _jointCrop;
         double _lastRoiSample = double.NegativeInfinity, _reportedGap = double.NaN;
@@ -96,7 +99,7 @@ namespace AHC.VR
             : _ruleFrames.Count < 2 ? "Collecting recent views of this action."
             : "Recent observations span " + _ruleFrames.SpanSeconds.ToString("0.0") + " s.";
         bool NeedsRuleWindow => Session?.NeedsRecentFrames == true;
-        public bool CanFindItems => !Started && !CloudLoading && !_applicationPaused && !InFlight &&
+        public bool CanFindItems => !Started && !CloudLoading && !_authenticationFailed && !_applicationPaused && !InFlight &&
             isActiveAndEnabled && Session != null && Inventory.Length > 0;
 
         void Awake()
@@ -198,13 +201,46 @@ namespace AHC.VR
             _scanPending = false;
             Cancel(); _supplyGuidance.Clear(); SupplyGuidanceStatus = null;
             _runMode = verificationMode;
+            _runProvider = _runModel = null;
+            _retryRouteAt = 0;
+            Session.ConfigureInference(false);
             Started = true; Paused = false;
             ReportPath = Path.Combine(Application.persistentDataPath, "ActionFlowReports", DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_" + Session.RunId + ".json");
             _polling.Start(Time.realtimeSinceStartupAsDouble, Interval);
-            Status = PhaseHint(); Save(); Changed?.Invoke();
+            Status = _authenticationFailed ? "Gemini authentication failed. Exit Play mode and update the API key in AHC > VLM Backend." : PhaseHint();
+            Save(); Changed?.Invoke();
         }
         float Interval => float.IsNaN(verificationInterval) || float.IsInfinity(verificationInterval) ? 1f : Mathf.Max(0.1f, verificationInterval);
-        bool HasImageChecks => Session != null && !Session.Completed && !Session.HasLatchedViolation &&
+        // Pin both provider and model for this run. A mid-run route change is rejected by the bridge.
+        async void ResolveRoute()
+        {
+            int generation = _generation;
+            _resolvingRoute = true;
+            try
+            {
+                var route = await VerificationBridgeClient.VerificationRouteAsync(bridgeEndpoint, _cancellation.Token);
+                if (generation != _generation) return;
+                Session.ConfigureInference(route.bounded);
+                _runProvider = route.provider;
+                _runModel = route.model;
+                LastProvider = route.provider + " / " + route.model;
+                Status = PhaseHint();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e)
+            {
+                if (generation != _generation) return;
+                Status = e.Message;
+                _retryRouteAt = Time.realtimeSinceStartupAsDouble + 3;
+            }
+            finally
+            {
+                if (generation == _generation) { _resolvingRoute = false; Changed?.Invoke(); }
+            }
+        }
+
+        bool RouteReady => localOnly || _runProvider != null;
+        bool HasImageChecks => RouteReady && !_authenticationFailed && Session != null && !Session.Completed && !Session.HasLatchedViolation &&
             (Session.CheckingApplicability || Session.CurrentChecks.Length != 0);
         void Update()
         {
@@ -213,24 +249,33 @@ namespace AHC.VR
                 if (_scanPending && CanFindItems) FindItems();
                 return;
             }
+            if (!_authenticationFailed && !RouteReady && !Paused && !_applicationPaused && !_resolvingRoute &&
+                Time.realtimeSinceStartupAsDouble >= _retryRouteAt) ResolveRoute();
             if (Started && !Paused && !_applicationPaused && Session != null &&
                 Session.ExpireStaticCandidate(Time.realtimeSinceStartupAsDouble))
             {
                 Status = PhaseHint();
                 Changed?.Invoke();
             }
+            if (!Paused && !_applicationPaused && LimitCompletedProcess()) CancelObsoleteRequests(Session);
             if (Started && !Paused && !_applicationPaused && !InFlight && Session?.ShouldAutoAdvance(autoAdvance, autoSkipNotApplicable) == true)
             {
                 Next();
                 return;
             }
+            if (_authenticationFailed) return;
             UpdateRuleSampling();
             if (!Started || Paused || _applicationPaused || !HasImageChecks || !autoVerify || Session.Applicability == ActionRequirementSession.NotApplicable)
             { _polling.Stop(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (!_polling.Running) _polling.Start(now, Interval);
             if (Session.SplitMonitoring) DispatchLanes(now, false);
-            else if (_polling.TakeWhenFree(now, Interval, InFlight)) VerifyNow();
+            else if (Session.ParallelPreparation)
+            {
+                if (_polling.TakeWhenFree(now, Interval, Session.StateFull)) Verify(VerificationLane.Combined);
+            }
+            else if ((Session.CanCapturePostconditions(now) || !Session.CurrentChecks.Any(q => q.category == "postcondition")) &&
+                _polling.TakeWhenFree(now, Interval, InFlight)) VerifyNow();
         }
 
         void EnsureRuleScope()
@@ -263,7 +308,7 @@ namespace AHC.VR
             EnsureRuleScope();
             double now = Time.realtimeSinceStartupAsDouble;
             if (_ruleFrames.ScopeId == null || _samplingHistory || now < _nextRuleFrameAt ||
-                (Session.SplitMonitoring && Session.CanAdvance)) return;
+                (Session.SplitMonitoring && (Session.CanAdvance || Session.CompletionCutoff.HasValue))) return;
             double interval = float.IsNaN(ruleFrameInterval) || float.IsInfinity(ruleFrameInterval) ? 1 : Math.Max(0.2, ruleFrameInterval);
             if (_jointCrop != null)
             {
@@ -343,20 +388,41 @@ namespace AHC.VR
             else Verify(VerificationLane.Combined);
         }
 
+        bool LimitCompletedProcess()
+        {
+            if (_samplingHistory || Session?.CandidateTime is not double cutoff || _ruleFrames.ScopeId != Session.FrameScope) return false;
+            // Allow one extra sampling interval for camera jitter. A larger gap leaves the ordinary process gate in place.
+            return Session.TryLimitProcessToCompletion(_ruleFrames.LatestAtOrBefore(cutoff), 2 * RoiInterval);
+        }
+
+        void CancelObsoleteRequests(ActionRequirementSession session, ActionVerificationTicket accepted = null)
+        {
+            // Stopping the local read may leave an upstream request occupying a bridge slot.
+            foreach (var request in _requests.ToArray())
+                if (request.Key != accepted && !session.IsCurrent(request.Key)) request.Value.Cancel();
+        }
+
         void DispatchLanes(double now, bool force)
         {
             if (!Session.SplitMonitoring || (!force && Session.CanAdvance)) return;
             if (!_polling.Running) _polling.Start(now, Interval);
-            if (Session.HasTemporalChecks && !_temporalSending && !Session.TemporalBusy && !_samplingHistory)
+            var retry = Session.RetryWindow;
+            if (Session.HasTemporalChecks && !Session.ProcessFull && !_samplingHistory &&
+                (!Session.WaitingForProcess || retry != null) &&
+                (!Session.CompletionCutoff.HasValue || Session.NeedsTemporalDrain || retry != null))
             {
-                bool final = Session.NeedsTemporalDrain && _lastRoiSample >= Session.CandidateTime.Value && !_flushWhenReady;
-                if (_lastRoiSample > Session.TemporalThrough && _temporalPolling.TakeWhenFree(now, TemporalInterval, false, force || final))
+                double through = Session.ReservedThrough;
+                bool final = Session.NeedsTemporalDrain && !_flushWhenReady &&
+                    (Session.CompletionCutoff.HasValue || _lastRoiSample >= Session.CandidateTime.Value);
+                if ((retry != null || _lastRoiSample > through) && _temporalPolling.TakeWhenFree(now, TemporalInterval, false, force || final))
                 {
-                    var pending = _ruleFrames.Unchecked(now, Session.TemporalThrough, out bool expired);
-                    if (expired && Session.TemporalThrough != _reportedGap)
+                    bool expired = false;
+                    var pending = retry ?? _ruleFrames.Unchecked(now, through, out expired,
+                        Session.CompletionCutoff ?? double.PositiveInfinity);
+                    if (expired && through != _reportedGap)
                     {
                         Session.RecordWindowGap("Hand samples expired before a temporal request could consume them.");
-                        _reportedGap = Session.TemporalThrough;
+                        _reportedGap = through;
                     }
                     _flushWhenReady = final;
                     if (pending.Length > 0) Verify(VerificationLane.Temporal, pending);
@@ -370,8 +436,9 @@ namespace AHC.VR
             }
             // Pin a positive candidate for its final ROI response. A moving cursor would
             // otherwise starve completion when static responses arrive more frequently.
-            if (Session.SplitMonitoring && Session.HasStaticChecks && !Session.NeedsTemporalDrain && (force || !Session.CanAdvance) &&
-                _polling.TakeWhenFree(now, Interval, _staticSending || Session.StaticBusy, force))
+            if (Session.SplitMonitoring && Session.HasStaticChecks && !Session.CompletionCutoff.HasValue && !Session.NeedsTemporalDrain &&
+                Session.CanCapturePostconditions(now) && (force || !Session.CanAdvance) &&
+                _polling.TakeWhenFree(now, Interval, Session.StateFull, force))
                 Verify(VerificationLane.Static);
         }
 
@@ -379,11 +446,13 @@ namespace AHC.VR
         {
             var session = Session; int generation = _generation;
             _cancellation ??= new CancellationTokenSource();
-            var cancellation = _cancellation.Token;
             bool temporal = lane == VerificationLane.Temporal;
+            if (!temporal && !session.CanCapturePostconditions(Time.realtimeSinceStartupAsDouble) &&
+                (lane == VerificationLane.Static || session.CurrentChecks.Any(q => q.category == "postcondition"))) return;
             var ticket = session.BeginVerification(PromptMode, lane);
-            if (temporal) _temporalSending = true;
-            else _staticSending = true;
+            using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(_cancellation.Token);
+            var cancellation = requestLifetime.Token;
+            _requests.Add(ticket, requestLifetime);
             Status = session.RecheckingResult ? "Rechecking the result in a new view…" : "Checking " + ticket.Phase + "…";
             Changed?.Invoke();
             try
@@ -391,6 +460,7 @@ namespace AHC.VR
                 EnsureRuleScope();
                 var frame = temporal ? null : await CaptureSessionFrame(cancellation);
                 cancellation.ThrowIfCancellationRequested();
+                if (!session.IsCurrent(ticket)) return;
                 var current = temporal ? samples.Last() : Observation(frame, ticket.FrameScope);
                 var window = samples ?? Array.Empty<ActionObservationFrame>();
                 if (!temporal && ticket.Checks.Any(q => q.UsesRecentFrames))
@@ -400,26 +470,34 @@ namespace AHC.VR
                 }
                 string request = ActionVerificationProtocol.CreateRequest(session, ticket, current, window);
                 double sentAt = Time.realtimeSinceStartupAsDouble;
-                string channel = temporal ? "temporal" : lane == VerificationLane.Static ? "static" : null;
+                string channel = temporal ? "temporal" : lane == VerificationLane.Static || session.ParallelPreparation ? "static" : null;
                 string envelope = await VerificationBridgeClient.PostAsync(bridgeEndpoint, request, cancellation,
-                    localOnly ? "local" : null, lane: channel);
+                    localOnly ? "local" : _runProvider, localOnly ? null : _runModel, lane: channel);
                 double roundTripMs = (Time.realtimeSinceStartupAsDouble - sentAt) * 1000;
                 cancellation.ThrowIfCancellationRequested();
-                if (generation != _generation || session != Session || !isActiveAndEnabled) return;
+                if (generation != _generation || session != Session || !isActiveAndEnabled || !session.IsCurrent(ticket)) return;
                 var reply = ActionVerificationProtocol.Parse(envelope);
                 double received = Time.realtimeSinceStartupAsDouble;
-                if (lane == VerificationLane.Static && received - ticket.CurrentFrameTime > ActionFrameWindow.DurationSeconds)
+                if (channel == "static" && received - ticket.CurrentFrameTime > ActionFrameWindow.DurationSeconds)
                     throw new InvalidOperationException("Result view expired. Capturing a fresh image.");
                 session.ExpireStaticCandidate(received);
-                if (session.Accept(ticket, reply))
+                if (session.Accept(ticket, reply, received))
                 {
-                    if (temporal && session.TemporalThrough == ticket.CurrentFrameTime) _flushWhenReady = false;
+                    if (!temporal && !session.CanCapturePostconditions(received))
+                        _polling.Start(received, ActionRequirementSession.PostconditionRecheckDelay);
+                    if (temporal && session.TemporalThrough >= ticket.CurrentFrameTime) _flushWhenReady = false;
+                    LimitCompletedProcess();
+                    CancelObsoleteRequests(session, ticket);
                     _verificationWindows.Add(new { request_id = ticket.RequestId, action_id = ticket.ActionId, attempt_id = ticket.AttemptId, phase = ticket.Phase,
                         verification_mode = ticket.PromptMode.ToString(), reply.provider, reply.model,
+                        lane = channel ?? "combined", bounded_inference = session.BoundedInference,
                         bridge_round_trip_ms = Math.Round(roundTripMs, 1),
                         vqa_ids = ticket.Checks.Where(q => ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
                         condition_ids = ticket.Checks.Where(q => !ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
-                        observed_statuses = ticket.Observations.ToDictionary(pair => pair.Key, pair => pair.Value.status),
+                        observed_statuses = ticket.Observations.Where(pair => pair.Value.status != null)
+                            .ToDictionary(pair => pair.Key, pair => pair.Value.status),
+                        unassessed_process_checks = ticket.Observations.Values.Where(q => q.status == null)
+                            .Select(q => new { q.requirement_id, q.reason }).ToArray(),
                         timing_recovery = ticket.TimingRecovery,
                         recheck_ids = ticket.RecheckIds,
                         correction_observations = ticket.Phase == nameof(ActionCheckPhase.NeedsCorrection)
@@ -442,20 +520,23 @@ namespace AHC.VR
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
             catch (Exception e)
             {
-                if (generation == _generation && session == Session && !session.HasLatchedViolation)
+                if (generation == _generation && session == Session && session.IsCurrent(ticket))
                 {
                     session.Fail(ticket, e.Message);
-                    Status = "Check unavailable: " + e.Message + (localOnly ? " Select a local model in AHC > VLM Backend." : "");
+                    if (session.HasLatchedViolation) { Status = PhaseHint(); Save(); return; }
+                    if (e is UnauthorizedAccessException)
+                    {
+                        _authenticationFailed = true;
+                        Cancel();
+                        ResetRuleFrames();
+                    }
+                    Status = "Check unavailable: " + e.Message + (localOnly ? " Select a local model or clear V3 Local Only in AHC > VLM Backend." : "");
                     Debug.LogWarning("[ActionFlow] " + Status, this);
                 }
             }
             finally
             {
-                if (generation == _generation)
-                {
-                    if (temporal) _temporalSending = false;
-                    else _staticSending = false;
-                }
+                _requests.Remove(ticket);
                 if (this != null) Changed?.Invoke();
             }
         }
@@ -518,7 +599,8 @@ namespace AHC.VR
             catch (Exception e)
             {
                 if (generation != _generation || session != Session || Started) return;
-                SupplyGuidanceStatus = "Scan unavailable. Check the camera and bridge, then look again or begin manually.";
+                if (e is UnauthorizedAccessException) _authenticationFailed = true;
+                SupplyGuidanceStatus = _authenticationFailed ? e.Message : "Scan unavailable. Check the camera and bridge, then look again or begin manually.";
                 Debug.LogWarning("[ActionFlow] Preparation scan: " + e.Message, this);
             }
             finally
@@ -536,7 +618,11 @@ namespace AHC.VR
                 ? "This Action does not apply. Skipping it automatically."
                 : "This Action does not apply. Select Skip Action to continue."
             : Session.CheckingApplicability ? "Checking the action condition and preparation in the same view."
-            : Session.NeedsTemporalDrain ? "Result visible. Waiting for the remaining hand observations."
+            : !Session.CanCapturePostconditions(Time.realtimeSinceStartupAsDouble) ? "Result unclear. Adjust the view. Checking again shortly."
+            : Session.CandidateTime.HasValue && (Session.NeedsTemporalDrain || Session.PendingViolationCheck)
+                ? "Result verified. Checking execution."
+            : Session.CompletionCutoff.HasValue && !Session.CanAdvance
+                ? "Result verified. Execution could not be confirmed. Select Retry Action to check a new attempt."
             : Session.Phase == ActionCheckPhase.Preconditions ? "Before starting the Action: waiting for its preconditions."
             : Session.TimingRecovery && Session.Phase == ActionCheckPhase.Ready
                 ? "Start unclear. Checking for active work and possible errors. If you already began, select I started."
@@ -562,7 +648,8 @@ namespace AHC.VR
             : "Perform the Action. Keep the result and any hand activity in view.";
         void Cancel()
         {
-            _staticSending = _temporalSending = _locatingItems = false;
+            _resolvingRoute = _locatingItems = false;
+            _requests.Clear();
             _generation++; _cancellation?.Cancel(); _cancellation?.Dispose(); _cancellation = new CancellationTokenSource();
             Session?.Invalidate();
         }
@@ -581,9 +668,11 @@ namespace AHC.VR
         { Cancel(); Session.ConfirmApplicability(applies); Status = PhaseHint(); Save(); Changed?.Invoke(); }
         public void ConfirmActionCompletion()
         {
-            if (Paused || _applicationPaused || Session == null || Session.HasLatchedViolation || Session.PendingViolationCheck) return;
-            Cancel(); Session.ConfirmActionCompletion(Time.realtimeSinceStartupAsDouble);
-            Status = Session.CanAdvance ? "Action completed by operator confirmation. Next is available." : PhaseHint();
+            if (Paused || _applicationPaused || Session?.CanConfirmActionCompletion != true) return;
+            if (!Session.Procedure.linear_execution) Cancel();
+            Session.ConfirmActionCompletion(Time.realtimeSinceStartupAsDouble);
+            CancelObsoleteRequests(Session);
+            Status = Session.CanAdvance ? "Operator confirmation recorded. Next is available." : PhaseHint();
             Save(); Changed?.Invoke();
         }
         public void Next()

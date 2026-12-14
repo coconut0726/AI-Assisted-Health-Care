@@ -51,6 +51,10 @@ namespace AHC.VR
         public bool Started { get; private set; }
         public bool Paused { get; private set; }
         public bool InFlight { get; private set; }
+        /// <summary>The plan's JSON as loaded, with fields the session ignores (the patient view reads "supplies").</summary>
+        public string PlanJson { get; private set; }
+        /// <summary>Set while something else uses the camera and the bridge (finding items): no checks start.</summary>
+        public bool HoldChecks { get; set; }
         public event Action Changed;
         readonly VerificationPollingSchedule _polling = new();
         CancellationTokenSource _cancellation;
@@ -110,7 +114,7 @@ namespace AHC.VR
         void LoadText(string json, string source)
         {
             Cancel(); Started = false; Paused = false; _polling.Stop();
-            Session = null; LoadError = null; ReportPath = null; SkippedActionNotice = null; PlanSource = source; Plan = null;
+            Session = null; LoadError = null; ReportPath = null; SkippedActionNotice = null; PlanSource = source; Plan = null; PlanJson = json;
             try
             {
                 if (json == null && Patient != null) throw new ArgumentException("The care plan has not loaded yet.");
@@ -180,11 +184,11 @@ namespace AHC.VR
             { _polling.Stop(); return; }
             double now = Time.realtimeSinceStartupAsDouble;
             if (!_polling.Running) _polling.Start(now, Interval);
-            if (_polling.TryConsumeTick(now, Interval, !InFlight)) VerifyNow();
+            if (_polling.TryConsumeTick(now, Interval, !InFlight && !HoldChecks)) VerifyNow();
         }
         public async void VerifyNow()
         {
-            if (!Started || Paused || _applicationPaused || InFlight || !HasImageChecks || Session.Applicability == ActionRequirementSession.NotApplicable) return;
+            if (!Started || Paused || _applicationPaused || InFlight || HoldChecks || !HasImageChecks || Session.Applicability == ActionRequirementSession.NotApplicable) return;
             var session = Session; int generation = _generation;
             _cancellation ??= new CancellationTokenSource();
             var cancellation = _cancellation.Token;

@@ -112,8 +112,10 @@ namespace HomeCare.Guidance
         /// </summary>
         /// <param name="boxesOnly">Only outline what was found (no guidance card, arrow or hint), and add to the boxes
         /// already shown instead of replacing them: for the supply check before any step has started.</param>
+        /// <param name="provider">Ask the PC bridge for this provider ("gemini") even while its route is local.</param>
         public async Task<DetectionOutcome> FindAsync(string request, ProcedureRequirements procedure, ProcedureStep step,
-            IEnumerable<string> stepItemNames, string endpoint, string model, CancellationToken cancellation, bool boxesOnly = false)
+            IEnumerable<string> stepItemNames, string endpoint, string model, CancellationToken cancellation, bool boxesOnly = false,
+            string provider = null)
         {
             if (_camera == null) throw new InvalidOperationException("Object detection was not initialised.");
             // Invalidate any earlier request; its boxes stay until this result replaces them (a refresh does not blink).
@@ -132,7 +134,7 @@ namespace HomeCare.Guidance
                 outcome.CameraPosition = frame.CameraPose.position;
 
                 string body = DetectionProtocol.CreateRequest(procedure, step, request, stepItemNames, frame.Jpeg, model);
-                var response = await VerificationBridgeClient.PostAsync(endpoint, body, timeout.Token);
+                var response = await VerificationBridgeClient.PostAsync(endpoint, body, timeout.Token, provider);
                 outcome.Result = DetectionProtocol.Parse(response);
                 if (this == null || id != _request) { outcome.Superseded = true; return outcome; }
                 if (boxesOnly)

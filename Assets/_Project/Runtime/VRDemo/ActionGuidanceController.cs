@@ -11,10 +11,19 @@ using UnityEngine.UI;
 
 namespace AHC.VR
 {
+    /// <summary>
+    /// The V3 headset UI. Patients and caregivers see <see cref="ActionPatientView"/> (the earlier caregiver screens, the
+    /// guide character and its voice, item boxes). The developer panel shows the Action checks in full: requirement ids,
+    /// phases, provider, operator confirmations. Toggle it with Y on the left controller or F1 in the Editor.
+    /// </summary>
     [RequireComponent(typeof(ActionGuidanceSession))]
     public sealed class ActionGuidanceController : MonoBehaviour
     {
         public float hudDistance = 1f, hudHeight = 0.08f;
+        [Tooltip("Show the developer panel (requirement ids, phases, provider, operator tools) instead of the patient screens. Y on the left controller or F1 switches at run time.")]
+        public bool developerPanel;
+        [Tooltip("The guide character (Assets/_Project/Art/Ghost/Ghost.fbx). It appears in front of the first view and speaks the instructions; without it a voice bar shows them.")]
+        public GameObject ghostModel;
         ActionGuidanceSession _care;
         Transform _head;
         RectTransform _hud;
@@ -29,6 +38,11 @@ namespace AHC.VR
         readonly List<Button> _confirmationButtons = new();
         readonly List<Button> _conditionalButtons = new();
         ActionEntryFlow _entry;
+        ActionPatientView _patient;
+        ActionItemFinder _items;
+        VoiceGuide _voice;
+        GhostCompanion _ghost;
+        string _lastLine = "";
 
         void Start()
         {
@@ -57,16 +71,60 @@ namespace AHC.VR
             follow.gameObject.layer = LayerMask.NameToLayer("UI");
             var canvas = Ui.WorldCanvas("Action Requirements", follow.transform, new Vector2(1440, 1000), 0.001f, camera);
             canvas.gameObject.AddComponent<GraphicRaycaster>(); _hud = (RectTransform)canvas.transform;
+
+            _items = TryGetComponent<ActionItemFinder>(out var finder) ? finder : gameObject.AddComponent<ActionItemFinder>();
+            _items.Init(_head);
+            _items.Changed += MarkDirty;
+            _items.Spoke += Say;
+            if (TryGetComponent(out _voice) && _voice.enabled)
+            {
+                _voice.Heard += text => { if (!_entry.Active && !developerPanel) _patient.OnHeard(text); };
+                _voice.Changed += MarkDirty;
+            }
+            else _voice = null;
+            if (ghostModel != null) _ghost = GhostCompanion.Spawn(ghostModel, transform, _head); // appears in the first view, then stays
+            _patient = new ActionPatientView(_care, _items, _voice, _ghost != null, Say, Repeat, _entry.GoToStart, _entry.NewRun);
             Refresh();
         }
         void OnDestroy() { if (_care != null) _care.Changed -= MarkDirty; _entry?.Dispose(); }
         void MarkDirty() => _dirty = true;
+
+        /// <summary>The guide says a line: in the character's bubble and aloud.</summary>
+        void Say(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) return;
+            _lastLine = line;
+            if (_ghost != null) _ghost.Say(line);
+            if (_voice != null) _voice.Speak(line);
+        }
+
+        void Repeat()
+        {
+            if (_ghost != null) _ghost.Repeat();
+            if (_voice != null) _voice.Speak(_lastLine);
+        }
+
+        static bool KeyDown(Key k) => Keyboard.current != null && Keyboard.current[k].wasPressedThisFrame;
+
         void Update()
         {
             if (_care == null) return;
+            if (OVRInput.GetDown(OVRInput.Button.Four) || KeyDown(Key.F1)) { developerPanel = !developerPanel; _layoutKey = null; _dirty = true; }
+            _items.Sync();
             if (_entry.Active)
             {
                 _entry.Tick();
+                if (_dirty) Refresh();
+                return;
+            }
+            if (!developerPanel)
+            {
+                _patient.Tick();
+                if (OVRInput.GetDown(OVRInput.Button.One) || KeyDown(Key.Space) || KeyDown(Key.Enter)) _patient.Primary();
+                else if (OVRInput.GetDown(OVRInput.Button.Three) || KeyDown(Key.X)) _patient.Find();
+                else if (OVRInput.GetDown(OVRInput.Button.Two) || KeyDown(Key.B)) _patient.SkipCheck();
+                else if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick) || KeyDown(Key.V)) { if (_voice != null) _voice.ToggleListening(); }
+                else if (KeyDown(Key.R)) Repeat();
                 if (_dirty) Refresh();
                 return;
             }
@@ -92,6 +150,14 @@ namespace AHC.VR
                 if (entryKey == _layoutKey) return;
                 _layoutKey = entryKey; _status = null; ClearPanel();
                 _entry.Build(_hud);
+                return;
+            }
+            if (!developerPanel)
+            {
+                string patientKey = _patient.LayoutKey;
+                if (patientKey == _layoutKey) return;
+                _layoutKey = patientKey; _status = null; ClearPanel();
+                _patient.Build(_hud);
                 return;
             }
             string key = session == null ? _care.LoadError + _care.CloudLoading + _care.CloudError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable;

@@ -167,6 +167,34 @@ namespace AHC.VR.EditorTools
             return result;
         }
 
+        const string V3ApkPath = "build/care_guidance_v3.apk";
+
+        /// <summary>
+        /// Builds an APK that starts in the V3 scene (pairing, recording, image checks) and also contains VRGuidanceDemo,
+        /// which the "Nurse" demo button opens. The project's Build Settings are not changed. The headset reaches the
+        /// local Qwen bridge on the PC over USB: adb reverse tcp:8765 tcp:8765.
+        /// </summary>
+        [MenuItem("AHC/Build V3 APK")]
+        public static string BuildV3Apk()
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+                return "Switch the build target to Android first.";
+            if (Resources.Load<TextAsset>(HomeCare.Procedures.Actions.CarePlanCloud.TokenResource) == null)
+                Debug.LogWarning("[AHC] No demo token (AHC > Cloud Plan > Set Access Token): the James demo will use its bundled plan only.");
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { "Assets/_Project/Scenes/VRGuidanceDemo_V3.unity", ScenePath },
+                locationPathName = V3ApkPath,
+                target = BuildTarget.Android,
+                options = BuildOptions.None,
+            });
+            var s = report.summary;
+            string result = $"{s.result}: {V3ApkPath} ({s.totalSize / (1024f * 1024f):F1} MB, {s.totalTime.TotalSeconds:F0} s, {s.totalErrors} errors)";
+            Debug.Log("[AHC] V3 APK " + result);
+            if (s.result != UnityEditor.Build.Reporting.BuildResult.Succeeded && Application.isBatchMode) EditorApplication.Exit(1);
+            return result;
+        }
+
         [MenuItem("AHC/Add VR Demo to Scene")]
         static void AddToScene()
         {

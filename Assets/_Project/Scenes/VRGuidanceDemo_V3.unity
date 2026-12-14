@@ -4170,6 +4170,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::AHC.VR.ActionGuidanceController
   hudDistance: 1
   hudHeight: 0.08
+  developerPanel: 0
+  ghostModel: {fileID: 919132149155446097, guid: 8bbe955911482f14ca91d7c5413fe150, type: 3}
 --- !u!4 &1835049243
 Transform:
   m_ObjectHideFlags: 0

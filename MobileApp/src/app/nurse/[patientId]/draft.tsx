@@ -13,8 +13,7 @@ import { Banner, Body, Button, Card, Label, Nav, Screen, T } from '@/ui/componen
 import { confirm, notify } from '@/ui/dialogs';
 import { color } from '@/ui/theme';
 
-// N15 Review Recording: the plan made from the nurse's words, and what they said. Nothing is in use until "Use this plan".
-export default function ReviewRecording() {
+export default function RecordedCarePlan() {
   const { patientId, patient, current, demo, reload } = usePlan();
   const { session, ended } = useSession();
   const token = session?.token ?? '';
@@ -41,7 +40,7 @@ export default function ReviewRecording() {
   if (demo) return <Redirect href={{ pathname: '/nurse/[patientId]', params: { patientId } }} />;
   if (!patient || !current) return <Screen><PlanStatus /></Screen>;
 
-  const warnings = draft ? [...new Set(allActions(draft.plan).flatMap((a) => a.associated_constraints))] : [];
+  const warnings = draft && !draft.plan.linear_execution ? [...new Set(allActions(draft.plan).flatMap((a) => a.associated_constraints))] : [];
 
   const back = (saved?: boolean) => router.dismissTo({ pathname: '/nurse/[patientId]', params: saved ? { patientId, saved: '1' } : { patientId } });
 
@@ -62,8 +61,8 @@ export default function ReviewRecording() {
     }
   };
 
-  const use = (d: Draft) =>
-    confirm('Use this plan?', `It replaces ${patient.name}’s current plan. The headset loads it at the next session.`, 'Use', () =>
+  const publish = (d: Draft) =>
+    confirm('Publish care plan?', `It replaces ${patient.name}’s current plan. The headset loads it at the next session.`, 'Publish', () =>
       void act(
         async () => {
           await drafts.accept(token, patientId, d.id, current.version);
@@ -74,7 +73,7 @@ export default function ReviewRecording() {
     );
 
   const discard = (d: Draft) =>
-    confirm('Discard this recording?', 'The draft is deleted. The current plan stays as it is.', 'Discard', () =>
+    confirm('Discard this care plan?', 'This deletes the generated plan and its transcript.', 'Discard', () =>
       void act(
         () => drafts.discard(token, patientId, d.id),
         () => back(),
@@ -83,22 +82,22 @@ export default function ReviewRecording() {
 
   return (
     <Screen>
-      <Nav title="Review recording" sub={draft ? `${patient.name} · recorded ${draftTime(draft)}` : patient.name} back />
+      <Nav title="Care plan from recording" sub={draft ? `${patient.name} · recorded ${draftTime(draft)}` : patient.name} back />
       <Body>
         {error && <Banner tone="red">{error}</Banner>}
         {draft === undefined && !error && <ActivityIndicator color={color.primary} />}
-        {draft === null && <Banner>There is no recording to review.</Banner>}
+        {draft === null && <Banner>No generated care plan is available.</Banner>}
         {draft && (
           <>
             <View style={styles.quote}>
-              <Label>What you said</Label>
+              <Label>Transcript</Label>
               <T size={14}>“{draft.transcript}”</T>
             </View>
             <T w="semibold" size={17}>
               {draft.procedure_title}
             </T>
             <SuppliesCard plan={draft.plan} />
-            <StepList plan={draft.plan} initiallyOpen={draft.plan.steps.map((s) => s.step_id)} />
+            <StepList key={draft.id} plan={draft.plan} initiallyOpen={draft.plan.steps.map((s) => s.step_id)} />
             {warnings.length > 0 && (
               <Card style={{ gap: 6 }}>
                 <T w="semibold">Warnings you said</T>
@@ -112,9 +111,8 @@ export default function ReviewRecording() {
                 </T>
               </Card>
             )}
-            <SafetyRules plan={draft.plan} caption="Checked the whole time, in every home session" />
-            <Banner tone="amber">Using it replaces the current plan. You can edit every step afterwards.</Banner>
-            <Button label={busy ? 'Saving…' : 'Use this plan'} onPress={() => use(draft)} disabled={busy} />
+            {!draft.plan.linear_execution && <SafetyRules plan={draft.plan} caption="Checked the whole time, in every home session" />}
+            <Button label={busy ? 'Saving…' : 'Publish care plan'} onPress={() => publish(draft)} disabled={busy} />
             <Button kind="outline" label="Discard" onPress={() => discard(draft)} disabled={busy} />
           </>
         )}

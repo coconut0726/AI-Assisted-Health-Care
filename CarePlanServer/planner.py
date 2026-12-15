@@ -15,8 +15,7 @@ from pathlib import Path
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/interactions"
 SCHEMA_VERSION = "action_requirements_v1"
-ERROR_TYPES = ("wrong_object", "spatial_error", "technique_error", "measurement_error", "timing_parameter_error")
-MODEL_SOURCES = ("explicit_instruction", "graph_dependency", "expert_prior", "inferred")
+MODEL_SOURCES = ("explicit_instruction", "expert_prior")
 PROMPTS = Path(__file__).resolve().parent / "prompts"
 ATTEMPTS = 3
 PARALLEL = 8  # each Action is enriched on its own, so several can run at once
@@ -75,24 +74,19 @@ def obj(**props):
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
-def _requirement():
-    return obj(requirement_id=TEXT, condition=TEXT, source=choice(*MODEL_SOURCES), source_reference=TEXT, requires_expert_review=BOOL)
-
-
-def _error(is_global):
-    props = dict(criterion_id=TEXT, error_type=choice(*ERROR_TYPES), violation_condition=TEXT, compliance_condition=TEXT,
-                 applicability_condition=TEXT, related_requirement_ids=many(TEXT), source=choice(*MODEL_SOURCES),
-                 source_reference=TEXT, requires_expert_review=BOOL)
-    if is_global:
-        props["relevant_action_ids"] = many(TEXT, minItems=2)
-    return obj(**props)
+ASSISTANCE_SCHEMA = obj(error=TEXT, correction=TEXT, recovery_type=choice("correct_and_recheck", "retry_action", "human_confirmation"),
+                        source_reference=TEXT)
+STATE_CHECK_SCHEMA = obj(requirement_id=TEXT, condition=TEXT, vqa_question=TEXT, error_assistance=ASSISTANCE_SCHEMA,
+                         source=choice(*MODEL_SOURCES), source_reference=TEXT, requires_expert_review=BOOL)
+EXECUTION_RULE_SCHEMA = obj(description=TEXT, source=choice(*MODEL_SOURCES), source_reference=TEXT, vqa_question=TEXT,
+                            error_assistance=ASSISTANCE_SCHEMA)
+MANUAL_CONFIRMATION_SCHEMA = obj(description=TEXT, source=choice(*MODEL_SOURCES), source_reference=TEXT)
 
 
 GRAPH_SCHEMA = obj(
     procedure_title=TEXT, instruction=TEXT,
-    steps=many(obj(step_id=TEXT, step_name=TEXT, step_description=TEXT, dependencies=many(TEXT, maxItems=0), actions=many(obj(
-        action_id=TEXT, instruction=TEXT, original_text=TEXT, dependencies=many(TEXT),
-        conditional_dependencies=many(obj(action_id=TEXT, condition=TEXT)), applicability_condition=TEXT,
+    steps=many(obj(step_id=TEXT, step_name=TEXT, step_description=TEXT, actions=many(obj(
+        action_id=TEXT, instruction=TEXT, original_text=TEXT, applicability_condition=TEXT,
         actor=many(TEXT), tools=many(TEXT), materials=many(TEXT), contact_media=many(TEXT), targets=many(TEXT),
         associated_constraints=many(TEXT))))),
     context_notes=many(TEXT), review_notes=many(TEXT))
@@ -100,13 +94,12 @@ GRAPH_SCHEMA = obj(
 TRANSCRIPT_SCHEMA = obj(speech_present=BOOL, transcript=TEXT, title=TEXT)
 
 
-def enrichment_schema(action_id):
-    """For one Action, or for the shared rules when action_id is None."""
-    update = obj(action_id=choice(action_id) if action_id else TEXT, manual_completion_required=BOOL, preconditions=many(_requirement()),
-                 postconditions=many(_requirement()), error_criteria=many(_error(False)), review_notes=many(TEXT))
-    count = 1 if action_id else 0
-    rules = many(_error(True)) if not action_id else many(_error(True), maxItems=0)
-    return obj(action_updates=many(update, minItems=count, maxItems=count), procedure_error_criteria=rules, review_notes=many(TEXT))
+def enrichment_schema(action):
+    update = obj(action_id=choice(action["action_id"]),
+                 pre=obj(applies_if=choice(action["applicability_condition"]), readiness_checks=many(STATE_CHECK_SCHEMA)),
+                 post=many(STATE_CHECK_SCHEMA), execution_rules=many(EXECUTION_RULE_SCHEMA),
+                 manual_confirmations=many(MANUAL_CONFIRMATION_SCHEMA), review_notes=many(TEXT))
+    return obj(action_updates=many(update, minItems=1, maxItems=1), review_notes=many(TEXT))
 
 
 # ---- steps ----
@@ -125,13 +118,34 @@ def transcribe(complete, wav):
     return (text, title) if answer.get("speech_present") else ("", "")
 
 
+def _validate_response(value, schema, path="response"):
+    expected = schema["type"]
+    if type(value) is not {"object": dict, "array": list, "string": str, "boolean": bool}[expected]:
+        raise ValueError(f"{path} must be a JSON {expected}.")
+    if expected == "object":
+        fields = schema["properties"]
+        if value.keys() != fields.keys():
+            raise ValueError(f"{path} must contain exactly: {', '.join(fields)}.")
+        for field, child in value.items():
+            _validate_response(child, fields[field], f"{path}.{field}")
+    elif expected == "array":
+        if not schema.get("minItems", 0) <= len(value) <= schema.get("maxItems", len(value)):
+            raise ValueError(f"{path} must contain exactly one update for the requested Action.")
+        for i, child in enumerate(value):
+            _validate_response(child, schema["items"], f"{path}[{i}]")
+    elif "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{path} must match one of the supplied values: {schema['enum']}.")
+
+
 def _retry(complete, system, request, schema, check):
     """Asks, checks, and on a rejected answer asks again with the reason, as ActionRequirementAuthoring does."""
     request = dict(request)
     for attempt in range(ATTEMPTS):
         raw = complete(system, [{"type": "text", "text": json.dumps(request, ensure_ascii=False, indent=2)}], schema)
         try:
-            return check(json.loads(raw))
+            answer = json.loads(raw)
+            _validate_response(answer, schema)
+            return check(answer)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             if attempt == ATTEMPTS - 1:
                 raise PlannerError("The AI's plan did not pass the checks: " + str(exc)) from exc
@@ -141,12 +155,9 @@ def _retry(complete, system, request, schema, check):
 
 def decompose(complete, instruction, goal, validate):
     def check(graph):
-        graph = dict(graph, schema_version=SCHEMA_VERSION, task_goal=goal, procedure_error_criteria=[])
         if graph.get("instruction") != instruction:
             raise ValueError("The model changed the original instruction.")
-        validate(graph, False)
-        if any(s.get("dependencies") for s in graph["steps"]):
-            raise ValueError("All Step dependencies must be []; keep only source-supported Action edges.")
+        validate(dict(graph, schema_version=SCHEMA_VERSION, task_goal=goal, linear_execution=True), False)
         return graph
 
     return _retry(complete, prompt("decompose_actions"), {"procedure_title": goal, "original_instruction": instruction}, GRAPH_SCHEMA, check)
@@ -156,114 +167,76 @@ def _actions(plan):
     return [a for s in plan["steps"] for a in s["actions"]]
 
 
-def _walk(node):
-    yield node
-    for child in node.values() if isinstance(node, dict) else node if isinstance(node, list) else ():
-        yield from _walk(child)
+def _normalize_update(update, instruction):
+    """Convert the four model-facing groups into the published v1 plan fields used by Unity and mobile."""
+    pre, post = update["pre"]["readiness_checks"], update["post"]
+    rules, manual = update["execution_rules"], update["manual_confirmations"]
+    if not post and not manual:
+        raise ValueError("An Action without a visual postcondition needs a manual confirmation describing what to check.")
+    if any(row["source"] != "explicit_instruction" for row in pre + post + rules + manual):
+        raise ValueError("The model cited a nurse prior that was not supplied.")
+    for row in pre + post + rules:
+        if not row["vqa_question"].strip():
+            raise ValueError("Each visual check needs one VQA question.")
+        draft = row["error_assistance"]
+        quote = draft["source_reference"]
+        if quote and (not quote.strip() or quote not in instruction):
+            raise ValueError("Correction source must quote the original instruction.")
+        if draft["correction"] or draft["recovery_type"] != "human_confirmation":
+            if not all(draft[key].strip() for key in ("error", "correction", "source_reference")):
+                raise ValueError("Unsupported guidance must use human_confirmation and an empty correction.")
+
+    prefix = update["action_id"] + "_"
+    seen = set()
+    for row in pre + post:
+        rid = row["requirement_id"]
+        if not rid.strip() or rid in seen:
+            raise ValueError(f"Missing or duplicate requirement ID within one Action: {rid}")
+        seen.add(rid)
+        if not rid.startswith(prefix):
+            row["requirement_id"] = prefix + rid
+
+    reviews = [dict(row, mode="violation_only") for row in rules]
+    reviews.extend(dict(row, mode="manual_confirmation", vqa_question="") for row in manual)
+    return {"preconditions": pre, "postconditions": post, "process_reviews": reviews, "error_criteria": [],
+            "manual_completion_required": not post}
 
 
-def _check_batch(batch, action_id):
-    updates, rules = batch["action_updates"], batch["procedure_error_criteria"]
-    if action_id is None and updates or action_id is not None and (len(updates) != 1 or updates[0]["action_id"] != action_id or rules):
-        raise ValueError("The model changed the requested Action scope.")
-    for node in _walk(batch):
-        if isinstance(node, dict):
-            if node.get("source") == "author_edit":
-                raise ValueError("author_edit is reserved for nurse edits.")
-            if node.get("source") == "expert_prior":
-                raise ValueError("The model cited expert knowledge that was not supplied.")
-            if any(k.lower().startswith("evidence") for k in node):
-                raise ValueError("The model added an observation specification.")
-    return batch
-
-
-def enrich(complete, graph, validate):
+def enrich(complete, graph, goal, validate):
     system = prompt("generate_action_requirements")
-    task_graph = {k: v for k, v in graph.items() if k not in ("schema_version", "task_goal", "procedure_error_criteria")}
-
-    def request(action_id, existing=None):
-        return {"original_instruction": graph["instruction"], "task_graph": task_graph, "nurse_prior": None,
-                "requested_action_ids": [action_id] if action_id else [], "include_procedure_error_criteria": action_id is None,
-                "existing_action_checks": existing}
+    plan = dict(copy.deepcopy(graph), schema_version=SCHEMA_VERSION, task_goal=goal, linear_execution=True, procedure_error_criteria=[])
+    for step in plan["steps"]:
+        step["dependencies"] = []
+        for action in step["actions"]:
+            action.update(dependencies=[], conditional_dependencies=[])
 
     def local(action):
         action_id = action["action_id"]
+        request = {"original_instruction": graph["instruction"], "task_graph": graph, "nurse_prior": None,
+                   "requested_action_id": action_id}
 
         def check(batch):
-            # Merge this Action alone, so its mistakes are corrected now and not after the whole plan is made.
-            merged = merge(graph, [_check_batch(batch, action_id)], partial=True)
-            validate(merged, False)
-            return batch
+            update = batch["action_updates"][0]
+            fields = _normalize_update(update, graph["instruction"])
+            # Validate just this Action's additions so invalid output is retried in its own request.
+            trial = copy.deepcopy(plan)
+            next(a for a in _actions(trial) if a["action_id"] == action_id).update(fields)
+            validate(trial, False)
+            return fields, [f"{action_id}: {note}" for note in update["review_notes"]] + batch["review_notes"]
 
-        return _retry(complete, system, request(action_id), enrichment_schema(action_id), check)
+        return _retry(complete, system, request, enrichment_schema(action), check)
 
     with ThreadPoolExecutor(PARALLEL) as pool:
         batches = list(pool.map(local, _actions(graph)))
-    existing = [{"action_id": u["action_id"], "conditions": [q["condition"] for q in u["preconditions"] + u["postconditions"]]
-                 + [e["compliance_condition"] for e in u["error_criteria"]]} for b in batches for u in b["action_updates"]]
-
-    def check_shared(batch):
-        merged = merge(graph, batches + [_check_batch(batch, None)])
-        validate(merged, True)
-        return merged
-
-    return _retry(complete, system, request(None, existing), enrichment_schema(None), check_shared)
-
-
-def _namespace(update, aliases):
-    """Each request sees one Action, so its local ids get the Action's id as a prefix."""
-    update = copy.deepcopy(update)
-    prefix, local = update["action_id"] + "_", {}
-    for q in update["preconditions"] + update["postconditions"]:
-        old = q["requirement_id"]
-        if not old or old in local:
-            raise ValueError(f"Missing or duplicate requirement ID within one Action: {old}")
-        local[old] = q["requirement_id"] = old if old.startswith(prefix) else prefix + old
-        aliases.setdefault(old, set()).add(local[old])
-    for e in update["error_criteria"]:
-        if not e["criterion_id"].startswith(prefix):
-            e["criterion_id"] = prefix + e["criterion_id"]
-        e["related_requirement_ids"] = [local.get(r, r) for r in e["related_requirement_ids"]]
-    return update
-
-
-def merge(graph, batches, partial=False):
-    plan = copy.deepcopy(graph)
-    by_id, seen, aliases, rules = {a["action_id"]: a for a in _actions(plan)}, set(), {}, []
-    notes = list(plan.get("review_notes") or [])
-    for batch in batches:
-        for token in batch["action_updates"]:
-            action_id = token["action_id"]
-            if action_id not in by_id or action_id in seen:
-                raise ValueError(f"Unknown or duplicate Action update: {action_id}")
-            seen.add(action_id)
-            if not isinstance(token["manual_completion_required"], bool):
-                raise ValueError(action_id + " needs an explicit manual_completion_required flag.")
-            update = _namespace(token, aliases)
-            for key in ("manual_completion_required", "preconditions", "postconditions", "error_criteria"):
-                by_id[action_id][key] = update[key]
-            # The flag follows from the checks: no visible result means the caregiver confirms.
-            by_id[action_id]["manual_completion_required"] = not update["postconditions"]
-            notes += [f"{action_id}: {n}" for n in token.get("review_notes") or []]
-        rules += copy.deepcopy(batch["procedure_error_criteria"])
-        notes += batch.get("review_notes") or []
-    if not partial and len(seen) != len(by_id):
-        raise ValueError("Not every Action was enriched.")
-    for a in by_id.values():
-        for key in ("preconditions", "postconditions", "error_criteria"):
-            a.setdefault(key, [])
-        a.setdefault("manual_completion_required", False)
-    known = {q["requirement_id"] for a in by_id.values() for q in a["preconditions"] + a["postconditions"]}
-    for e in [e for a in by_id.values() for e in a["error_criteria"]] + rules:
-        resolved = []
-        for ref in e["related_requirement_ids"]:
-            options = {ref} if ref in known else aliases.get(ref, set())
-            if len(options) != 1:
-                raise ValueError(f"Unknown or ambiguous requirement reference: {ref}")
-            resolved += options
-        e["related_requirement_ids"] = resolved
-    plan["procedure_error_criteria"] = rules
+    notes = plan["review_notes"]
+    for action, (fields, review_notes) in zip(_actions(plan), batches):
+        action.update(fields)
+        notes.extend(review_notes)
     plan["review_notes"] = list(dict.fromkeys(notes))
+    try:
+        validate(plan, True)
+    except ValueError as exc:
+        raise PlannerError("The assembled plan did not pass the checks: " + str(exc)) from exc
     return plan
 
 
@@ -280,6 +253,6 @@ def supplies_of(plan):
 
 def make_plan(complete, instruction, goal, validate):
     """validate(plan, requirements) raises ValueError with a reason, like the headset's ActionProcedureJson.Validate."""
-    plan = enrich(complete, decompose(complete, instruction, goal, validate), validate)
+    plan = enrich(complete, decompose(complete, instruction, goal, validate), goal, validate)
     plan["supplies"] = supplies_of(plan)
     return plan

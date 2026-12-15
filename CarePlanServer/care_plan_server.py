@@ -501,7 +501,7 @@ class BaseStore:
     document store accounts.py uses: get_doc, put_doc, create_doc (False if it exists), delete_doc, take_doc
     (read and delete in one step, so a code works once), all_docs and query."""
 
-    def save(self, patient_id, base_version, plan, fill, updated_by="nurse"):
+    def save(self, patient_id, base_version, plan, fill, updated_by="nurse", *, enable_watch_out=False):
         """Returns (status, payload). status: 200, 400, 404, 409 or 422."""
         if updated_by not in ("ai", "nurse"):
             return 400, {"error": "updated_by must be ai or nurse"}
@@ -516,6 +516,12 @@ class BaseStore:
             validate_plan(prepared)
         except PlanError as exc:
             return 422, {"error": str(exc)}
+        if enable_watch_out:
+            for step in prepared["steps"]:
+                for action in step["actions"]:
+                    for review in action.get("process_reviews", []):
+                        if review["mode"] == "violation_only":
+                            review["reviewed"] = True
         record = make_record(patient_id, current["version"] + 1, updated_by, prepared, changed_step_ids(current["plan"], prepared))
         if not self._commit(patient_id, current["version"], record):
             latest = self.latest(patient_id)
@@ -878,7 +884,7 @@ def create_server(host, port, store, fill, token="", admin_token="", complete=No
                 if not isinstance(base_version, int) or isinstance(base_version, bool) or not isinstance(plan, dict):
                     raise ApiError(400, "Expected {base_version, plan}")
                 updated_by = "nurse" if who["kind"] == "nurse" else body.get("updated_by", "nurse")
-                return store.save(patient_id, base_version, plan, fill, updated_by)
+                return store.save(patient_id, base_version, plan, fill, updated_by, enable_watch_out=who["kind"] == "nurse")
             if method == "GET" and not rest:
                 return 200, accounts.summary(patient_id)
             if method == "POST" and rest == ["transcribe"]:
@@ -889,7 +895,7 @@ def create_server(host, port, store, fill, token="", admin_token="", complete=No
                 return 200, recordings.get_draft(who, patient_id)
             if method == "POST" and rest == ["draft", "accept"]:
                 return recordings.accept_draft(who, patient_id, self.body(),
-                                               lambda base, plan: store.save(patient_id, base, plan, fill, "nurse"))
+                                               lambda base, plan: store.save(patient_id, base, plan, fill, "nurse", enable_watch_out=True))
             if method == "DELETE" and len(rest) == 2 and rest[0] == "draft":
                 return 200, recordings.discard_draft(who, patient_id, rest[1])
             if rest[:1] in (["headset"], ["devices"], ["invites"]):

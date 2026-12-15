@@ -169,6 +169,7 @@ namespace AHC.VR
             }
             string key = session == null ? _care.LoadError : session.RunId + ":" + session.ActionIndex + ":" + session.Phase + ":" + _care.Started + ":" + session.Applicability + ":" + _care.SkippedActionNotice + ":" + _care.autoSkipNotApplicable + ":" + _care.autoAdvance;
             key += ":" + _shownMode;
+            if (session?.TracksAttemptInRoi == true) key += ":" + session.ResultCheckRequested;
             if (!_care.Started) key += ":" + _care.CloudLoading + ":" + _care.CloudError + ":" + _care.Scanning;
             if (session?.HasAssistance == true)
                 key += ":" + session.AttemptId + ":" + string.Join(",", session.AssistanceChecks.Select(q => q.requirement_id));
@@ -208,9 +209,7 @@ namespace AHC.VR
                 {
                     ActionRequirementSession.Observed => "Violation observed",
                     ActionRequirementSession.NotObserved => "Not seen in these views",
-                    _ => waiting ? "waiting" : result?.status ?? (check?.IsProcess == true
-                        ? result == null ? "Awaiting observation" : "No process verdict"
-                        : "unknown")
+                    _ => waiting ? "waiting" : result?.status ?? (check?.IsProcess == true ? "Awaiting observation" : "unknown")
                 };
                 pair.Value.text = status + (_care.Session.IsHumanConfirmed(pair.Key) ? " · operator confirmed" : "") +
                     (string.IsNullOrEmpty(result?.reason) ? "" : " — " + result.reason);
@@ -362,6 +361,7 @@ namespace AHC.VR
                 var controls = Ui.Row(panel.transform, "Controls", 10);
                 if (!notApplicable && !s.HasLatchedViolation)
                     _checkNow = Ui.Button(controls.transform, s.RecheckingResult ? "Recheck" : "Check now", false, _care.VerifyNow);
+                if (s.CanRequestResultCheck) Ui.Button(controls.transform, _care.EndActionLabel, false, _care.CheckResult);
                 Ui.Button(controls.transform, notApplicable ? "Recheck condition" : "Retry Action", false, _care.Retry, "R");
                 Ui.Button(controls.transform, "Pause / resume", false, _care.TogglePause, "P");
                 _next = Ui.Button(controls.transform, notApplicable ? "Skip Action" : "Next Action", true, _care.Next, "A");

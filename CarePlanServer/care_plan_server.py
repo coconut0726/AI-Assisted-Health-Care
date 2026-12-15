@@ -152,7 +152,7 @@ def _check_attempt_conditions(action, states):
 
 
 def _check_process_reviews(action, instruction):
-    # Authoring metadata only. Do not run Watch-out completion or AI fill on these rows.
+    # These rules already describe a visible event and don't need legacy Watch-out completion.
     seen = set()
     for item in _arr(action, "process_reviews", action["action_id"]):
         if not isinstance(item, dict) or item.get("mode") not in ("violation_only", "manual_confirmation"):
@@ -163,8 +163,8 @@ def _check_process_reviews(action, instruction):
         if key in seen:
             raise PlanError("Duplicate process review.")
         seen.add(key)
-        if item.get("source") not in ("explicit_instruction", "expert_prior"):
-            raise PlanError("A process review needs an instruction or supplied nurse quote.")
+        if item.get("source") not in ("explicit_instruction", "expert_prior", "author_edit"):
+            raise PlanError("A process review needs an instruction, supplied nurse quote, or author edit.")
         _provenance(item["source"], item.get("source_reference"), False, instruction)
         if not isinstance(item.get("reviewed", False), bool):
             raise PlanError("Invalid process review status.")

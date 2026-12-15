@@ -25,7 +25,7 @@ namespace HomeCare.Procedures.Actions
         public bool BoundedInference { get; private set; }
         public bool ParallelPreparation => BoundedInference && Phase == ActionCheckPhase.Preconditions;
         public bool StateFull => _pending.Count(t => t.Lane != VerificationLane.Temporal) >=
-            (BoundedInference && (SplitMonitoring || ParallelPreparation) ? 3 : 1);
+            (BoundedInference && ((SplitMonitoring && !TracksAttemptInRoi) || ParallelPreparation) ? 3 : 1);
         // Keep the reservation until each earlier window has been accounted for. A fast
         // response must never move the coverage watermark past a slow or failed request.
         sealed class HandWindow
@@ -37,7 +37,7 @@ namespace HomeCare.Procedures.Actions
         readonly List<HandWindow> _windows = new();
         public double ReservedThrough => _windows.Count == 0 ? TemporalThrough : _windows[_windows.Count - 1].Through;
         public ActionObservationFrame[] RetryWindow => _windows.FirstOrDefault(w => w.Ticket == null)?.Frames;
-        public bool ProcessFull => !BoundedInference ? TemporalBusy :
+        public bool ProcessFull => !BoundedInference || TracksAttemptInRoi ? TemporalBusy :
             _pending.Any(t => t.Lane == VerificationLane.Temporal && t.CurrentFrameId == null) ||
             (_windows.Count >= 2 && RetryWindow == null);
         public bool WaitingForProcess => BoundedInference && ProcessTarget.HasValue &&
@@ -54,15 +54,22 @@ namespace HomeCare.Procedures.Actions
         }
 
         readonly bool _splitVerification;
-        public bool SplitMonitoring => _splitVerification && !Completed && !UsesTiming &&
-            Phase == ActionCheckPhase.Completion && Applicability == "applies" && !HasLatchedViolation;
+        public bool TracksAttemptInRoi => _splitVerification && CurrentAction.roi_attempt_tracking && _initiation != null && _end != null;
+        public bool SplitMonitoring => _splitVerification && !Completed && Applicability == "applies" && !HasLatchedViolation &&
+            (TracksAttemptInRoi ? Phase == ActionCheckPhase.Ready || Phase == ActionCheckPhase.InProgress || AfterEnd
+                : !UsesTiming && Phase == ActionCheckPhase.Completion);
+        public bool CanCheckHandWindow => SplitMonitoring && (TracksAttemptInRoi ? !AfterEnd : HasTemporalChecks);
+        public bool CanCheckStatic => SplitMonitoring && HasStaticChecks && (!TracksAttemptInRoi || AfterEnd);
+        double? _manualEndTime;
+        public bool ResultCheckRequested => _manualEndTime.HasValue;
+        public bool CanRequestResultCheck => TracksAttemptInRoi && CanCheckHandWindow && !ResultCheckRequested;
         public bool HasStaticChecks => _posts.Length > 0;
         public bool HasTemporalChecks => _execution.Length > 0;
         public double TemporalThrough { get; private set; } = double.NegativeInfinity;
         public double? CandidateTime { get; private set; }
-        public bool NeedsTemporalDrain => SplitMonitoring && HasTemporalChecks &&
+        public bool NeedsTemporalDrain => SplitMonitoring && !TracksAttemptInRoi && HasTemporalChecks &&
             ProcessTarget.HasValue && TemporalThrough < ProcessTarget.Value;
-        bool Synchronized => !SplitMonitoring || (!Busy && _windows.Count == 0 && (!HasTemporalChecks ||
+        bool Synchronized => !SplitMonitoring || (!Busy && _windows.Count == 0 && (TracksAttemptInRoi || !HasTemporalChecks ||
             (ProcessTarget.HasValue && TemporalThrough >= ProcessTarget.Value)));
         public bool Completed => Phase == ActionCheckPhase.Completed;
         public bool ActionCompletionConfirmed { get; private set; }
@@ -94,8 +101,8 @@ namespace HomeCare.Procedures.Actions
         public bool CheckingResult => Phase == ActionCheckPhase.Completion || AfterEnd ||
             (Phase == ActionCheckPhase.InProgress && _end == null);
         public bool MonitoringAction => Phase == ActionCheckPhase.Ready || Phase == ActionCheckPhase.InProgress || Phase == ActionCheckPhase.Completion;
-        public bool NeedsRecentFrames => !HasLatchedViolation && Applicability == "applies" && (RecheckingResult ? _execution.Length != 0 :
-            MonitoringAction && (Phase == ActionCheckPhase.Ready || _end != null || _execution.Length != 0));
+        public bool NeedsRecentFrames => TracksAttemptInRoi ? CanCheckHandWindow : !HasLatchedViolation && Applicability == "applies" &&
+            (RecheckingResult ? _execution.Length != 0 : MonitoringAction && (Phase == ActionCheckPhase.Ready || _end != null || _execution.Length != 0));
         public string OverallStatus => Completed || CanAdvance ? Yes : HasLatchedViolation ||
             DisplayChecks.Any(q => !q.IsTiming && Result(q.requirement_id)?.status == No) ? No : Unknown;
         public bool CanAdvance => Synchronized && CheckingResult && !RecheckingResult && !PendingViolationCheck &&
@@ -158,7 +165,11 @@ namespace HomeCare.Procedures.Actions
                 { requirement_id = BindQuestion(UniqueId(a.action_id + "__" + kind), source), category = kind, applicability_condition = "",
                     condition = condition, observation_scope = scope };
                 var reviewed = a.attempt_conditions.Where(c => c.reviewed).ToArray();
-                var checks = reviewed.Select(c => Cue(c.kind, "Earlier view: " + c.earlier + " Later view: " + c.later, source: c)).ToList();
+                if (a.roi_attempt_tracking && (!_splitVerification || !procedure.linear_execution || reviewed.Length != 2))
+                    return Array.Empty<ActiveActionCheck>();
+                var checks = reviewed.Select(c => a.roi_attempt_tracking && c.kind == AttemptCondition.Initiation
+                    ? Cue(c.kind, c.later)
+                    : Cue(c.kind, "Earlier view: " + c.earlier + " Later view: " + c.later, source: c)).ToList();
                 if (reviewed.Length > 0)
                     checks.Add(Cue(ActiveActionCheck.Activity, "Two views show the person actively performing this Action on its target, even if the onset is missing."));
                 var stop = reviewed.SingleOrDefault(c => c.kind == AttemptCondition.End);
@@ -193,7 +204,9 @@ namespace HomeCare.Procedures.Actions
                     if (_end == null || Phase == ActionCheckPhase.InProgress) expanded.AddRange(_posts);
                     return expanded.ToArray();
                 }
-                if (Phase == ActionCheckPhase.Ready) return new[] { _initiation };
+                if (Phase == ActionCheckPhase.Ready) return TracksAttemptInRoi
+                    ? new[] { _initiation, _end }.Concat(_execution).ToArray()
+                    : new[] { _initiation };
                 if (Phase == ActionCheckPhase.InProgress && _end != null) return new[] { _end }.Concat(_execution).ToArray();
                 if (RecheckingResult)
                     return _posts.OrderByDescending(q => _corrections.ContainsKey(q.requirement_id)).Concat(_execution).ToArray();
@@ -205,7 +218,9 @@ namespace HomeCare.Procedures.Actions
 
         // Execution evidence is frozen once an end is observed. Unresolved rules still require
         // explicit confirmation and must never be certified from a later, static result image.
-        public ActiveActionCheck[] DisplayChecks => TimingRecovery
+        public ActiveActionCheck[] DisplayChecks => TracksAttemptInRoi && CanCheckHandWindow
+            ? Phase == ActionCheckPhase.Ready ? Array.Empty<ActiveActionCheck>() : _execution
+            : TimingRecovery
             ? Phase == ActionCheckPhase.Ready ? new[] { _initiation } : new[] { _end }.Concat(_execution).ToArray()
             : AfterEnd ? _posts.Concat(_execution).ToArray() :
                 Phase == ActionCheckPhase.NeedsCorrection ? _execution.ToArray() : CurrentChecks;
@@ -260,9 +275,10 @@ namespace HomeCare.Procedures.Actions
         {
             bool temporal = lane == VerificationLane.Temporal;
             if (SplitMonitoring != (lane != VerificationLane.Combined) ||
+                (temporal && !CanCheckHandWindow) || (lane == VerificationLane.Static && !CanCheckStatic) ||
                 (temporal ? ProcessFull : StateFull) || (!SplitMonitoring && !ParallelPreparation && Busy) || (_splitVerification && HasLatchedViolation))
                 throw new InvalidOperationException("Inactive or busy verification lane.");
-            var checks = temporal ? _execution : lane == VerificationLane.Static ? _posts : CurrentChecks;
+            var checks = temporal && !TracksAttemptInRoi ? _execution : lane == VerificationLane.Static ? _posts : CurrentChecks;
             if (Completed || Applicability == NotApplicable || (!CheckingApplicability && checks.Length == 0))
                 throw new InvalidOperationException("No current image checks available.");
             var ticket = new ActionVerificationTicket { RequestId = Guid.NewGuid().ToString("N"), StepId = CurrentStep.step_id,
@@ -280,7 +296,7 @@ namespace HomeCare.Procedures.Actions
 
         internal void ReserveWindow(ActionVerificationTicket ticket, ActionObservationFrame[] frames)
         {
-            if (!BoundedInference || ticket.CurrentFrameId != null) return;
+            if ((!BoundedInference && !TracksAttemptInRoi) || ticket.CurrentFrameId != null) return;
             if (!IsCurrent(ticket)) throw new ArgumentException("Obsolete hand window.");
             var retry = _windows.FirstOrDefault(w => w.Ticket == null);
             if (retry != null)
@@ -296,7 +312,7 @@ namespace HomeCare.Procedures.Actions
 
         void ResolveWindow(ActionVerificationTicket ticket, bool complete)
         {
-            if (!BoundedInference)
+            if (!BoundedInference && !TracksAttemptInRoi)
             {
                 if (complete) TemporalThrough = ticket.CurrentFrameTime;
                 return;
@@ -336,7 +352,7 @@ namespace HomeCare.Procedures.Actions
         // once no older capture can still arrive. Keep any window that starts before or at the boundary.
         public bool TryLimitProcessToCompletion(double? lastSample, double maxSampleAge)
         {
-            if (!SplitMonitoring || !HasTemporalChecks || !CandidateTime.HasValue || CompletionCutoff.HasValue ||
+            if (!SplitMonitoring || TracksAttemptInRoi || !HasTemporalChecks || !CandidateTime.HasValue || CompletionCutoff.HasValue ||
                 !CurrentAction.HasReviewedCompletionBoundary() ||
                 !_posts.All(q => !_manual.Contains(q.requirement_id) && Result(q.requirement_id)?.status == Yes)) return false;
             double cutoff = CandidateTime.Value;
@@ -354,24 +370,19 @@ namespace HomeCare.Procedures.Actions
 
         void UpdateCandidate(double time)
         {
-            if (!SplitMonitoring) return;
+            if (!SplitMonitoring || TracksAttemptInRoi) return;
             CandidateTime = _posts.All(CheckAccepted) && (!RequiresManualConfirmation || ActionCompletionConfirmed)
                 ? time : (double?)null;
         }
 
-        // Only called after all unexamined JPEGs have been drained. Missing tracking is
-        // unknown. It cannot create a positive rule result or erase a witnessed breach.
+        // Only called after all usable crops have been submitted. Tracking gaps contain no rule verdict.
         public void MissingHandWindow(double through)
         {
-            if (!SplitMonitoring || !HasTemporalChecks || CompletionCutoff.HasValue || TemporalBusy || _windows.Count != 0 || through <= TemporalThrough ||
+            if (!CanCheckHandWindow || CompletionCutoff.HasValue || TemporalBusy || _windows.Count != 0 || through <= TemporalThrough ||
                 double.IsInfinity(through) || double.IsNaN(through)) return;
             TemporalThrough = through;
             foreach (var q in _execution.Where(q => !_manual.Contains(q.requirement_id)))
-            {
-                if (!q.IsViolationOnly && CheckAccepted(q)) continue;
-                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id,
-                    reason = "No usable hand crop. Show the hands and target together." };
-            }
+                if (q.IsViolationOnly || !CheckAccepted(q)) _results.Remove(q.requirement_id);
             RetireIfReady();
         }
 
@@ -415,17 +426,6 @@ namespace HomeCare.Procedures.Actions
             }
             ReadResults(reply.results, false);
             ReadResults(reply.violation_observations, true);
-            var unassessed = new Dictionary<string, string>();
-            if (reply.unassessed_process_checks == null) throw new ArgumentException("Expected a process evidence array.");
-            foreach (var item in reply.unassessed_process_checks)
-            {
-                if (!ticket.SeparateProcessEvidence || item?.requirement_id == null ||
-                    !wanted.TryGetValue(item.requirement_id, out var check) || !check.IsProcess ||
-                    incoming.ContainsKey(item.requirement_id) || string.IsNullOrWhiteSpace(item.reason) ||
-                    unassessed.ContainsKey(item.requirement_id))
-                    throw new ArgumentException("Invalid or duplicate unassessed process check.");
-                unassessed.Add(item.requirement_id, item.reason);
-            }
             ActionSupplyChecks.ValidateBoxes(ticket, reply);
             if ((ticket.Lane != VerificationLane.Combined || ParallelPreparation) && ticket.CurrentFrameId == null)
                 throw new ArgumentException("Split verification requires a bound camera observation.");
@@ -451,11 +451,15 @@ namespace HomeCare.Procedures.Actions
                 timing.status == Unknown && !string.IsNullOrWhiteSpace(timing.reason) &&
                 (timing.frame_ids == null || timing.frame_ids.All(id => ticket.RecentFrameIds.Contains(id)));
             bool findingStart = ticket.TimingRecovery && Phase == ActionCheckPhase.Ready;
-            int firstExecution = findingStart ? -1 : 0;
+            bool roiWindow = TracksAttemptInRoi && ticket.Lane == VerificationLane.Temporal;
+            bool roiReady = roiWindow && Phase == ActionCheckPhase.Ready;
+            int firstExecution = findingStart || roiReady ? -1 : 0;
             int usableFrames = ticket.RecentFrameIds.Length;
             foreach (var q in ticket.Checks)
             {
                 bool execution = q.IsProcess;
+                // A Ready window can report process evidence only after a supported start.
+                if (roiReady && firstExecution < 0 && (execution || q == _end)) continue;
                 int from = execution ? Math.Max(0, firstExecution) : 0;
                 if (_manual.Contains(q.requirement_id))
                 {
@@ -464,8 +468,7 @@ namespace HomeCare.Procedures.Actions
                     _manual.Remove(q.requirement_id); // A later direct contradiction cannot be hidden by an older confirmation.
                 }
                 string status = Unknown;
-                string reason = unassessed.TryGetValue(q.requirement_id, out string gapReason)
-                    ? gapReason : "The model omitted this requirement.";
+                string reason = "The model omitted this requirement.";
                 string[] frameIds = Array.Empty<string>();
                 incoming.TryGetValue(q.requirement_id, out var supplied);
                 if (scopeKnown && supplied != null)
@@ -495,6 +498,8 @@ namespace HomeCare.Procedures.Actions
                 // Resolve the interval before execution checks, regardless of the model's reply order.
                 if (findingStart && q == _initiation && status == Yes)
                     firstExecution = Array.IndexOf(ticket.RecentFrameIds, frameIds[1]);
+                if (roiReady && q == _initiation && status == Yes)
+                    firstExecution = Array.IndexOf(ticket.RecentFrameIds, frameIds[0]);
                 if (findingStart && q == _activity && unclear && status == Yes)
                     firstExecution = Array.IndexOf(ticket.RecentFrameIds, frameIds[0]);
                 if (q == _end && status == Yes)
@@ -502,8 +507,10 @@ namespace HomeCare.Procedures.Actions
                     int active = Array.IndexOf(ticket.RecentFrameIds, frameIds[0]);
                     int stopped = Array.IndexOf(ticket.RecentFrameIds, frameIds[1]);
                     var activity = ticket.Checks.Contains(_activity) ? Result(_activity.requirement_id) : null;
-                    bool beforeStart = findingStart && !unclear && (firstExecution < 0 || active < firstExecution);
+                    var roiActivity = TracksAttemptInRoi ? Result(_initiation.requirement_id) : null;
+                    bool beforeStart = (roiReady || (findingStart && !unclear)) && (firstExecution < 0 || active < firstExecution);
                     bool stillActive = (activity?.status == Yes && Array.IndexOf(ticket.RecentFrameIds, activity.frame_ids[1]) >= stopped) ||
+                        (roiActivity?.status == Yes && roiActivity.frame_ids.Any(id => Array.IndexOf(ticket.RecentFrameIds, id) >= stopped)) ||
                         (ticket.Checks.Contains(_release) && Result(_release.requirement_id)?.status == No);
                     if (beforeStart || stillActive)
                     { status = Unknown; reason = "The reported end conflicts with the visible interaction."; frameIds = Array.Empty<string>(); }
@@ -525,7 +532,11 @@ namespace HomeCare.Procedures.Actions
                     if (!frameIds.Any(id => ticket.RecentFrameTimes[Array.IndexOf(ticket.RecentFrameIds, id)] < releaseTime))
                     { status = Unknown; reason = "An execution rule needs evidence from before disengagement."; frameIds = Array.Empty<string>(); }
                 }
-                if (ticket.SeparateProcessEvidence && execution && status == Unknown) status = null;
+                if (ticket.SeparateProcessEvidence && execution && status == Unknown)
+                {
+                    if (!rechecking && !historical && !HasLatchedViolation) _results.Remove(q.requirement_id);
+                    continue;
+                }
                 var observation = new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = reason, frame_ids = frameIds };
                 ticket.Observations[q.requirement_id] = observation;
                 bool breach = (q.category == "error_compliance" && status == No) || (q.IsViolationOnly && status == Observed);
@@ -543,27 +554,41 @@ namespace HomeCare.Procedures.Actions
                         violations[q.requirement_id] = Add("rule_violation", q.requirement_id, status, "VLM", reason);
                 }
             }
-            if (ticket.Lane == VerificationLane.Static)
+            if (ticket.Lane == VerificationLane.Static && !TracksAttemptInRoi)
             {
                 LastResultTime = ticket.CurrentFrameTime;
                 _lastResultFrame = ticket.CurrentFrameId;
                 UpdateCandidate(ticket.CurrentFrameTime);
             }
             DelayPostconditionRecheck(ticket, receivedAt);
-            // An acknowledged gap closes the sampled window without certifying a rule.
-            // A missing check or invalid evidence keeps that window open for retry.
+            // A valid reply may omit process verdicts. Retry the window when a supplied verdict has invalid evidence.
             if (ticket.Lane == VerificationLane.Temporal)
             {
-                bool complete = scopeKnown && ticket.Checks.All(q => unassessed.ContainsKey(q.requirement_id) ||
-                    (incoming.TryGetValue(q.requirement_id, out var item) && !string.IsNullOrWhiteSpace(item.reason) &&
-                     (_manual.Contains(q.requirement_id) || ticket.Observations[q.requirement_id].status != null)));
+                bool complete = scopeKnown && incoming.Values.All(item =>
+                    (roiReady && firstExecution < 0 && item.requirement_id != _initiation.requirement_id) ||
+                    (!string.IsNullOrWhiteSpace(item.reason) && (_manual.Contains(item.requirement_id) ||
+                        ticket.Observations.ContainsKey(item.requirement_id))));
                 if (complete) _lastProcessTime = Math.Max(_lastProcessTime, ticket.CurrentFrameTime);
                 ResolveWindow(ticket, complete);
-            }
-            if (ticket.Lane == VerificationLane.Temporal && HasLatchedViolation)
-            {
-                BlockAttempt();
-                return true;
+                if (roiWindow)
+                {
+                    // Finish processing this window before changing phase, so a witnessed
+                    // violation always takes precedence over a simultaneous end.
+                    if (roiReady && firstExecution >= 0 && (complete || HasLatchedViolation))
+                    {
+                        var active = Result(_initiation.requirement_id);
+                        Add("attempt_started", _initiation.requirement_id, Yes, "VLM", active.reason, active.frame_ids);
+                        Phase = ActionCheckPhase.InProgress; Revision++;
+                    }
+                    if (HasLatchedViolation) BlockAttempt();
+                    else if (complete && Phase == ActionCheckPhase.InProgress &&
+                        ticket.Observations.TryGetValue(_end.requirement_id, out var end) && end.status == Yes)
+                        RecordBoundary(_end, ticket);
+                    else if (ResultCheckRequested)
+                        FinishRequestedResult();
+                    return true;
+                }
+                if (HasLatchedViolation) { BlockAttempt(); return true; }
             }
             if (Phase == ActionCheckPhase.Preconditions) ProgressPreconditions();
             else if (UsesTiming || HasViolationChecks) ProgressAttempt(ticket, cue, unclear, firstExecution);
@@ -598,8 +623,9 @@ namespace HomeCare.Procedures.Actions
             if (!check.UsesRecentFrames) return ids.Length == 1 && ids[0] == ticket.CurrentFrameId &&
                 (check.category != "postcondition" || (ticket.CurrentFrameId != _lastResultFrame && ticket.CurrentFrameTime > LastResultTime));
             if (!ids.All(id => ticket.RecentFrameIds.Skip(from).Take(usableFrames - from).Contains(id))) return false;
-            bool pair = check.IsTiming || check == _activity;
-            if (!pair && !check.IsViolationOnly) return true;
+            bool roiStart = TracksAttemptInRoi && check == _initiation;
+            bool pair = (check.IsTiming && !roiStart) || check == _activity;
+            if (!pair && !check.IsViolationOnly && !roiStart) return true;
             if ((pair && ids.Length != 2) || ticket.RecentFrameTimes.Length != ticket.RecentFrameIds.Length) return false;
             double previous = double.NegativeInfinity;
             foreach (string id in ids)
@@ -759,7 +785,7 @@ namespace HomeCare.Procedures.Actions
             bool start = cue.category == AttemptCondition.Initiation;
             var result = Result(cue.requirement_id);
             Add(start ? "attempt_started" : "attempt_ended", cue.requirement_id, Yes,
-                ticket == null ? "human_confirmation" : "VLM", result.reason);
+                ticket == null ? "human_confirmation" : "VLM", result.reason, result.frame_ids);
             if (start) EnterExecution(ticket, ticket == null ? 0 : Array.IndexOf(ticket.RecentFrameIds, result.frame_ids[1]));
             else FinishAttempt(ticket);
         }
@@ -795,6 +821,22 @@ namespace HomeCare.Procedures.Actions
             Phase = ActionCheckPhase.AttemptEnded; Revision++;
         }
 
+        public void RequestResultCheck(double observedAt)
+        {
+            if (!CanRequestResultCheck) throw new InvalidOperationException("This action is not awaiting an execution boundary.");
+            _manualEndTime = observedAt;
+            if (!TemporalBusy) FinishRequestedResult();
+        }
+
+        void FinishRequestedResult()
+        {
+            double observedAt = _manualEndTime.Value;
+            Add("attempt_ended", _end.requirement_id, Yes, "human_confirmation", "The operator requested verification of the result.");
+            Invalidate();
+            FinishAttempt(null);
+            ObserveFrom = LastResultTime = observedAt;
+        }
+
         public void Fail(ActionVerificationTicket ticket, string reason)
         {
             if (!IsCurrent(ticket)) return;
@@ -803,6 +845,7 @@ namespace HomeCare.Procedures.Actions
             {
                 ResolveWindow(ticket, false);
                 if (HasLatchedViolation) { BlockAttempt(); return; }
+                if (TracksAttemptInRoi && ResultCheckRequested) { FinishRequestedResult(); return; }
                 if (ticket.CurrentFrameTime < _lastProcessTime) return;
             }
             if (ticket.Lane == VerificationLane.Static) CandidateTime = _processCutoffThrough = null;
@@ -812,8 +855,8 @@ namespace HomeCare.Procedures.Actions
             foreach (var q in ticket.Checks.Where(q => !_manual.Contains(q.requirement_id)))
             {
                 if (RecheckingResult && q.UsesRecentFrames) continue;
-                _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id,
-                    status = ticket.SeparateProcessEvidence && q.IsProcess ? null : Unknown, reason = reason };
+                if (ticket.SeparateProcessEvidence && q.IsProcess) _results.Remove(q.requirement_id);
+                else _results[q.requirement_id] = new ActionCheckResult { requirement_id = q.requirement_id, status = Unknown, reason = reason };
             }
         }
 
@@ -931,7 +974,11 @@ namespace HomeCare.Procedures.Actions
             Add("procedure_restarted", "", Unknown, "human_confirmation", "A new run was explicitly started.");
             StartAction();
         }
-        public void Invalidate() { Revision++; _pending.Clear(); _windows.Clear(); _processCutoffThrough = null; }
+        public void Invalidate()
+        {
+            Revision++; _pending.Clear(); _windows.Clear(); _processCutoffThrough = null;
+            _manualEndTime = null;
+        }
         public void RefreshAfterPause()
         {
             Invalidate(); ResetFrameScope(keepResultBoundary: AfterEnd); _reviewableCorrections.Clear();
@@ -966,6 +1013,7 @@ namespace HomeCare.Procedures.Actions
             ResetTimingRecovery();
             TemporalThrough = _lastProcessTime = _postconditionResumeAt = double.NegativeInfinity;
             CandidateTime = _processCutoffThrough = null;
+            _manualEndTime = null;
             FrameScope = RunId + "/" + CurrentAction.action_id + "/" + AttemptId + "/" + Guid.NewGuid().ToString("N");
             _previousFailures.Clear();
             if (keepResultBoundary)

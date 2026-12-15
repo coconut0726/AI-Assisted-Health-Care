@@ -29,10 +29,12 @@ V3 adds **periodical sampling** and **Action-level verification**.
 
 1. In **AHC → VLM Backend**, select **Qwen**/**Gemini** and click **Apply & Start**.
 2. Open **AHC → Open V3 Demo**, or `Assets/_Project/Scenes/VRGuidanceDemo_V3.unity`, then Play and **Begin**.
-3. V3 checks preconditions when present, then schedules completion checks and any configured process checks separately. The default request targets are **1 second** for a full image and **2 seconds** for a hand-crop window.
+3. V3 checks preconditions when present. The default request targets are **1 second** for a full image and **2 seconds** for a hand-crop window. The bundled Burn Care plan uses the hand-crop stream to recognize visible work, check for an end, and assess Watch out rules in the same request. After an observed end, V3 takes a fresh full image for any completion checks and waits for any caregiver confirmation in the plan.
 4. V3 defaults to **Auto advance** after the required checks pass. Turn it off to use **Next Action** manually.
 
 V3 also adds a nurse review feature. New generation first produces an ordered Action list, then drafts `pre`, `post`, `execution_rules`, and `manual_confirmations` for each Action. The preparation request still separates applicability from readiness. Execution rules in new drafts are visible violation-only checks. The authoring tool saves them in the existing plan format for compatibility. Newly generated plans follow the saved order and still allow the current Action to be skipped when it explicitly does not apply.
+
+**Burn dressing-change demo.** V3 opens the bundled `Assets/_Project/Content/Procedures/burn_care_action_requirements.json`, which maps the original six steps to ten ordered actions. It includes a conditional action for a stuck dressing, visual and manual completion checks, and enabled Watch out rules for visible technique, tool and placement errors in the simulated task. If the camera misses the end, select **Check result** or **I finished** to continue to the applicable completion checks. To try the same plan on a paired headset and phone, publish this JSON to the demo patient or pass it to `CarePlanServer/manage.py add-patient --plan` when creating a test patient. The plan's closing reminder appears at the end of the V3 flow and under Safety Rules on the phone.
 
 1. **Generate and upload.** In **AHC → Requirement Generation**, generate the plan and choose **Save & publish to server…**. Check the server version, then publish. For an existing JSON, use **AHC → Cloud Plan → Publish JSON…**.
 2. **Nurse reviews.** Refresh the phone plan. Requirements appear under **Before**, **Done when**, **Watch out**, and **Safety Rules**. Edit as needed and choose **Save & sync** to save a new server version.

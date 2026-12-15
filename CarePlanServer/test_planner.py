@@ -121,10 +121,12 @@ class PlannerTests(unittest.TestCase):
 
     def test_model_cannot_pass_as_a_nurse_or_expert(self):
         for source in ("author_edit", "expert_prior"):
-            bad = local("A3")
-            bad["action_updates"][0]["post"][0]["source"] = source
-            with self.assertRaises(planner.PlannerError):
-                make(FakeModel(spoil={"A3": [bad] * 3}))
+            for group in ("post", "execution_rules"):
+                with self.subTest(source=source, group=group):
+                    bad = local("A3")
+                    bad["action_updates"][0][group][0]["source"] = source
+                    with self.assertRaises(planner.PlannerError):
+                        make(FakeModel(spoil={"A3": [bad] * 3}))
 
     def test_retries_a_changed_trigger_or_absent_manual_confirmation(self):
         changed_trigger, empty_manual = local("A4"), local("A4")
@@ -217,12 +219,17 @@ class RecordingTests(PairingTests):
         self.assertEqual(self.store.latest(self.tom)["version"], 1)
 
         edited_plan = saved["plan"]
-        edited = edited_plan["steps"][1]["actions"][0]["process_reviews"][0]
+        reviews = edited_plan["steps"][1]["actions"][0]["process_reviews"]
+        edited = reviews[0]
         edited.update(description="The pad is placed beside the cut.", reviewed=False, vqa_reviewed=False)
+        custom = {"mode": "violation_only", "description": "The pad touches the work surface during transfer.",
+                  "source": "author_edit", "source_reference": "The pad touches the work surface during transfer.", "reviewed": False}
+        reviews.append(custom)
         path = f"/api/patients/{self.aisha}/plan"
         republished = self.ok("PUT", path, {"base_version": saved["version"], "plan": edited_plan}, self.lee)
         self.assertEqual(republished["version"], 3)
-        self.assertEqual(republished["plan"]["steps"][1]["actions"][0]["process_reviews"], [dict(edited, reviewed=True), manual])
+        self.assertEqual(republished["plan"]["steps"][1]["actions"][0]["process_reviews"],
+                         [dict(edited, reviewed=True), manual, dict(custom, reviewed=True)])
         self.assertEqual(self.ok("GET", path, None, headset), republished)
 
     def test_only_the_nurse_decides_about_a_draft(self):

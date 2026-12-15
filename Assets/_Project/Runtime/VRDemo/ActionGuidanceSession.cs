@@ -443,6 +443,19 @@ namespace AHC.VR
             else Verify(VerificationLane.Combined);
         }
 
+        public string EndActionLabel => Session?.HasStaticChecks == true ? "Check result" : "I finished";
+
+        public void CheckResult()
+        {
+            if (!Started || Paused || _applicationPaused || Session?.CanRequestResultCheck != true) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            Session.RequestResultCheck(now);
+            Status = PhaseHint();
+            Save();
+            Changed?.Invoke();
+            if (Session.AfterEnd && Session.HasStaticChecks) CheckEndedResult(now);
+        }
+
         bool LimitCompletedProcess()
         {
             if (_samplingHistory || Session?.CandidateTime is not double cutoff || _ruleFrames.ScopeId != Session.FrameScope) return false;
@@ -462,14 +475,15 @@ namespace AHC.VR
             if (!Session.SplitMonitoring || (!force && Session.CanAdvance)) return;
             if (!_polling.Running) _polling.Start(now, Interval);
             var retry = Session.RetryWindow;
-            if (Session.HasTemporalChecks && !Session.ProcessFull && !_samplingHistory &&
+            if (Session.CanCheckHandWindow && !Session.ProcessFull && !_samplingHistory &&
                 (!Session.WaitingForProcess || retry != null) &&
                 (!Session.CompletionCutoff.HasValue || Session.NeedsTemporalDrain || retry != null))
             {
                 double through = Session.ReservedThrough;
                 bool final = Session.NeedsTemporalDrain && !_flushWhenReady &&
                     (Session.CompletionCutoff.HasValue || _lastRoiSample >= Session.CandidateTime.Value);
-                if ((retry != null || _lastRoiSample > through) && _temporalPolling.TakeWhenFree(now, TemporalInterval, false, force || final))
+                if ((retry != null || _lastRoiSample > through) &&
+                    _temporalPolling.TakeWhenFree(now, TemporalInterval, false, force || final))
                 {
                     bool expired = false;
                     var pending = retry ?? _ruleFrames.Unchecked(now, through, out expired,
@@ -491,7 +505,7 @@ namespace AHC.VR
             }
             // Pin a positive candidate for its final ROI response. A moving cursor would
             // otherwise starve completion when static responses arrive more frequently.
-            if (Session.SplitMonitoring && Session.HasStaticChecks && !Session.CompletionCutoff.HasValue && !Session.NeedsTemporalDrain &&
+            if (Session.CanCheckStatic && !Session.CompletionCutoff.HasValue && !Session.NeedsTemporalDrain &&
                 Session.CanCapturePostconditions(now) && (force || !Session.CanAdvance) &&
                 _polling.TakeWhenFree(now, Interval, Session.StateFull, force))
                 Verify(VerificationLane.Static);
@@ -531,7 +545,7 @@ namespace AHC.VR
                 double roundTripMs = (Time.realtimeSinceStartupAsDouble - sentAt) * 1000;
                 cancellation.ThrowIfCancellationRequested();
                 if (generation != _generation || session != Session || !isActiveAndEnabled || !session.IsCurrent(ticket)) return;
-                var reply = ActionVerificationProtocol.Parse(envelope);
+                var reply = ActionVerificationProtocol.Parse(envelope, ticket);
                 double received = Time.realtimeSinceStartupAsDouble;
                 if (channel == "static" && received - ticket.CurrentFrameTime > ActionFrameWindow.DurationSeconds)
                     throw new InvalidOperationException("Result view expired. Capturing a fresh image.");
@@ -549,17 +563,14 @@ namespace AHC.VR
                         bridge_round_trip_ms = Math.Round(roundTripMs, 1),
                         vqa_ids = ticket.Checks.Where(q => ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
                         condition_ids = ticket.Checks.Where(q => !ticket.UsesQuestion(q.requirement_id)).Select(q => q.requirement_id).ToArray(),
-                        observed_statuses = ticket.Observations.Where(pair => pair.Value.status != null)
-                            .ToDictionary(pair => pair.Key, pair => pair.Value.status),
-                        unassessed_process_checks = ticket.Observations.Values.Where(q => q.status == null)
-                            .Select(q => new { q.requirement_id, q.reason }).ToArray(),
+                        observed_statuses = ticket.Observations.ToDictionary(pair => pair.Key, pair => pair.Value.status),
                         timing_recovery = ticket.TimingRecovery,
                         recheck_ids = ticket.RecheckIds,
                         correction_observations = ticket.Phase == nameof(ActionCheckPhase.NeedsCorrection)
                             ? ticket.Observations.Values.ToArray() : null,
                         timing_observations = ticket.Checks.Where(q => q.IsTiming || q.IsRecoveryProbe).Select(q => new {
                             q.category, observation = session.Result(q.requirement_id) }).ToArray(),
-                        violation_observations = ticket.Checks.Where(q => q.IsViolationOnly).Select(q => new {
+                        violation_observations = ticket.Checks.Where(q => q.IsViolationOnly && ticket.Observations.ContainsKey(q.requirement_id)).Select(q => new {
                             q.condition, observation = ticket.Observations[q.requirement_id] }).ToArray(),
                         current_frame_id = current.FrameId, frames = window.Concat(new[] { current }).GroupBy(f => f.FrameId).Select(g => g.First())
                             .Select(f => new { frame_id = f.FrameId, captured_at_utc = f.CapturedAtUtc }).ToArray() });
@@ -570,6 +581,8 @@ namespace AHC.VR
                     Status = session.CanAdvance && session.Applicability != ActionRequirementSession.NotApplicable
                         ? ReadyHint() : PhaseHint();
                     if (ticket.Revision != session.Revision || session.Applicability == ActionRequirementSession.NotApplicable) Save();
+                    if (temporal && session.TracksAttemptInRoi && session.AfterEnd && session.HasStaticChecks)
+                        CheckEndedResult(received);
                 }
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -587,6 +600,12 @@ namespace AHC.VR
                     }
                     Status = "Check unavailable: " + e.Message + (localOnly ? " Select a local model or clear V3 Local Only in AHC > VLM Backend." : "");
                     Debug.LogWarning("[ActionFlow] " + Status, this);
+                    if (temporal && session.TracksAttemptInRoi && session.AfterEnd && !_authenticationFailed)
+                    {
+                        Status = PhaseHint();
+                        Save();
+                        if (session.HasStaticChecks) CheckEndedResult(Time.realtimeSinceStartupAsDouble);
+                    }
                 }
             }
             finally
@@ -594,6 +613,12 @@ namespace AHC.VR
                 _requests.Remove(ticket);
                 if (this != null) Changed?.Invoke();
             }
+        }
+
+        void CheckEndedResult(double now)
+        {
+            if (RouteReady && !_authenticationFailed && !HoldChecks)
+                DispatchLanes(now, true);
         }
 
         void PrepareInventory()
@@ -694,6 +719,11 @@ namespace AHC.VR
             : Session.CompletionCutoff.HasValue && !Session.CanAdvance
                 ? "Result verified. Execution could not be confirmed. Select Retry Action to check a new attempt."
             : Session.Phase == ActionCheckPhase.Preconditions ? "Before starting the Action: waiting for its preconditions."
+            : Session.ResultCheckRequested ? "Checking the last hand views before verifying the result."
+            : Session.TracksAttemptInRoi && Session.Phase == ActionCheckPhase.Ready
+                ? $"Watching for visible work. If you have finished, select {EndActionLabel}."
+            : Session.TracksAttemptInRoi && Session.Phase == ActionCheckPhase.InProgress
+                ? $"Watching the action. If you have finished, select {EndActionLabel}."
             : Session.TimingRecovery && Session.Phase == ActionCheckPhase.Ready
                 ? "Start unclear. Checking for active work and possible errors. If you already began, select I started."
             : Session.TimingRecovery && Session.ResultVisibleDuringRecovery

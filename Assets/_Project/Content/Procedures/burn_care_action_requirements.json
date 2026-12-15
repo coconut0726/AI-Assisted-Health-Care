@@ -12,8 +12,27 @@
       "actions": [
         {
           "action_id": "A1",
-          "instruction": "Wash your hands with soap and water, then put on clean gloves.",
-          "original_text": "Wash your hands with soap and water, then put on clean gloves.",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "Both hands are visible before washing begins.",
+              "later": "The person is visibly washing their hands, such as rubbing the hands together with soap or rinsing them under water.",
+              "source": "explicit_instruction",
+              "source_reference": "Wash your hands with soap and water",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The person is visibly washing or rinsing their hands.",
+              "later": "The person stops washing or rinsing and visibly withdraws their hands from the washing area.",
+              "source": "explicit_instruction",
+              "source_reference": "Wash your hands with soap and water",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Wash your hands with soap and water.",
+          "original_text": "Wash your hands with soap and water",
           "dependencies": [],
           "conditional_dependencies": [],
           "applicability_condition": "",
@@ -23,26 +42,85 @@
           "tools": [],
           "materials": [
             "Soap",
-            "Clean water",
+            "Clean water"
+          ],
+          "contact_media": [],
+          "targets": [
+            "hands"
+          ],
+          "associated_constraints": [],
+          "manual_completion_required": true,
+          "preconditions": [],
+          "postconditions": [],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you washed your hands with soap and water.",
+              "source": "explicit_instruction",
+              "source_reference": "Wash your hands with soap and water"
+            }
+          ]
+        },
+        {
+          "action_id": "A2",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "A hand and a glove are visible before donning.",
+              "later": "The person is sliding a hand into a glove or pulling a glove into position.",
+              "source": "explicit_instruction",
+              "source_reference": "put on clean gloves",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The person is pulling or adjusting a glove as part of putting it on.",
+              "later": "The person releases the glove and visibly stops pulling or adjusting it.",
+              "source": "explicit_instruction",
+              "source_reference": "put on clean gloves",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Put on clean gloves.",
+          "original_text": "put on clean gloves",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
             "Gloves"
           ],
           "contact_media": [],
-          "targets": [],
+          "targets": [
+            "hands"
+          ],
           "associated_constraints": [],
           "manual_completion_required": false,
           "preconditions": [],
           "postconditions": [
             {
-              "requirement_id": "s1_r1",
+              "requirement_id": "A2_POST1",
               "condition": "Both hands are wearing gloves.",
-              "vqa_question": "Are both of the user's hands wearing gloves?",
-              "vqa_reviewed": false,
+              "vqa_question": "Are both hands wearing gloves?",
               "source": "explicit_instruction",
               "source_reference": "put on clean gloves",
               "requires_expert_review": false
             }
           ],
-          "error_criteria": []
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that the gloves were clean when you put them on.",
+              "source": "explicit_instruction",
+              "source_reference": "put on clean gloves"
+            }
+          ]
         }
       ]
     },
@@ -50,19 +128,34 @@
       "step_id": "s2",
       "step_name": "Remove the old dressing",
       "step_description": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
-      "dependencies": [
-        "s1"
-      ],
+      "dependencies": [],
       "actions": [
         {
-          "action_id": "A2",
-          "instruction": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
-          "original_text": "Gently remove the old dressing. If it sticks, soak it with clean water before lifting it.",
-          "dependencies": [
-            "A1"
+          "action_id": "A3",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The old dressing remains in place before wetting.",
+              "later": "The person is applying water to the old dressing while it remains in place.",
+              "source": "explicit_instruction",
+              "source_reference": "If it sticks, soak it with clean water before lifting it",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The person is actively applying water to the old dressing.",
+              "later": "The person visibly stops applying water and moves the hand or applicator away while the dressing stays in view.",
+              "source": "explicit_instruction",
+              "source_reference": "If it sticks, soak it with clean water before lifting it",
+              "reviewed": true
+            }
           ],
+          "instruction": "If the old dressing sticks, soak it with clean water.",
+          "original_text": "If it sticks, soak it with clean water before lifting it",
+          "dependencies": [],
           "conditional_dependencies": [],
-          "applicability_condition": "",
+          "applicability_condition": "The old dressing is sticking to the burn.",
           "actor": [
             "user"
           ],
@@ -71,22 +164,91 @@
             "Clean water"
           ],
           "contact_media": [],
-          "targets": [],
+          "targets": [
+            "old dressing"
+          ],
+          "associated_constraints": [
+            "before lifting it"
+          ],
+          "manual_completion_required": true,
+          "preconditions": [],
+          "postconditions": [],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you soaked the stuck dressing with clean water before lifting it.",
+              "source": "explicit_instruction",
+              "source_reference": "If it sticks, soak it with clean water before lifting it"
+            }
+          ]
+        },
+        {
+          "action_id": "A4",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The hand and old dressing are visible before lifting.",
+              "later": "The person is lifting or peeling the old dressing from the skin.",
+              "source": "explicit_instruction",
+              "source_reference": "Gently remove the old dressing",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The person is actively lifting or peeling the old dressing.",
+              "later": "The person visibly separates the dressing and withdraws it from the site.",
+              "source": "explicit_instruction",
+              "source_reference": "Gently remove the old dressing",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Gently remove the old dressing.",
+          "original_text": "Gently remove the old dressing",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [],
+          "contact_media": [],
+          "targets": [
+            "old dressing"
+          ],
           "associated_constraints": [],
           "manual_completion_required": false,
-          "preconditions": [],
-          "postconditions": [
+          "preconditions": [
             {
-              "requirement_id": "s2_r1",
-              "condition": "The old dressing has been removed and the burn is uncovered.",
-              "vqa_question": "Is the burn area uncovered, with no old dressing left on it?",
-              "vqa_reviewed": false,
+              "requirement_id": "A4_PRE1",
+              "condition": "Some of the old dressing still covers the burn.",
+              "vqa_question": "Does some of the old dressing still cover the burn?",
               "source": "explicit_instruction",
-              "source_reference": "Gently remove the old dressing.",
+              "source_reference": "Gently remove the old dressing",
               "requires_expert_review": false
             }
           ],
-          "error_criteria": []
+          "postconditions": [
+            {
+              "requirement_id": "A4_POST1",
+              "condition": "The old dressing no longer covers the burn.",
+              "vqa_question": "Is the burn clear of the old dressing?",
+              "source": "explicit_instruction",
+              "source_reference": "Gently remove the old dressing",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you removed the old dressing gently.",
+              "source": "explicit_instruction",
+              "source_reference": "Gently remove the old dressing"
+            }
+          ]
         }
       ]
     },
@@ -94,109 +256,32 @@
       "step_id": "s3",
       "step_name": "Rinse and pat dry",
       "step_description": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
-      "dependencies": [
-        "s2"
-      ],
-      "actions": [
-        {
-          "action_id": "A3",
-          "instruction": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
-          "original_text": "Rinse the burn with cool running water, then pat the skin dry with a clean towel. Do not rub the burn and do not break any blisters.",
-          "dependencies": [
-            "A2"
-          ],
-          "conditional_dependencies": [],
-          "applicability_condition": "",
-          "actor": [
-            "user"
-          ],
-          "tools": [
-            "Clean towel"
-          ],
-          "materials": [
-            "Clean water"
-          ],
-          "contact_media": [],
-          "targets": [],
-          "associated_constraints": [],
-          "manual_completion_required": false,
-          "preconditions": [],
-          "postconditions": [
-            {
-              "requirement_id": "s3_r1",
-              "condition": "The skin around the burn is dry, with no pooled water on it.",
-              "vqa_question": "Is the skin around the burn dry, with no visible pooled or dripping water?",
-              "vqa_reviewed": false,
-              "source": "explicit_instruction",
-              "source_reference": "pat the skin dry with a clean towel",
-              "requires_expert_review": false
-            }
-          ],
-          "error_criteria": []
-        }
-      ]
-    },
-    {
-      "step_id": "s4",
-      "step_name": "Apply ointment",
-      "step_description": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
-      "dependencies": [
-        "s3"
-      ],
-      "actions": [
-        {
-          "action_id": "A4",
-          "instruction": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
-          "original_text": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
-          "dependencies": [
-            "A3"
-          ],
-          "conditional_dependencies": [],
-          "applicability_condition": "",
-          "actor": [
-            "user"
-          ],
-          "tools": [
-            "Cotton swab"
-          ],
-          "materials": [
-            "Burn ointment"
-          ],
-          "contact_media": [],
-          "targets": [],
-          "associated_constraints": [],
-          "manual_completion_required": false,
-          "preconditions": [],
-          "postconditions": [
-            {
-              "requirement_id": "s4_r1",
-              "condition": "A thin layer of ointment is visible on the burn.",
-              "vqa_question": "Is a thin layer of ointment visible covering the burn?",
-              "vqa_reviewed": false,
-              "source": "explicit_instruction",
-              "source_reference": "apply a thin layer of burn ointment to the burn",
-              "requires_expert_review": false
-            }
-          ],
-          "error_criteria": []
-        }
-      ]
-    },
-    {
-      "step_id": "s5",
-      "step_name": "Cover and wrap",
-      "step_description": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
-      "dependencies": [
-        "s4"
-      ],
+      "dependencies": [],
       "actions": [
         {
           "action_id": "A5",
-          "instruction": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
-          "original_text": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
-          "dependencies": [
-            "A4"
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The target area is visible before exposure to running water.",
+              "later": "The person is holding or moving the burn area under visible running water.",
+              "source": "explicit_instruction",
+              "source_reference": "Rinse the burn with cool running water",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "Water is visibly running over the burn area.",
+              "later": "The person visibly moves the burn area out of the stream, or the stream stops while the area remains visible.",
+              "source": "explicit_instruction",
+              "source_reference": "Rinse the burn with cool running water",
+              "reviewed": true
+            }
           ],
+          "instruction": "Rinse the burn with cool running water.",
+          "original_text": "Rinse the burn with cool running water",
+          "dependencies": [],
           "conditional_dependencies": [],
           "applicability_condition": "",
           "actor": [
@@ -204,35 +289,322 @@
           ],
           "tools": [],
           "materials": [
-            "Non-stick pad",
-            "Gauze roll"
+            "Clean water"
           ],
           "contact_media": [],
-          "targets": [],
+          "targets": [
+            "burn"
+          ],
+          "associated_constraints": [
+            "do not break any blisters"
+          ],
+          "manual_completion_required": true,
+          "preconditions": [],
+          "postconditions": [],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you rinsed the burn with cool running water.",
+              "source": "explicit_instruction",
+              "source_reference": "Rinse the burn with cool running water"
+            },
+            {
+              "mode": "violation_only",
+              "description": "The person visibly opens or punctures a blister while rinsing the burn.",
+              "vqa_question": "Does the person visibly open or puncture a blister while rinsing the burn?",
+              "source": "explicit_instruction",
+              "source_reference": "do not break any blisters",
+              "reviewed": true
+            }
+          ]
+        },
+        {
+          "action_id": "A6",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The towel and target are visible before contact.",
+              "later": "The person is using the towel against the target to dry it.",
+              "source": "explicit_instruction",
+              "source_reference": "pat the skin dry with a clean towel",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The towel is making contact with the target during drying.",
+              "later": "The person lifts the towel from the target and visibly withdraws it while the target remains in view.",
+              "source": "explicit_instruction",
+              "source_reference": "pat the skin dry with a clean towel",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Pat the skin dry with a clean towel.",
+          "original_text": "pat the skin dry with a clean towel",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Clean towel"
+          ],
+          "contact_media": [],
+          "targets": [
+            "skin"
+          ],
+          "associated_constraints": [
+            "Do not rub the burn",
+            "do not break any blisters"
+          ],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "A6_POST1",
+              "condition": "No pooled water is visible where the skin was patted dry.",
+              "vqa_question": "Is the skin being checked visibly free of pooled water?",
+              "source": "explicit_instruction",
+              "source_reference": "pat the skin dry with a clean towel",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you patted the skin dry with a clean towel.",
+              "source": "explicit_instruction",
+              "source_reference": "pat the skin dry with a clean towel"
+            },
+            {
+              "mode": "violation_only",
+              "description": "The person rubs the burn with the towel.",
+              "vqa_question": "Does the person rub the burn with the towel?",
+              "source": "explicit_instruction",
+              "source_reference": "Do not rub the burn",
+              "reviewed": true
+            },
+            {
+              "mode": "violation_only",
+              "description": "The person visibly opens or punctures a blister while drying the skin.",
+              "vqa_question": "Does the person visibly open or puncture a blister while drying the skin?",
+              "source": "explicit_instruction",
+              "source_reference": "do not break any blisters",
+              "reviewed": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s4",
+      "step_name": "Apply ointment",
+      "step_description": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
+      "dependencies": [],
+      "actions": [
+        {
+          "action_id": "A7",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The hand and target are visible before application.",
+              "later": "The person is touching or spreading material on the target with a hand-held applicator.",
+              "source": "explicit_instruction",
+              "source_reference": "Use a cotton swab to apply a thin layer of burn ointment to the burn",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "The applicator is in contact with the target during application.",
+              "later": "The person lifts the applicator from the target and visibly withdraws it.",
+              "source": "explicit_instruction",
+              "source_reference": "Use a cotton swab to apply a thin layer of burn ointment to the burn",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Use a cotton swab to apply a thin layer of burn ointment to the burn.",
+          "original_text": "Use a cotton swab to apply a thin layer of burn ointment to the burn",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Cotton swab",
+            "Burn ointment"
+          ],
+          "contact_media": [],
+          "targets": [
+            "burn"
+          ],
+          "associated_constraints": [
+            "Do not rub the burn",
+            "do not break any blisters"
+          ],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "A7_POST1",
+              "condition": "A visible layer is present on the burn.",
+              "vqa_question": "Is a layer visible on the burn?",
+              "source": "explicit_instruction",
+              "source_reference": "apply a thin layer of burn ointment to the burn",
+              "requires_expert_review": false
+            }
+          ],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you used burn ointment and applied a thin layer with a cotton swab.",
+              "source": "explicit_instruction",
+              "source_reference": "Use a cotton swab to apply a thin layer of burn ointment to the burn"
+            },
+            {
+              "mode": "violation_only",
+              "description": "The person applies the layer with a different applicator in place of the cotton swab.",
+              "vqa_question": "Does the person use a different applicator in place of the cotton swab to apply the layer to the burn?",
+              "source": "explicit_instruction",
+              "source_reference": "Use a cotton swab",
+              "reviewed": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "step_id": "s5",
+      "step_name": "Cover and wrap",
+      "step_description": "Cover the burn with a non-stick pad, then wrap it loosely with a gauze roll.",
+      "dependencies": [],
+      "actions": [
+        {
+          "action_id": "A8",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The pad and target are visible before placement.",
+              "later": "The person is placing or positioning the pad on the target.",
+              "source": "explicit_instruction",
+              "source_reference": "Cover the burn with a non-stick pad",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "A hand is placing or adjusting the pad over the target.",
+              "later": "The hand releases the pad and moves away while the pad and target remain visible.",
+              "source": "explicit_instruction",
+              "source_reference": "Cover the burn with a non-stick pad",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Cover the burn with a non-stick pad.",
+          "original_text": "Cover the burn with a non-stick pad",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Non-stick pad"
+          ],
+          "contact_media": [],
+          "targets": [
+            "burn"
+          ],
           "associated_constraints": [],
           "manual_completion_required": false,
           "preconditions": [],
           "postconditions": [
             {
-              "requirement_id": "s5_r1",
-              "condition": "A non-stick pad covers the burn.",
-              "vqa_question": "Is the burn covered by a pad?",
-              "vqa_reviewed": false,
+              "requirement_id": "A8_POST1",
+              "condition": "A pad covers the burn.",
+              "vqa_question": "Does a pad cover the burn?",
               "source": "explicit_instruction",
               "source_reference": "Cover the burn with a non-stick pad",
               "requires_expert_review": false
+            }
+          ],
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you used a non-stick pad.",
+              "source": "explicit_instruction",
+              "source_reference": "non-stick pad"
+            }
+          ]
+        },
+        {
+          "action_id": "A9",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The gauze roll and target are visible before wrapping.",
+              "later": "The person is winding or positioning gauze around the target.",
+              "source": "explicit_instruction",
+              "source_reference": "wrap it loosely with a gauze roll",
+              "reviewed": true
             },
             {
-              "requirement_id": "s5_r2",
-              "condition": "Gauze is wrapped around the area, over the pad.",
-              "vqa_question": "Is gauze wrapped around the area so that it holds the pad in place?",
-              "vqa_reviewed": false,
+              "kind": "end",
+              "earlier": "A hand is winding or positioning gauze as part of the wrap.",
+              "later": "The person stops winding and visibly disengages from the roll and wrap while the target remains in view.",
+              "source": "explicit_instruction",
+              "source_reference": "wrap it loosely with a gauze roll",
+              "reviewed": true
+            }
+          ],
+          "instruction": "Wrap the burn loosely with a gauze roll.",
+          "original_text": "wrap it loosely with a gauze roll",
+          "dependencies": [],
+          "conditional_dependencies": [],
+          "applicability_condition": "",
+          "actor": [
+            "user"
+          ],
+          "tools": [],
+          "materials": [
+            "Gauze roll"
+          ],
+          "contact_media": [],
+          "targets": [
+            "burn"
+          ],
+          "associated_constraints": [],
+          "manual_completion_required": false,
+          "preconditions": [],
+          "postconditions": [
+            {
+              "requirement_id": "A9_POST1",
+              "condition": "Gauze is wrapped around the burn over the pad.",
+              "vqa_question": "Is gauze wrapped around the burn over the pad?",
               "source": "explicit_instruction",
               "source_reference": "wrap it loosely with a gauze roll",
               "requires_expert_review": false
             }
           ],
-          "error_criteria": []
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "manual_confirmation",
+              "description": "Confirm that you wrapped the gauze loosely.",
+              "source": "explicit_instruction",
+              "source_reference": "wrap it loosely with a gauze roll"
+            }
+          ]
         }
       ]
     },
@@ -240,17 +612,32 @@
       "step_id": "s6",
       "step_name": "Secure with tape",
       "step_description": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
-      "dependencies": [
-        "s5"
-      ],
+      "dependencies": [],
       "actions": [
         {
-          "action_id": "A6",
-          "instruction": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
-          "original_text": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
-          "dependencies": [
-            "A5"
+          "action_id": "A10",
+          "roi_attempt_tracking": true,
+          "attempt_conditions": [
+            {
+              "kind": "initiation",
+              "earlier": "The gauze and tape are visible before manipulation.",
+              "later": "A hand is placing or pressing medical tape at the gauze.",
+              "source": "explicit_instruction",
+              "source_reference": "Secure the gauze with medical tape",
+              "reviewed": true
+            },
+            {
+              "kind": "end",
+              "earlier": "A hand is positioning or pressing medical tape at the gauze.",
+              "later": "The hand visibly releases the tape and moves away while the tape and gauze remain in view.",
+              "source": "explicit_instruction",
+              "source_reference": "Secure the gauze with medical tape",
+              "reviewed": true
+            }
           ],
+          "instruction": "Secure the gauze with medical tape, keeping the tape off the burned skin.",
+          "original_text": "Secure the gauze with medical tape, keeping the tape off the burned skin",
+          "dependencies": [],
           "conditional_dependencies": [],
           "applicability_condition": "",
           "actor": [
@@ -261,39 +648,121 @@
             "Medical tape"
           ],
           "contact_media": [],
-          "targets": [],
-          "associated_constraints": [],
+          "targets": [
+            "gauze"
+          ],
+          "associated_constraints": [
+            "keeping the tape off the burned skin"
+          ],
           "manual_completion_required": false,
           "preconditions": [],
           "postconditions": [
             {
-              "requirement_id": "s6_r1",
-              "condition": "The end of the gauze is held down with medical tape.",
-              "vqa_question": "Is the end of the gauze held down with tape?",
-              "vqa_reviewed": false,
+              "requirement_id": "A10_POST1",
+              "condition": "Tape holds down the end of the gauze.",
+              "vqa_question": "Does the tape hold down the end of the gauze?",
               "source": "explicit_instruction",
               "source_reference": "Secure the gauze with medical tape",
               "requires_expert_review": false
             },
             {
-              "requirement_id": "s6_r2",
-              "condition": "The tape is on the gauze or healthy skin, not on the burned skin.",
-              "vqa_question": "Is all visible tape placed on the gauze or on unburned skin, and not on the burned skin?",
-              "vqa_reviewed": false,
+              "requirement_id": "A10_POST2",
+              "condition": "The visible tape is clear of the burned skin.",
+              "vqa_question": "Is all visible tape clear of the burned skin?",
               "source": "explicit_instruction",
               "source_reference": "keeping the tape off the burned skin",
               "requires_expert_review": false
             }
           ],
-          "error_criteria": []
+          "error_criteria": [],
+          "process_reviews": [
+            {
+              "mode": "violation_only",
+              "description": "The person places the tape directly onto burned skin.",
+              "vqa_question": "Does the person place the tape directly onto burned skin?",
+              "source": "explicit_instruction",
+              "source_reference": "keeping the tape off the burned skin",
+              "reviewed": true
+            }
+          ]
         }
       ]
     }
   ],
   "procedure_error_criteria": [],
-  "context_notes": [],
-  "review_notes": [
-    "Simulation copy of VRGuidanceDemo. Each result check covers only the visible outcome stated in its condition."
+  "context_notes": [
+    "Simulated burn dressing-change case for the V3 demonstration."
   ],
-  "completion_note": "Call your nurse if the burn becomes more red or swollen, starts to smell or leak pus, or if you develop a fever."
+  "review_notes": [
+    "The built-in demo enables the listed Watch out rules so the detection and retry flow can be exercised.",
+    "Manual confirmations retain instruction details that the available images cannot verify.",
+    "The source instruction about contacting the nurse is shown at completion."
+  ],
+  "completion_note": "Call your nurse if the burn becomes more red or swollen, starts to smell or leak pus, or if you develop a fever.",
+  "linear_execution": true,
+  "supplies": [
+    {
+      "itemId": "soap",
+      "displayName": "Soap",
+      "keywords": [
+        "soap"
+      ]
+    },
+    {
+      "itemId": "clean_water",
+      "displayName": "Clean water",
+      "keywords": [
+        "clean water"
+      ]
+    },
+    {
+      "itemId": "gloves",
+      "displayName": "Gloves",
+      "keywords": [
+        "gloves"
+      ]
+    },
+    {
+      "itemId": "clean_towel",
+      "displayName": "Clean towel",
+      "keywords": [
+        "clean towel"
+      ]
+    },
+    {
+      "itemId": "cotton_swab",
+      "displayName": "Cotton swab",
+      "keywords": [
+        "cotton swab"
+      ]
+    },
+    {
+      "itemId": "burn_ointment",
+      "displayName": "Burn ointment",
+      "keywords": [
+        "burn ointment"
+      ]
+    },
+    {
+      "itemId": "non_stick_pad",
+      "displayName": "Non-stick pad",
+      "keywords": [
+        "non-stick pad"
+      ]
+    },
+    {
+      "itemId": "gauze_roll",
+      "displayName": "Gauze roll",
+      "keywords": [
+        "gauze roll"
+      ]
+    },
+    {
+      "itemId": "medical_tape",
+      "displayName": "Medical tape",
+      "keywords": [
+        "medical tape"
+      ]
+    }
+  ]
 }

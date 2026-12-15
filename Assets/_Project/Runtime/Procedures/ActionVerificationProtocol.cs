@@ -119,7 +119,9 @@ namespace HomeCare.Procedures.Actions
             }
             if (useWindow && !temporal) input.Add(new JObject { ["type"] = "text", ["text"] = "CURRENT frame " + current.FrameId + ", captured " + current.CapturedAtUtc + ". Use this image alone for completion conditions." });
             if (!temporal) input.Add(Image(current.Jpeg));
-            string instructions = temporal ? RequirementsPrompts.VerifyHandWindow :
+            string instructions = temporal ? (session.TracksAttemptInRoi
+                ? (ticket.Phase == nameof(ActionCheckPhase.Ready) ? RequirementsPrompts.VerifyHandActivity : RequirementsPrompts.VerifyHandEnd)
+                : RequirementsPrompts.VerifyHandWindow) :
                 ticket.Lane == VerificationLane.Static ? RequirementsPrompts.VerifyStatic :
                 events.Length > 0 ? RequirementsPrompts.VerifyWithViolations(hasTiming) :
                 hasTiming ? RequirementsPrompts.VerifyAttempt : RequirementsPrompts.VerifyAction;
@@ -146,10 +148,14 @@ namespace HomeCare.Procedures.Actions
                 throw new ArgumentException("A frame ID, timestamp and JPEG are required.");
         }
 
-        public static ActionVerificationReply Parse(string envelope)
+        public static ActionVerificationReply Parse(string envelope, ActionVerificationTicket ticket = null)
         {
             var root = ActionProcedureJson.Object(envelope);
-            var reply = ActionProcedureJson.Object(GeminiVerificationProtocol.ExtractModelText(envelope)).ToObject<ActionVerificationReply>();
+            var body = ActionProcedureJson.Object(GeminiVerificationProtocol.ExtractModelText(envelope));
+            if (ticket?.SeparateProcessEvidence == true && ticket.Checks.Any(q => q.IsViolationOnly) &&
+                !(body["violation_observations"] is JArray))
+                throw new ArgumentException("Expected a violation_observations array, even when it is empty.");
+            var reply = body.ToObject<ActionVerificationReply>();
             reply.provider = (string)root["provider"];
             reply.model = (string)root["model"];
             return reply;

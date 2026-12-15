@@ -41,6 +41,8 @@ namespace HomeCare.Procedures.Actions
         public string[] associated_constraints = Array.Empty<string>();
         // No usable image postcondition: an explicit operator completion is required instead.
         public bool manual_completion_required;
+        public bool roi_attempt_tracking;
+        public bool ShouldSerializeroi_attempt_tracking() => roi_attempt_tracking;
         // Tied to the reviewed wording. Editing the action or any postcondition revokes the review.
         public string completion_boundary_review;
         public bool ShouldSerializecompletion_boundary_review() => HasReviewedCompletionBoundary();
@@ -157,14 +159,8 @@ namespace HomeCare.Procedures.Actions
         public ActionCheckResult[] results;
         // An event observation is never a positive compliance verdict.
         public ActionCheckResult[] violation_observations = Array.Empty<ActionCheckResult>();
-        public UnassessedProcessCheck[] unassessed_process_checks = Array.Empty<UnassessedProcessCheck>();
         public ActionSupplyBox[] supply_boxes = Array.Empty<ActionSupplyBox>();
         [Newtonsoft.Json.JsonIgnore] public string provider, model;
-    }
-
-    [Serializable] public sealed class UnassessedProcessCheck
-    {
-        public string requirement_id, reason;
     }
 
     [Serializable] public sealed class ActionSupplyBox

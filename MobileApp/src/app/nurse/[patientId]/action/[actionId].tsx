@@ -73,6 +73,33 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
     }));
   };
 
+  const renderReview = ({ key: id, item }: (typeof reviews)[number]) => {
+    const visible = item.mode === 'violation_only';
+    return (
+      <View key={id} style={styles.review}>
+        <T size={13} c={color.muted}>
+          {item.source === 'author_edit' ? 'Nurse-authored' :
+            `${item.source === 'expert_prior' ? 'Nurse note' : 'Instruction'} · “${item.source_reference}”`}
+        </T>
+        <Input
+          value={item.description}
+          placeholder={visible ? 'Describe the visible mistake' : 'What must a person confirm?'}
+          onChangeText={(description) => changeReview(id, { description })}
+          onRemove={() => setReviews((rows) => rows.filter((row) => row.key !== id))}
+        />
+        <LinkText onPress={() => changeReview(id, { mode: visible ? 'manual_confirmation' : 'violation_only' })}>
+          {visible ? 'Change to manual confirmation' : 'Change to Watch out'}
+        </LinkText>
+        {!visible && (
+          <View style={styles.reviewStatus}>
+            <T size={13} style={{ flex: 1 }}>I reviewed this confirmation note</T>
+            <Switch value={!!item.reviewed} onChange={(reviewed) => changeReview(id, { reviewed })} label="Reviewed confirmation note" />
+          </View>
+        )}
+      </View>
+    );
+  };
+
   const setManualChecked = (on: boolean) => {
     if (!on) {
       setManual(false);
@@ -126,7 +153,10 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
         .map((i) => (i.orig ? reviewedCriterion(i.orig, i.text) : newCriterion(id(`${action.action_id}_E`), i.text))),
     };
     if (action.process_reviews || reviews.length) {
-      next.process_reviews = reviews.map(({ item }) => ({ ...item, description: item.description.trim() }));
+      next.process_reviews = reviews.map(({ item }) => {
+        const description = item.description.trim();
+        return { ...item, description, source_reference: item.source === 'author_edit' ? description : item.source_reference };
+      });
     }
     if (attempts.length) {
       next.attempt_conditions = attempts.map((item) => ({ ...item, earlier: item.earlier.trim(), later: item.later.trim() }));
@@ -212,52 +242,34 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
             />
           )}
 
-          <ItemList
-            label="Watch out"
-            c={CONDITION_COLOR.watch}
-            items={err}
-            setItems={setErr}
-            addLabel="+ Add a watch-out"
-            placeholder="What must not go wrong"
-          />
+          {(!plan.linear_execution || err.length > 0) && (
+            <ItemList
+              label={plan.linear_execution ? 'Other Watch out checks' : 'Watch out'}
+              c={CONDITION_COLOR.watch}
+              items={err}
+              setItems={setErr}
+              addLabel="+ Add a watch-out"
+              placeholder="What must not go wrong"
+            />
+          )}
 
           <View style={styles.field}>
-            <Label>Process review</Label>
-            {reviews.length > 0 && (
-              <Note tone="info">Publishing enables visible violation checks on the headset.</Note>
-            )}
-            {reviews.map(({ key: id, item }) => {
-              const visible = item.mode === 'violation_only';
-              return (
-                <View key={id} style={styles.review}>
-                  <T size={13} c={color.muted}>
-                    {item.source === 'expert_prior' ? 'Nurse note' : 'Instruction'} · “{item.source_reference}”
-                  </T>
-                  <Label c={visible ? CONDITION_COLOR.watch : color.lav}>
-                    {visible ? 'Visible violation only' : 'Needs human confirmation'}
-                  </Label>
-                  <Input
-                    value={item.description}
-                    placeholder={visible ? 'What would visibly go wrong?' : 'What must a person confirm?'}
-                    onChangeText={(description) => changeReview(id, { description })}
-                    onRemove={() => setReviews(reviews.filter((row) => row.key !== id))}
-                  />
-                  <LinkText onPress={() => changeReview(id, { mode: visible ? 'manual_confirmation' : 'violation_only' })}>
-                    {visible ? 'Change to human confirmation' : 'Change to visible violation only'}
-                  </LinkText>
-                  {!visible && (
-                    <View style={styles.reviewStatus}>
-                      <T size={13} style={{ flex: 1 }}>I reviewed this confirmation note</T>
-                      <Switch value={!!item.reviewed} onChange={(reviewed) => changeReview(id, { reviewed })} label="Reviewed confirmation note" />
-                    </View>
-                  )}
-                </View>
-              );
-            })}
-            <LinkText onPress={() => setReviews([...reviews, { key: key(), item: {
+            <Label c={CONDITION_COLOR.watch}>{plan.linear_execution ? 'Watch out' : 'Visible violations'}</Label>
+            {reviews.filter(({ item }) => item.mode === 'violation_only').map(renderReview)}
+            <LinkText onPress={() => setReviews((rows) => [...rows, { key: key(), item: {
+              mode: 'violation_only', description: '', source: 'author_edit', source_reference: '', reviewed: false,
+            } }])}>
+              + Add custom Watch out
+            </LinkText>
+          </View>
+
+          <View style={styles.field}>
+            <Label c={CONDITION_COLOR.done}>Manual confirmations</Label>
+            {reviews.filter(({ item }) => item.mode === 'manual_confirmation').map(renderReview)}
+            <LinkText onPress={() => setReviews((rows) => [...rows, { key: key(), item: {
               mode: 'manual_confirmation', description: '', source: 'explicit_instruction', source_reference: action.original_text, reviewed: false,
             } }])}>
-              + Add process review from this action
+              + Add manual confirmation
             </LinkText>
           </View>
 

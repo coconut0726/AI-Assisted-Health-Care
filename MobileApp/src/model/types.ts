@@ -63,7 +63,7 @@ export interface AttemptCondition extends VisualQuestion {
 export interface ProcessReview extends VisualQuestion {
   mode: 'violation_only' | 'manual_confirmation';
   description: string;
-  source: 'explicit_instruction' | 'expert_prior';
+  source: 'explicit_instruction' | 'expert_prior' | 'author_edit';
   source_reference: string;
   reviewed: boolean;
 }
@@ -111,6 +111,7 @@ export interface ActionProcedure {
   procedure_title: string;
   task_goal: string;
   instruction: string;
+  completion_note?: string;
   steps: ActionStep[];
   procedure_error_criteria: ActionErrorCriterion[];
   context_notes: string[];

@@ -57,7 +57,7 @@ namespace AHC.VR
                 }
                 if (S.Completed) return k.Append("done").ToString();
                 k.Append(S.ActionIndex).Append(S.Phase).Append(S.Applicability).Append(S.HasLatchedViolation).Append(S.ActionCompletionConfirmed)
-                 .Append(S.CanAdvance).Append(ManualDone).Append(_care.autoAdvance).Append(_care.autoVerify)
+                 .Append(S.CanAdvance).Append(S.ResultCheckRequested).Append(ManualDone).Append(_care.autoAdvance).Append(_care.autoVerify)
                  .Append(_care.Paused).Append(_items.Detecting).Append(_items.Status).Append(_items.Guidance).Append(_items.Caution);
                 if (S.HasLatchedViolation) k.Append(Violation());
                 foreach (var i in _items.ActionItems) k.Append(i.Item.displayName).Append(i.Found);
@@ -131,6 +131,8 @@ namespace AHC.VR
             if (S.HasLatchedViolation) { _care.Retry(); return; }
             if (ManualDone) { _care.ConfirmActionCompletion(); return; }
             if (S.CanAdvance) { _care.Next(); return; }
+            if (S.CanRequestResultCheck) { _care.CheckResult(); return; }
+            if (S.ResultCheckRequested) return;
             _care.VerifyNow();
         }
 
@@ -154,6 +156,7 @@ namespace AHC.VR
             if (!OnStep || _care.Paused) return;
             if (S.CheckingApplicability) { ConfirmApplies(false); return; }
             if (S.Applicability == ActionRequirementSession.NotApplicable) { _care.Retry(); return; }
+            if (S.TracksAttemptInRoi && S.CanResumeAttempt && !S.CanAdvance) { _care.ResumeAttempt(); return; }
             if (!CanSkipCheck) return;
             // Rules that were seen broken are not skipped (they latch); unconfirmed ones are confirmed with the rest.
             var open = S.CurrentChecks.Where(q => S.Result(q.requirement_id)?.status is not (ActionRequirementSession.Yes or ActionRequirementSession.NotApplicable))
@@ -189,6 +192,8 @@ namespace AHC.VR
             else if (Has(t, "skip")) SkipCheck();
             else if (Has(t, "home", "main menu")) _home();
             else if (OnStep && ManualDone && Has(t, "done", "finished", "confirm manual checks")) _care.ConfirmActionCompletion();
+            else if (OnStep && S.CanRequestResultCheck && Has(t, "check result", "i finished")) _care.CheckResult();
+            else if (OnStep && S.TracksAttemptInRoi && S.CanResumeAttempt && !S.CanAdvance && Has(t, "still working")) _care.ResumeAttempt();
             else if (OnStep && Has(t, "check", "check now")) _care.VerifyNow();
             else if (Has(t, "next", "continue", "check", "done", "finished", "start", "ready", "go ahead"))
             {
@@ -322,6 +327,14 @@ namespace AHC.VR
 
             if (S.HasLatchedViolation)
                 Ui.Note(panel.transform, "Careful: " + (Violation() ?? "something went wrong.") + " Please do this again.", Theme.Red, Theme.RedBg);
+            else if (S.ResultCheckRequested)
+                Ui.Note(panel.transform, "Checking the last hand views before verifying the result.", Theme.PrimaryDark, Theme.PrimaryBg);
+            else if (S.CanRequestResultCheck)
+                Ui.Text(panel.transform, S.Phase == ActionCheckPhase.Ready
+                    ? $"Waiting to see you start. Select {_care.EndActionLabel} if you have already finished."
+                    : $"Watching your work. Select {_care.EndActionLabel} if you have already finished.", 15, Theme.Muted);
+            else if (S.TracksAttemptInRoi && S.RecheckingResult)
+                Ui.Note(panel.transform, "The result still needs correction. Follow the checklist above, or select Still working if you have not finished.", Theme.Amber, Theme.AmberBg);
             else if (ManualDone)
             {
                 var manual = S.ManualConfirmationItems;
@@ -342,12 +355,23 @@ namespace AHC.VR
                 BuildControls((find, false, Find, "X"), ("Try again", true, _care.Retry, "A"));
             else if (ManualDone)
             {
-                if (S.HasStaticChecks)
+                if (S.TracksAttemptInRoi && S.CanResumeAttempt && S.HasStaticChecks)
+                    BuildControls(("Still working", false, _care.ResumeAttempt, "B"), ("Check now", false, _care.VerifyNow, null),
+                        (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
+                else if (S.TracksAttemptInRoi && S.CanResumeAttempt)
+                    BuildControls(("Still working", false, _care.ResumeAttempt, "B"), (find, false, Find, "X"), (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
+                else if (S.HasStaticChecks)
                     BuildControls((find, false, Find, "X"), ("Check now", false, _care.VerifyNow, null), (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
                 else BuildControls((find, false, Find, "X"), (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
             }
             else if (S.CanAdvance)
                 BuildControls(("Next", true, _care.Next, "A"));
+            else if (S.ResultCheckRequested)
+                BuildControls((find, false, Find, "X"));
+            else if (S.CanRequestResultCheck)
+                BuildControls((find, false, Find, "X"), (_care.EndActionLabel, true, _care.CheckResult, "A"));
+            else if (S.TracksAttemptInRoi && S.CanResumeAttempt)
+                BuildControls(("Still working", false, _care.ResumeAttempt, "B"), ("Check now", true, _care.VerifyNow, "A"));
             else if (CanSkipCheck)
                 BuildControls(("Skip", false, SkipCheck, "B"), (find, false, Find, "X"), ("Check now", true, _care.VerifyNow, "A"));
             else
@@ -357,7 +381,7 @@ namespace AHC.VR
         /// <summary>"Before you start" / "Done when": what the camera checks, in the plan's words. Rules show only when broken.</summary>
         void BuildChecks(Transform panel)
         {
-            var checks = S.CurrentChecks.Where(q => !q.IsProcess).ToArray();
+            var checks = (S.TracksAttemptInRoi ? S.DisplayChecks : S.CurrentChecks).Where(q => !q.IsProcess).ToArray();
             if (checks.Length > 0)
                 Ui.Text(panel, S.Phase == ActionCheckPhase.Preconditions ? "BEFORE YOU START" : "DONE WHEN", 13, Theme.Primary, bold: true).characterSpacing = 8;
             foreach (var q in checks)
@@ -388,7 +412,9 @@ namespace AHC.VR
             Sub(p.transform, "This session was saved for your nurse's review.");
             int minutes = Mathf.Max(1, Mathf.RoundToInt((Time.time - _startedAt) / 60f));
             Ui.Details(p.transform, new (string, string, Color?)[] { ("Time today", $"{minutes} min", null) });
-            Ui.Note(p.transform, "Call your nurse if the area gets more red or swollen, smells bad, or you get a fever.", Theme.Red, Theme.RedBg);
+            if (!string.IsNullOrWhiteSpace(S.Procedure.completion_note))
+                Ui.Note(p.transform, S.Procedure.completion_note, Theme.Red, Theme.RedBg)
+                    .GetComponentInChildren<TextMeshProUGUI>().richText = false;
             Ui.Button(p.transform, "Done", true, () => _newRun(), "A");
         }
 

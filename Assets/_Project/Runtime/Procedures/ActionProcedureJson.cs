@@ -204,7 +204,7 @@ namespace HomeCare.Procedures.Actions
             }
         }
 
-        public static void ValidateProcessReviews(ProcessReview[] reviews, string instruction, string actionId)
+        public static void ValidateProcessReviews(ProcessReview[] reviews, string instruction, string actionId, bool allowAuthorEdits = true)
         {
             if (reviews == null) throw new ArgumentException(actionId + " needs a process_reviews array.");
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -215,8 +215,9 @@ namespace HomeCare.Procedures.Actions
                 Need(item.description, actionId + " process review description");
                 ValidateQuestion(item, actionId + " " + item.mode);
                 if (!seen.Add(item.description.Trim())) throw new ArgumentException(actionId + " duplicates a process review.");
-                if (item.source != "explicit_instruction" && item.source != "expert_prior")
-                    throw new ArgumentException(actionId + " needs an instruction or supplied nurse quote for each process review.");
+                if (item.source != "explicit_instruction" && item.source != "expert_prior" &&
+                    !(allowAuthorEdits && item.source == "author_edit"))
+                    throw new ArgumentException(actionId + " has an invalid source for a process review.");
                 Provenance(item.source, item.source_reference, false, instruction);
             }
         }
@@ -419,7 +420,7 @@ namespace HomeCare.Procedures.Actions
                     throw new ArgumentException(id + " has unexpected process fields. Only a human can mark them reviewed.");
             var reviews = rows.ToObject<ProcessReview[]>();
             foreach (var r in reviews.Where(r => r.mode == ProcessReview.Manual)) r.error_assistance = null;
-            ValidateProcessReviews(reviews, instruction, id);
+            ValidateProcessReviews(reviews, instruction, id, allowAuthorEdits: false);
             if (update["manual_completion_required"]?.Type == JTokenType.Boolean && (bool)update["manual_completion_required"] &&
                 !reviews.Any(r => r.mode == ProcessReview.Manual))
                 throw new ArgumentException(id + " needs a manual_confirmation entry describing what a person must confirm.");
@@ -524,7 +525,6 @@ namespace HomeCare.Procedures.Actions
             var requirements = ticket.Checks.Where(c => !c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
             var events = ticket.Checks.Where(c => c.IsViolationOnly).Select(c => c.requirement_id).ToArray();
             var separate = ticket.SeparateProcessEvidence;
-            var processIds = ticket.Checks.Where(c => c.IsProcess).Select(c => c.requirement_id).ToArray();
             var statuses = separate && ticket.Checks.All(c => c.IsProcess)
                 ? Choice("satisfied", "not_satisfied", "not_applicable")
                 : Choice("satisfied", "not_satisfied", "unknown", "not_applicable");
@@ -548,13 +548,6 @@ namespace HomeCare.Procedures.Actions
                 if (!separate) observations["minItems"] = events.Length;
                 schema["properties"]["violation_observations"] = observations;
                 ((JArray)schema["required"]).Add("violation_observations");
-            }
-            if (separate && processIds.Length > 0)
-            {
-                var gaps = List(Obj("requirement_id", Choice(processIds), "reason", Text()));
-                gaps["maxItems"] = processIds.Length;
-                schema["properties"]["unassessed_process_checks"] = gaps;
-                ((JArray)schema["required"]).Add("unassessed_process_checks");
             }
             return schema.ToString(Formatting.None);
         }

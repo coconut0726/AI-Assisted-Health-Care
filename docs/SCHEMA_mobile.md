@@ -105,7 +105,7 @@ The nurse records on a paired headset. After recording, the headset automaticall
 2. `POST /api/patients/:id/transcribe` (audio) returns `{transcript, title}`. The server refuses recordings without speech before asking the AI, because on silence it invents sentences. The audio is not stored.
 3. The headset sends `{transcript, title}` to `POST /api/patients/:id/drafts`. The server generates an ordered plan in two stages and stores it. Supplies come from the tools and materials the Actions name.
 4. The phone loads `GET .../draft` and displays **Before** (trigger and readiness), **Done when** (visual completion and manual confirmations), and **Watch out** (observable violations). Publishing calls `POST .../draft/accept` with `{id, base_version}` and enables the plan's **Watch out** rules on the headset. Discarding calls `DELETE .../draft/:id`.
-5. After editing a published plan, **Publish changes** calls `PUT .../plan` and enables the edited **Watch out** rules in the new version.
+5. In an action editor, **Add custom Watch out** adds a nurse-authored description of a visible violation for that action. **Publish changes** calls `PUT .../plan` and enables both generated and nurse-authored **Watch out** rules in the new version.
 
 Who may record: the paired headset and the patient's nurse, not a patient phone and not the James demo. Limits per device and hour: 12 transcriptions, 6 plans. One draft per patient, the newest.
 

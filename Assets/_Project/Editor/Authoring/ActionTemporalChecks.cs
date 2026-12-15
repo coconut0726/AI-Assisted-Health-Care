@@ -962,8 +962,11 @@ namespace HomeCare.Authoring
             s.Accept(one, Answer(one));
             check(!s.CanAdvance, "event-only action waits for final window");
             pair = Temporal(s, 3);
-            check(s.Accept(pair, Answer(pair)) && !s.CanAdvance && s.NeedsTemporalDrain,
-                "omitted event cannot silently retire an unchecked process window");
+            check(s.Accept(pair, Answer(pair)) && s.CanAdvance && s.Result(pair.Checks.Single().requirement_id) == null,
+                "an empty event reply closes the window without recording a verdict");
+            s = Start(true, false);
+            one = Static(s, 3);
+            s.Accept(one, Answer(one));
             pair = Temporal(s, 3);
             var absent = Answer(pair);
             absent.violation_observations = new[] { new ActionCheckResult { requirement_id = pair.Checks.Single().requirement_id,
@@ -1083,10 +1086,10 @@ namespace HomeCare.Authoring
                 return retry;
             }
             var retry = RetryWindow();
-            var missing = Answer(retry);
-            missing.results = Array.Empty<ActionCheckResult>();
-            check(s.Accept(retry, missing) && !s.CanAdvance && s.RetryWindow != null,
-                "incomplete response cannot advance the reservation cursor");
+            var invalid = Answer(retry);
+            invalid.results[0].frame_ids = new[] { "unsubmitted-frame" };
+            check(s.Accept(retry, invalid) && !s.CanAdvance && s.RetryWindow != null,
+                "a verdict with invalid evidence cannot advance the reservation cursor");
             retry = RetryWindow();
             check(s.Accept(retry, Answer(retry)) && s.CanAdvance && s.TemporalThrough == 2 && s.RetryWindow == null,
                 "retry closes the gap without losing the completed later window");
@@ -1140,7 +1143,7 @@ namespace HomeCare.Authoring
             var schema = JObject.Parse(ActionProcedureJson.ReplySchema(window))["properties"];
             check(!schema["results"].ToString().Contains("\"unknown\"") &&
                 !schema["violation_observations"].ToString().Contains("\"unknown\"") &&
-                schema["unassessed_process_checks"] != null, "process schema separates missing evidence from verdicts");
+                schema.Count() == 7, "process schema contains only request context and the verdict arrays");
             var noEvidence = Answer(window);
             noEvidence.results[0].status = ActionRequirementSession.Unknown;
             rejects(() => s.Accept(window, noEvidence), "execution rules reject an inline Unknown");
@@ -1150,11 +1153,25 @@ namespace HomeCare.Authoring
                 reason = "The target is hidden.", status = ActionRequirementSession.Unknown } };
             rejects(() => s.Accept(window, noEvidence), "violation-only checks reject an inline Unknown");
             noEvidence.violation_observations = Array.Empty<ActionCheckResult>();
-            noEvidence.unassessed_process_checks = window.Checks.Select(q => new UnassessedProcessCheck {
-                requirement_id = q.requirement_id, reason = "The target is hidden." }).ToArray();
+            var missingGroup = JObject.FromObject(noEvidence);
+            missingGroup.Remove("violation_observations");
+            string incompleteEnvelope = ActionProcedureJson.Serialize(new { status = "completed",
+                steps = new[] { new { type = "model_output", content = new[] { new { type = "text", text = missingGroup.ToString() } } } } });
+            rejects(() => ActionVerificationProtocol.Parse(incompleteEnvelope, window), "an absent event array is a malformed response");
+            var visibleResult = Static(s, 1);
+            s.Accept(visibleResult, Answer(visibleResult));
             check(s.Accept(window, noEvidence) && s.TemporalThrough == 1 && s.RetryWindow == null &&
-                window.Checks.All(q => s.Result(q.requirement_id).status == null) && !s.HasLatchedViolation && !s.CanAdvance,
-                "acknowledged gaps consume the sample without certifying compliance or reporting a violation");
+                window.Checks.All(q => s.Result(q.requirement_id) == null) && !s.HasLatchedViolation && !s.CanAdvance,
+                "omitted verdicts close the window without certifying a required compliance rule");
+            window = Temporal(s, 1.5, 2);
+            var partial = Answer(window);
+            partial.results = Array.Empty<ActionCheckResult>();
+            string violationId = window.Checks.Single(q => q.IsViolationOnly).requirement_id;
+            partial.violation_observations = new[] { new ActionCheckResult { requirement_id = violationId,
+                reason = "The user wrapped a different strap.", status = ActionRequirementSession.Observed, frame_ids = new[] { window.RecentFrameIds[0] } } };
+            check(s.Accept(window, partial) && s.Result(violationId)?.status == ActionRequirementSession.Observed &&
+                window.Checks.Where(q => !q.IsViolationOnly).All(q => s.Result(q.requirement_id) == null) && s.HasLatchedViolation && !s.CanAdvance,
+                "a witnessed violation still blocks progression when another rule has no verdict");
 
             ActionRequirementSession ReviewedBoundary(bool bounded = true, bool reviewed = true)
             {

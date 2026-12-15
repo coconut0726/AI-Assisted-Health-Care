@@ -197,6 +197,7 @@ export function reviewBadge(step: ActionStep) {
 
 export function SafetyRules({ plan, caption, onEdit }: { plan: ActionProcedure; caption: string; onEdit?: (criterionId: string) => void }) {
   const call = nurseCallAction(plan);
+  const completionNote = plan.completion_note?.trim();
   return (
     <>
       <T size={13} c={color.muted}>
@@ -217,7 +218,12 @@ export function SafetyRules({ plan, caption, onEdit }: { plan: ActionProcedure; 
           {onEdit && <LinkText onPress={() => onEdit(rule.criterion_id)}>Edit</LinkText>}
         </Card>
       ))}
-      {call && call.applicability_condition.trim() !== '' && (
+      {completionNote ? (
+        <View style={styles.callCard}>
+          <T w="semibold" size={13} c={color.red}>After the procedure</T>
+          <T size={14} c={color.red}>{completionNote}</T>
+        </View>
+      ) : call && call.applicability_condition.trim() !== '' && (
         <View style={styles.callCard}>
           <T w="semibold" size={13} c={color.red}>
             Call the nurse if

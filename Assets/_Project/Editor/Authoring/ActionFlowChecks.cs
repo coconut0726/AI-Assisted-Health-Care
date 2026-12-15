@@ -655,6 +655,9 @@ namespace HomeCare.Authoring
             var bad = (JObject)update.DeepClone();
             bad["process_reviews"][0]["reviewed"] = true;
             rejects(() => ActionProcedureJson.ReadProcessReviews(bad, plan.instruction), "a model cannot self-approve a process review");
+            bad = (JObject)update.DeepClone();
+            bad["process_reviews"][0]["source"] = "author_edit";
+            rejects(() => ActionProcedureJson.ReadProcessReviews(bad, plan.instruction), "a model cannot claim a nurse authored a rule");
             bad["process_reviews"] = new JArray(rows[0], rows[0]);
             rejects(() => ActionProcedureJson.ReadProcessReviews(bad, plan.instruction), "duplicate process review rejected");
             bad["process_reviews"][0]["mode"] = "automatic";
@@ -759,6 +762,25 @@ namespace HomeCare.Authoring
             check(monitored.Accept(process, breach) && monitored.HasLatchedViolation && !monitored.CanAdvance,
                 "a late violation still blocks a manually confirmed action");
 
+            const string customRule = "The applicator touches the work surface during transfer.";
+            var savedAction = saved.steps[0].actions[0];
+            savedAction.process_reviews = savedAction.process_reviews.Append(new ProcessReview { mode = ProcessReview.ViolationOnly,
+                source = "author_edit", source_reference = customRule, description = customRule, reviewed = true }).ToArray();
+            monitored = new ActionRequirementSession(saved, splitVerification: true);
+            if (monitored.Phase == ActionCheckPhase.Preconditions) Pass(monitored);
+            process = monitored.BeginVerification(lane: VerificationLane.Temporal);
+            crops = new[] { Observation("custom-1", 1, "both"), Observation("custom-2", 2, "both") };
+            request = ActionVerificationProtocol.CreateRequest(monitored, process, crops[1], crops);
+            context = JObject.Parse((string)JObject.Parse(request)["input"][0]["text"]);
+            var customCheck = process.Checks.Single(q => q.condition == customRule);
+            check(context["violation_only_checks"].Any(q => (string)q["description"] == customRule),
+                "the headset sends a nurse-authored Watch out without an instruction quote");
+            breach = Reply(process, ActionRequirementSession.Observed);
+            breach.violation_observations = breach.results.Where(q => q.requirement_id == customCheck.requirement_id).ToArray();
+            breach.results = Array.Empty<ActionCheckResult>();
+            check(monitored.Accept(process, breach) && monitored.HasLatchedViolation && !monitored.CanAdvance,
+                "a witnessed violation of a nurse-authored rule blocks progression");
+
             edited.postconditions = Array.Empty<ActionRequirement>();
             var manual = new ActionRequirementSession(ActionRequirementEditing.ReadyToSave(result));
             Pass(manual);
@@ -770,56 +792,210 @@ namespace HomeCare.Authoring
             string file = Path.Combine(directory, "burn_care_action_requirements.json");
             var source = JObject.Parse(File.ReadAllText(Path.Combine(directory, "burn_care_procedure.json")));
             var plan = ActionProcedureJson.Parse(File.ReadAllText(file));
-            check(plan.steps.Length == 6 && plan.steps.Length == source["steps"].Count() &&
+            var actions = plan.steps.SelectMany(step => step.actions).ToArray();
+            check(plan.linear_execution && plan.steps.Select(step => step.step_name)
+                .SequenceEqual(source["steps"].Select(step => (string)step["title"])) &&
                 plan.instruction == (string)source["instruction"] && plan.instruction.EndsWith(plan.completion_note, StringComparison.Ordinal),
-                "Burn Care preserves all six steps and the original closing note");
+                "the linear Burn Care plan preserves the original steps, instruction and closing note");
+            check(actions.Select(a => a.action_id).SequenceEqual(Enumerable.Range(1, 10).Select(n => "A" + n)) &&
+                actions.All(a => a.dependencies.Length == 0 && a.conditional_dependencies.Length == 0) &&
+                actions.Sum(a => a.process_reviews.Count(r => r.mode == ProcessReview.ViolationOnly && r.reviewed)) == 5,
+                "Burn Care contains ten ordered actions and five enabled demo violation rules");
+            check(actions.All(a => a.roi_attempt_tracking && a.attempt_conditions.Length == 2),
+                "Every action in the Burn Care demo has ROI activity and end cues");
             var names = ActionSupplyChecks.Inventory(plan);
             check(names.SequenceEqual(new[] { "Soap", "Clean water", "Gloves", "Clean towel", "Cotton swab",
                 "Burn ointment", "Non-stick pad", "Gauze roll", "Medical tape" }), "one entry per tabletop supply");
             var batches = ActionSupplyChecks.InventoryBatches(names, 4).ToArray();
             check(batches.Select(b => b.Length).SequenceEqual(new[] { 4, 4, 1 }) && batches.SelectMany(b => b).SequenceEqual(names),
                 "all nine items fit three non-overlapping start-screen batches");
-            var session = new ActionRequirementSession(plan, splitVerification: true);
-            int results = 0;
-            for (int index = 0; index < plan.steps.Length; index++)
+            double time = 0;
+            ActionObservationFrame Frame(ActionRequirementSession session, string hands = null) => new()
             {
-                var original = source["steps"][index];
-                var a = session.CurrentAction;
-                check(session.StepIndex == index && session.CurrentStep.step_name == (string)original["title"] &&
-                    a.instruction == (string)original["instruction"] && a.postconditions.Length == original["requirements"].Count(),
-                    "same instruction and number of claims at step " + index);
-                foreach (var q in a.postconditions)
-                {
-                    var legacy = original["requirements"].Single(r => (string)r["id"] == q.requirement_id);
-                    check(q.condition == (string)legacy["description"] && q.source_reference == (string)legacy["source_span"] &&
-                        q.vqa_question == (string)legacy["vqa_question"] && !q.vqa_reviewed, "source claim and unapproved question " + q.requirement_id);
-                    results++;
-                }
-                check(session.SplitMonitoring && !session.HasTemporalChecks && session.RequiredSupplies.Count == 0 && !session.CanAdvance,
-                    "no generated supply gate and no automatic confirmation");
-                var ticket = session.BeginVerification(ActionVerificationMode.Condition, VerificationLane.Static);
-                string request = ActionVerificationProtocol.CreateRequest(session, ticket, new ActionObservationFrame {
-                    FrameId = "scene" + index, ScopeId = session.FrameScope, CapturedAtUtc = "time", CapturedAtRealtime = 2 + index, Jpeg = new byte[] { 1 }
-                }, null);
-                check(!request.Contains("box_2d") && !request.Contains("supply_box") && !request.Contains("required_supplies") &&
-                    !request.Contains("object_query") && JObject.Parse(request)["input"].Count(row => (string)row["type"] == "image") == 1,
-                    "one image and no localization in V3 step " + index);
-                check(session.Accept(ticket, Reply(ticket, ActionRequirementSession.Yes)) && session.CanAdvance, "fresh outcome advances step " + index);
-                session.Advance();
+                FrameId = "frame-" + (++time), ScopeId = session.FrameScope, CapturedAtUtc = "time",
+                CapturedAtRealtime = time, Jpeg = new byte[] { 1 }, VisibleHands = hands
+            };
+
+            void AcceptState(ActionRequirementSession session, VerificationLane lane, string applicability = "applies")
+            {
+                var ticket = session.BeginVerification(ActionVerificationMode.Condition, lane);
+                var request = JObject.Parse(ActionVerificationProtocol.CreateRequest(session, ticket, Frame(session), null));
+                var reply = Reply(ticket, ActionRequirementSession.Yes);
+                reply.action_applicability = applicability;
+                check(request["input"].Count(row => (string)row["type"] == "image") == 1 &&
+                    !request.ToString().Contains("supply_boxes") && session.Accept(ticket, reply),
+                    "Burn Care state check uses one current image without localization");
             }
-            check(results == 8 && session.Completed, "eight checks finish the original Burn Care sequence");
+
+            ActionVerificationTicket HandWindow(ActionRequirementSession session, out ActionObservationFrame[] frames)
+            {
+                var ticket = session.BeginVerification(ActionVerificationMode.AtomicVQA, VerificationLane.Temporal);
+                frames = new[] { Frame(session, "both"), Frame(session, "both") };
+                var request = JObject.Parse(ActionVerificationProtocol.CreateRequest(session, ticket, frames[1], frames));
+                var payload = JObject.Parse((string)request["input"][0]["text"]);
+                check((string)payload["verification_scope"] == "hand_roi_sequence" && payload["current_frame"] == null &&
+                    request["input"].Count(row => (string)row["type"] == "image") == 2 &&
+                    ticket.Checks.Any(q => q.category == "end") && ticket.Checks.All(q => q.UsesRecentFrames),
+                    "The Burn Care process request carries one ROI sequence with timing and any process rules");
+                return ticket;
+            }
+
+            ActionVerificationReply HandReply(ActionVerificationTicket ticket, string start, string end,
+                string ruleStatus = ActionRequirementSession.NotObserved, bool activeAtLastFrame = false)
+            {
+                var reply = Reply(ticket, ActionRequirementSession.Yes);
+                var checks = ticket.Checks.ToDictionary(q => q.requirement_id);
+                foreach (var result in reply.results)
+                {
+                    var q = checks[result.requirement_id];
+                    result.status = q.IsViolationOnly ? ruleStatus : q.category == "initiation" ? start : end;
+                    result.frame_ids = q.category == "end" ? ticket.RecentFrameIds :
+                        new[] { activeAtLastFrame ? ticket.RecentFrameIds.Last() : ticket.RecentFrameIds[0] };
+                }
+                reply.violation_observations = reply.results.Where(r => checks[r.requirement_id].IsViolationOnly).ToArray();
+                reply.results = reply.results.Where(r => !checks[r.requirement_id].IsViolationOnly).ToArray();
+                return reply;
+            }
+
+            void AcceptHand(ActionRequirementSession session, ActionVerificationTicket ticket, ActionVerificationReply reply)
+            {
+                var envelope = new JObject
+                {
+                    ["status"] = "completed",
+                    ["steps"] = new JArray(new JObject { ["type"] = "model_output", ["content"] = new JArray(
+                        new JObject { ["type"] = "text", ["text"] = JObject.FromObject(reply).ToString() }) })
+                };
+                check(session.Accept(ticket, ActionVerificationProtocol.Parse(envelope.ToString(), ticket), time),
+                    "Burn Care parses and accepts a simulated model reply");
+            }
+
+            void CheckFinalResult(ActionRequirementSession session, bool tape)
+            {
+                void AcceptOutcome(string status, string failedRequirement = null)
+                {
+                    var ticket = session.BeginVerification(ActionVerificationMode.Condition, VerificationLane.Static);
+                    var frame = Frame(session);
+                    var request = JObject.Parse(ActionVerificationProtocol.CreateRequest(session, ticket, frame, null));
+                    var reply = Reply(ticket, ActionRequirementSession.Yes);
+                    foreach (var result in reply.results.Where(r => r.requirement_id == failedRequirement))
+                        result.status = status;
+                    check(ticket.Checks.All(q => q.category == "postcondition") &&
+                        request["input"].Count(row => (string)row["type"] == "image") == 1 &&
+                        frame.CapturedAtRealtime > session.LastResultTime && session.Accept(ticket, reply, time),
+                        "A fresh full image checks only the outcome after the attempt ends");
+                }
+
+                if (tape)
+                {
+                    AcceptOutcome(ActionRequirementSession.No, "A10_POST1");
+                    check(session.Phase == ActionCheckPhase.AttemptEnded && !session.CanAdvance,
+                        "A failed postcondition prevents advancement");
+                    AcceptOutcome(ActionRequirementSession.No, "A10_POST1");
+                    check(session.RecheckingResult && !session.CanAdvance &&
+                        session.History.Any(h => h.event_type == "correction_needed"), "Repeated visible failure after the attempt requests correction");
+                }
+                AcceptOutcome(ActionRequirementSession.Yes);
+            }
+
+            void CheckAttempt(ActionRequirementSession session, bool useLaterWindow, bool manualEnd = false)
+            {
+                var ready = HandWindow(session, out var first);
+                check(session.Phase == ActionCheckPhase.Ready && !session.CanCheckStatic &&
+                    ready.Checks[0].category == "initiation" &&
+                    ready.Checks.Count(q => q.IsViolationOnly) == session.CurrentAction.process_reviews.Count(r => r.mode == ProcessReview.ViolationOnly),
+                    "Ready requests activity, end and applicable process rules in one call");
+
+                if (manualEnd) session.RequestResultCheck(time);
+                AcceptHand(session, ready, HandReply(ready, ActionRequirementSession.Yes,
+                    manualEnd ? ActionRequirementSession.Unknown : ActionRequirementSession.Yes, activeAtLastFrame: useLaterWindow));
+                if (useLaterWindow)
+                {
+                    check(session.Phase == ActionCheckPhase.InProgress && !session.CanCheckStatic,
+                        "A claimed release cannot override work seen in the same or a later crop");
+                    check(session.RetryWindow == null && session.TemporalThrough == first.Last().CapturedAtRealtime,
+                        "The accepted Ready window is consumed without replay");
+                    var next = HandWindow(session, out var later);
+                    check(!next.Checks.Any(q => q.category == "initiation") && !later.Intersect(first).Any(),
+                        "InProgress checks the end and rules on a new sequence");
+                    AcceptHand(session, next, HandReply(next, ActionRequirementSession.Unknown, ActionRequirementSession.Yes));
+                }
+
+                check(session.Phase == ActionCheckPhase.AttemptEnded &&
+                    session.CanCheckStatic == session.HasStaticChecks && !session.CanCheckHandWindow &&
+                    !session.CanAdvance && !session.ResultCheckRequested,
+                    "An end in the same Ready window or a later window opens the outcome gate");
+                if (manualEnd)
+                {
+                    session.ResumeAttempt();
+                    check(session.Phase == ActionCheckPhase.InProgress && session.CanCheckHandWindow && !session.CanCheckStatic,
+                        "Still working reopens temporal monitoring on the same attempt");
+                    session.RequestResultCheck(time);
+                }
+                if (session.HasStaticChecks) CheckFinalResult(session, session.CurrentAction.action_id == "A10");
+                if (session.RequiresManualConfirmation)
+                {
+                    check(session.CanConfirmActionCompletion && session.ManualConfirmationItems.Length != 0 && !session.CanAdvance,
+                        "An observed end and a passing visual result cannot replace the caregiver's confirmation");
+                    session.ConfirmActionCompletion(time);
+                }
+            }
+
+            foreach (bool stuck in new[] { false, true })
+            {
+                var run = new ActionRequirementSession(plan, splitVerification: true);
+                run.ConfigureInference(stuck);
+                foreach (var action in actions)
+                {
+                    check(run.CurrentAction.action_id == action.action_id && run.RequiredSupplies.Count == 0 && !run.CanAdvance,
+                        "Burn Care starts each ordered action without a per-action inventory gate");
+                    if (run.CheckingApplicability)
+                    {
+                        check(action.action_id == "A3", "the stuck-dressing action has the conditional trigger");
+                        AcceptState(run, VerificationLane.Combined, ActionRequirementSession.Unknown);
+                        check(run.CheckingApplicability && !run.CanAdvance, "an unclear trigger waits for the caregiver");
+                        run.ConfirmApplicability(stuck);
+                        if (!stuck)
+                        {
+                            check(run.CanAdvance && run.Applicability == ActionRequirementSession.NotApplicable,
+                                "a dressing that is not stuck skips the optional action");
+                            run.Advance();
+                            continue;
+                        }
+                    }
+                    if (run.Phase == ActionCheckPhase.Preconditions) AcceptState(run, VerificationLane.Combined);
+                    if (action.action_id == "A10")
+                    {
+                        var undecided = HandWindow(run, out _);
+                        AcceptHand(run, undecided, HandReply(undecided, ActionRequirementSession.Unknown,
+                            ActionRequirementSession.Yes, ActionRequirementSession.Observed));
+                        check(run.Phase == ActionCheckPhase.Ready && !run.CanAdvance && !run.HasLatchedViolation &&
+                            run.RetryWindow == null, "Unknown activity keeps Ready and discards out-of-phase end and violation results");
+                        if (stuck)
+                        {
+                            var violation = HandWindow(run, out _);
+                            AcceptHand(run, violation, HandReply(violation, ActionRequirementSession.Yes,
+                                ActionRequirementSession.Yes, ActionRequirementSession.Observed));
+                            check(run.HasLatchedViolation && !run.CanAdvance && !run.CanCheckStatic &&
+                                !run.History.Any(h => h.event_type == "attempt_ended" && h.attempt_id == run.AttemptId),
+                                "A witnessed breach in the first active window blocks even when the response reports an end");
+                            run.RetryCurrentAction();
+                            check(!run.HasLatchedViolation && run.Phase == ActionCheckPhase.Ready &&
+                                run.History.Any(h => h.event_type == "rule_violation"), "Retry keeps the original breach on record");
+                        }
+                    }
+                    CheckAttempt(run, useLaterWindow: action.action_id == "A10" && !stuck,
+                        manualEnd: stuck && (action.action_id == "A1" || action.action_id == "A10"));
+                    check(run.CanAdvance && run.ShouldAutoAdvance(true, false),
+                        "A successfully verified Burn Care action can advance automatically");
+                    run.Advance();
+                }
+                check(run.Completed, "both conditional branches reach the Burn Care completion screen");
+            }
+
+            var session = new ActionRequirementSession(plan, splitVerification: true);
             session.Restart();
-            check(session.StepIndex == 0 && !session.CanAdvance && !session.Completed, "restart at the first unverified result");
-            var first = plan.steps[0].actions[0];
-            first.tools = new[] { " soap ", "GLOVES" };
-            first.preconditions = new[] { new ActionRequirement { requirement_id = "authored", condition = "Hands are visible.",
-                source = "explicit_instruction", source_reference = first.original_text } };
-            session = new ActionRequirementSession(plan, splitVerification: true);
-            check(ActionSupplyChecks.Inventory(plan).Length == 9 && session.Phase == ActionCheckPhase.Preconditions &&
-                session.CurrentChecks.Single().requirement_id == "authored", "explicit preconditions survive deduplication and startup-only search");
-            var prep = session.BeginVerification();
-            var prepRequest = ActionVerificationProtocol.CreateRequest(session, prep, new byte[] { 1 }, "time");
-            check(!prepRequest.Contains("supply_box") && !prepRequest.Contains("box_2d"), "authored preparation never requests boxes");
+            check(session.StepIndex == 0 && session.CurrentAction.action_id == "A1" && !session.CanAdvance && !session.Completed,
+                "Burn Care restarts at handwashing with manual confirmation pending");
         }
 
         static void CheckSupplies(Func<ActionProcedure> example, Action<bool, string> check,

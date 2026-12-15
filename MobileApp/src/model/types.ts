@@ -107,6 +107,7 @@ export interface SupplyItem {
 
 export interface ActionProcedure {
   schema_version: string;
+  linear_execution?: boolean;
   procedure_title: string;
   task_goal: string;
   instruction: string;

@@ -224,7 +224,7 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
           <View style={styles.field}>
             <Label>Process review</Label>
             {reviews.length > 0 && (
-              <Note tone="info">Reviewed visible violations enable headset alerts and block progression when observed. Human confirmation notes stay in the plan.</Note>
+              <Note tone="info">Publishing enables visible violation checks on the headset.</Note>
             )}
             {reviews.map(({ key: id, item }) => {
               const visible = item.mode === 'violation_only';
@@ -245,11 +245,12 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
                   <LinkText onPress={() => changeReview(id, { mode: visible ? 'manual_confirmation' : 'violation_only' })}>
                     {visible ? 'Change to human confirmation' : 'Change to visible violation only'}
                   </LinkText>
-                  <View style={styles.reviewStatus}>
-                    <T size={13} style={{ flex: 1 }}>{visible ? 'Reviewed · enable violation detection' : 'I reviewed this confirmation note'}</T>
-                    <Switch value={!!item.reviewed} onChange={(reviewed) => changeReview(id, { reviewed })}
-                      label={visible ? 'Reviewed and enabled violation detection' : 'Reviewed confirmation note'} />
-                  </View>
+                  {!visible && (
+                    <View style={styles.reviewStatus}>
+                      <T size={13} style={{ flex: 1 }}>I reviewed this confirmation note</T>
+                      <Switch value={!!item.reviewed} onChange={(reviewed) => changeReview(id, { reviewed })} label="Reviewed confirmation note" />
+                    </View>
+                  )}
                 </View>
               );
             })}
@@ -285,7 +286,7 @@ function Editor({ patientId, plan, stepIndex, action }: { patientId: string; pla
         </Body>
         <ActionBar>
           <Button kind="outline" label="Cancel" onPress={() => goBack({ pathname: '/nurse/[patientId]', params: { patientId } })} />
-          <Button label={saving ? 'Saving…' : 'Save & sync'} onPress={onSave} disabled={saving} />
+          <Button label={saving ? 'Publishing…' : 'Publish changes'} onPress={onSave} disabled={saving} />
         </ActionBar>
       </KeyboardAvoidingView>
     </Screen>

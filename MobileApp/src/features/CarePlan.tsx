@@ -54,10 +54,13 @@ function ConditionRow({ label, c, text }: { label: string; c: string; text: stri
   );
 }
 
-export function ActionCard({ action, onPress }: { action: ProcedureAction; onPress?: () => void }) {
+export function ActionCard({ action, linear, onPress }: { action: ProcedureAction; linear: boolean; onPress?: () => void }) {
+  const appliesIf = action.applicability_condition.trim();
+  const manual = linear ? (action.process_reviews ?? []).filter((item) => item.mode === 'manual_confirmation') : [];
+  const violations = (action.process_reviews ?? []).filter((item) => item.mode === 'violation_only');
   const tags: { label: string; tone: 'lav' | 'neutral' }[] = [];
-  if (action.applicability_condition.trim()) tags.push({ label: `Only if ${action.applicability_condition.trim()}`, tone: 'lav' });
-  if (action.manual_completion_required) tags.push({ label: 'Caregiver confirms', tone: 'neutral' });
+  if (!linear && appliesIf) tags.push({ label: `Only if ${appliesIf}`, tone: 'lav' });
+  if (!linear && action.manual_completion_required) tags.push({ label: 'Caregiver confirms', tone: 'neutral' });
   if (onPress && action.attempt_conditions?.length) {
     const pending = action.attempt_conditions.some((item) => !item.reviewed);
     tags.push({ label: pending ? 'Review attempt timing' : 'Timing reviewed', tone: pending ? 'lav' : 'neutral' });
@@ -83,11 +86,23 @@ export function ActionCard({ action, onPress }: { action: ProcedureAction; onPre
           ))}
         </View>
       )}
+      {linear && appliesIf !== '' && (
+        <ConditionRow label="Before" c={CONDITION_COLOR.before} text={`Only if ${appliesIf}`} />
+      )}
       {action.preconditions.map((q) => (
         <ConditionRow key={q.requirement_id} label="Before" c={CONDITION_COLOR.before} text={q.condition} />
       ))}
       {action.postconditions.map((q) => (
         <ConditionRow key={q.requirement_id} label="Done when" c={CONDITION_COLOR.done} text={q.condition} />
+      ))}
+      {manual.map((item) => (
+        <ConditionRow key={item.description} label="Done when" c={CONDITION_COLOR.done} text={`Confirm manually · ${item.description}`} />
+      ))}
+      {linear && action.manual_completion_required && manual.length === 0 && (
+        <ConditionRow label="Done when" c={CONDITION_COLOR.done} text="Caregiver confirms this action is complete" />
+      )}
+      {violations.map((item) => (
+        <ConditionRow key={item.description} label="Watch out" c={CONDITION_COLOR.watch} text={item.description} />
       ))}
       {action.error_criteria.map((e) => (
         <ConditionRow key={e.criterion_id} label="Watch out" c={CONDITION_COLOR.watch} text={e.compliance_condition} />
@@ -108,6 +123,7 @@ function StepCard({
   open,
   onToggle,
   badge,
+  linear,
   onActionPress,
 }: {
   step: ActionStep;
@@ -115,6 +131,7 @@ function StepCard({
   open: boolean;
   onToggle: () => void;
   badge?: { label: string; tone: 'amber' | 'lav' };
+  linear: boolean;
   onActionPress?: (a: ProcedureAction) => void;
 }) {
   const count = step.actions.length;
@@ -132,7 +149,7 @@ function StepCard({
         {badge ? <Pill tone={badge.tone}>{badge.label}</Pill> : !open && <T size={13} c={color.muted}>{`${count} action${count === 1 ? '' : 's'}`}</T>}
         <Icon name={open ? 'down' : 'chevron'} size={18} />
       </Pressable>
-      {open && step.actions.map((a) => <ActionCard key={a.action_id} action={a} onPress={onActionPress ? () => onActionPress(a) : undefined} />)}
+      {open && step.actions.map((a) => <ActionCard key={a.action_id} action={a} linear={linear} onPress={onActionPress ? () => onActionPress(a) : undefined} />)}
     </Card>
   );
 }
@@ -164,6 +181,7 @@ export function StepList({
           step={step}
           index={i}
           open={open.has(step.step_id)}
+          linear={plan.linear_execution === true}
           onToggle={() => toggle(step.step_id)}
           badge={badgeFor?.(step)}
           onActionPress={onActionPress}

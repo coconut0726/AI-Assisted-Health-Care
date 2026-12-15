@@ -2,10 +2,11 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { drafts, SignedOutError } from '@/api/client';
+import { StepList } from '@/features/CarePlan';
 import type { Draft } from '@/model/types';
 import { usePlan } from '@/store/PlanStore';
 import { useSession } from '@/store/Session';
-import { Button, Card, T } from '@/ui/components';
+import { Card, Label, LinkText, T } from '@/ui/components';
 import { color } from '@/ui/theme';
 
 export function draftTime(draft: Draft): string {
@@ -16,7 +17,7 @@ export function draftTime(draft: Draft): string {
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** N2c: a recorded instruction waits for a decision. Shows nothing when there is none. */
+/** Shows the newest generated plan on the Instruction tab even if it is already open. */
 export function NewRecording() {
   const { patientId } = usePlan();
   const { session, ended } = useSession();
@@ -25,28 +26,46 @@ export function NewRecording() {
 
   useFocusEffect(
     useCallback(() => {
+      if (!token) return;
       let alive = true;
-      drafts.get(token, patientId).then(
-        (r) => alive && setDraft(r.draft),
-        (e: unknown) => {
-          if (e instanceof SignedOutError) ended();
-        },
-      );
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const refresh = async () => {
+        try {
+          const { draft: next } = await drafts.get(token, patientId);
+          if (!alive) return;
+          setDraft((current) => current?.id === next?.id ? current : next);
+        } catch (e) {
+          if (e instanceof SignedOutError) {
+            if (alive) ended();
+            return;
+          }
+        }
+        if (alive) timer = setTimeout(refresh, 5000);
+      };
+      void refresh();
       return () => {
         alive = false;
+        clearTimeout(timer);
       };
     }, [token, patientId, ended]),
   );
 
   if (!draft) return null;
   return (
-    <Card style={styles.card}>
-      <T w="semibold">New recorded instruction</T>
-      <T size={13} c={color.lav}>
-        {`${count(draft.steps, 'step')} · ${count(draft.actions, 'action')} · ${draftTime(draft)}. The plan below stays in use until you approve it.`}
-      </T>
-      <Button label="Review" onPress={() => router.push({ pathname: '/nurse/[patientId]/draft', params: { patientId } })} />
-    </Card>
+    <>
+      <Card style={styles.card}>
+        <T w="semibold">Care plan from recording</T>
+        <T size={14}>{draft.procedure_title}</T>
+        <T size={13} c={color.lav}>
+          {`${count(draft.steps, 'step')} · ${count(draft.actions, 'action')} · Recorded ${draftTime(draft)}`}
+        </T>
+        <LinkText onPress={() => router.push({ pathname: '/nurse/[patientId]/draft', params: { patientId } })}>
+          View transcript or publish plan
+        </LinkText>
+      </Card>
+      <StepList key={draft.id} plan={draft.plan} initiallyOpen={draft.plan.steps.map((step) => step.step_id)} />
+      <Label>Published care plan</Label>
+    </>
   );
 }
 

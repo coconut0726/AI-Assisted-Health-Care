@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using System.Threading.Tasks;
 using HomeCare.Procedures.Actions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -11,13 +10,11 @@ using UnityEngine.UI;
 namespace AHC.VR
 {
     /// <summary>
-    /// The nurse records an instruction for the paired patient (Figma XR page, VR1–VR5): speak, check the words, and the
-    /// server makes a draft plan. The plan in use changes only when the nurse accepts the draft on the phone.
+    /// Sends the paired patient's recording for transcription and plan generation when the nurse finishes speaking.
     /// </summary>
     public sealed class NurseRecordingFlow : IDisposable
     {
-        enum View { Ready, Recording, Reading, Check, Making, Sent, Failed }
-        const int PageLength = 520;
+        enum View { Ready, Recording, Reading, Making, Sent, Failed }
 
         readonly ActionGuidanceSession _care;
         readonly Action _changed, _close;
@@ -26,7 +23,6 @@ namespace AHC.VR
         View _view;
         string _error, _transcript, _title, _draft;
         Action _retry;
-        int _page;
         float _waitingSince;
         TextMeshProUGUI _timer, _hint;
         readonly RectTransform[] _bars = new RectTransform[15];
@@ -42,7 +38,7 @@ namespace AHC.VR
 
         public void Open() { Dispose(); _transcript = _title = _draft = null; Show(View.Ready); }
 
-        public string LayoutKey => "rec:" + _view + ":" + _error + ":" + _page;
+        public string LayoutKey => "rec:" + _view + ":" + _error;
 
         void Show(View view) { _view = view; if (view != View.Failed) _error = null; _changed(); }
 
@@ -70,6 +66,7 @@ namespace AHC.VR
 
         void Finish()
         {
+            if (_view != View.Recording) return;
             byte[] wav;
             try { wav = _recorder.Finish(); }
             catch (Exception e) { Fail(e.Message, Open); return; }
@@ -83,8 +80,8 @@ namespace AHC.VR
             {
                 var reply = JObject.Parse(await CarePlanCloud.SendAsync("POST", _care.cloudUrl, Path("/transcribe"), _care.Patient?.Token, wav, "audio/wav", 180, token));
                 if (token.IsCancellationRequested) return;
-                _transcript = (string)reply["transcript"]; _title = (string)reply["title"]; _page = 0;
-                Show(View.Check);
+                _transcript = (string)reply["transcript"]; _title = (string)reply["title"];
+                Make();
             }
             catch (Exception e) { Problem(e, token, () => Read(wav)); }
         }
@@ -160,9 +157,8 @@ namespace AHC.VR
             {
                 case View.Ready: BuildReady(p); break;
                 case View.Recording: BuildRecording(p); break;
-                case View.Reading: BuildWaiting(p, "Reading your words…", "This takes a few seconds."); break;
-                case View.Check: BuildCheck(p); break;
-                case View.Making: BuildWaiting(p, "Making the care plan…", "The AI breaks your words into steps and checks. This takes about two minutes."); break;
+                case View.Reading: BuildWaiting(p, "Transcribing the recording…", "The care plan will be generated automatically."); break;
+                case View.Making: BuildWaiting(p, "Generating the care plan…", "The steps and checks will appear on your phone when they’re ready."); break;
                 case View.Sent: BuildSent(p); break;
                 default: BuildFailed(p); break;
             }
@@ -180,7 +176,7 @@ namespace AHC.VR
                 ("Patient", PatientName, null),
                 ("Current plan", _care.Session != null ? _care.Session.Procedure.procedure_title : _care.Patient?.ProcedureTitle ?? "", null),
             });
-            Ui.Note(p, "Say conditions and warnings out loud. Your words are turned into text and a draft plan. Nothing changes until you approve it on your phone.", Theme.PrimaryDark, Theme.PrimaryBg);
+            Ui.Note(p, "Say the conditions and warnings out loud. After you finish, the generated care plan will appear on your phone.", Theme.PrimaryDark, Theme.PrimaryBg);
             Ui.Button(p, "Start recording", true, StartRecording);
             ActionEntryFlow.Secondary(p, "Back", Close);
         }
@@ -220,31 +216,12 @@ namespace AHC.VR
             ActionEntryFlow.Secondary(p, "Cancel", Open);
         }
 
-        void BuildCheck(Transform p)
-        {
-            Ui.PillRow(p, "Check the words", Theme.Primary, Theme.PrimaryBg);
-            Ui.Text(p, "Is this what you said?", 34, Theme.Text, true);
-            int pages = Mathf.Max(1, Mathf.CeilToInt(_transcript.Length / (float)PageLength));
-            string part = _transcript.Substring(_page * PageLength, Mathf.Min(PageLength, _transcript.Length - _page * PageLength));
-            var box = Ui.Image(p, "Transcript", Theme.Surface, Sprites.Rounded(22));
-            Ui.VStack(box.gameObject, new RectOffset(20, 20, 16, 16), 6);
-            Ui.Text(box.transform, (_page == 0 ? "“" : "…") + part + (_page == pages - 1 ? "”" : "…"), 19, Theme.Text).richText = false;
-            if (pages > 1) Ui.Text(box.transform, $"Part {_page + 1} of {pages}", 15, Theme.Muted);
-            Ui.Note(p, "You can correct details on your phone later.", Theme.Lav, Theme.LavBg);
-            // The whole text has to be seen before it can be used.
-            if (_page < pages - 1) Ui.Button(p, "Read on", true, () => { _page++; _changed(); });
-            else Ui.Button(p, "Yes, make the plan", true, Make);
-            ActionEntryFlow.Secondary(p, "Record again", Open);
-        }
-
         void BuildSent(Transform p)
         {
             var lines = _draft.Split('\n');
-            Ui.PillRow(p, "Draft saved", Theme.PrimaryDark, Theme.PrimaryBg);
-            Ui.Text(p, "Review it on your phone", 34, Theme.Text, true);
-            Ui.Text(p, "The plan in use has not changed yet.", 18, Theme.Muted);
-            Ui.Details(p, new (string, string, Color?)[] { ("Patient", PatientName, null), ("Draft", lines[0], null), ("Content", lines[^1], null) });
-            Ui.Note(p, "On your phone, open " + PatientName + " and choose Review.", Theme.Lav, Theme.LavBg);
+            Ui.Text(p, "Care plan ready on your phone", 34, Theme.Text, true);
+            Ui.Details(p, new (string, string, Color?)[] { ("Patient", PatientName, null), ("Plan", lines[0], null), ("Content", lines[^1], null) });
+            Ui.Note(p, "Open " + PatientName + "’s Instruction page to see the generated checks.", Theme.Lav, Theme.LavBg);
             Ui.Button(p, "Done", true, Close);
         }
 

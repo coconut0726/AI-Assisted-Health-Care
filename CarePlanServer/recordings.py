@@ -1,7 +1,6 @@
-"""A nurse's recording on a paired headset becomes a draft plan. The plan in use changes only when the nurse accepts the draft.
+"""Turns a paired headset's recording into a plan the nurse can see and publish on the phone.
 
-Audio goes to Gemini for the words and is not kept; the draft keeps the words the nurse confirmed. One draft per patient,
-the newest. Standard library only.
+Audio goes to Gemini for transcription. The server keeps the transcript and latest generated plan per patient.
 """
 import array
 import io

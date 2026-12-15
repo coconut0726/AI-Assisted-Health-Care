@@ -18,15 +18,13 @@ namespace AHC.VR
     /// </summary>
     public sealed class ActionPatientView
     {
-        const float AdvanceDelay = 1.2f; // long enough to see every check turn green
-
         readonly ActionGuidanceSession _care;
         readonly ActionItemFinder _items;
         readonly VoiceGuide _voice;
         readonly Action<string> _say;
         readonly Action _repeat, _home, _newRun;
         readonly bool _hasGhost;
-        float _startedAt, _passedAt = -1;
+        float _startedAt;
         string _spoken, _heard = "", _lastViolation;
         RectTransform _hud;
 
@@ -39,8 +37,8 @@ namespace AHC.VR
 
         ActionRequirementSession S => _care.Session;
         bool OnStep => S != null && _care.Started && !S.Completed;
-        bool ManualDone => S.Phase == ActionCheckPhase.Completion && S.Applicability == "applies" &&
-                           S.CurrentAction.manual_completion_required && !S.ActionCompletionConfirmed;
+        bool ManualDone => S.CanConfirmActionCompletion;
+        string ManualLabel => S.HasStaticChecks ? "Confirm manual checks" : "I’ve done it";
 
         /// <summary>Everything the screen shows. The panel is rebuilt only when this changes.</summary>
         public string LayoutKey
@@ -59,7 +57,9 @@ namespace AHC.VR
                 }
                 if (S.Completed) return k.Append("done").ToString();
                 k.Append(S.ActionIndex).Append(S.Phase).Append(S.Applicability).Append(S.HasLatchedViolation).Append(S.ActionCompletionConfirmed)
+                 .Append(S.CanAdvance).Append(ManualDone).Append(_care.autoAdvance).Append(_care.autoVerify)
                  .Append(_care.Paused).Append(_items.Detecting).Append(_items.Status).Append(_items.Guidance).Append(_items.Caution);
+                if (S.HasLatchedViolation) k.Append(Violation());
                 foreach (var i in _items.ActionItems) k.Append(i.Item.displayName).Append(i.Found);
                 foreach (var q in S.CurrentChecks)
                 {
@@ -73,11 +73,11 @@ namespace AHC.VR
 
         // ------------------------------------------------------------------ speech and progress
 
-        /// <summary>Each frame: says each new screen once and moves on when the current Action is done.</summary>
+        /// <summary>Says each new screen once and announces a newly recorded violation.</summary>
         public void Tick()
         {
             string key = S == null ? null : !_care.Started ? "start:" + S.RunId : S.Completed ? "done:" + S.RunId
-                : S.RunId + ":" + S.ActionIndex + ":" + (S.Phase == ActionCheckPhase.Applicability);
+                : S.RunId + ":" + S.ActionIndex + ":" + S.CheckingApplicability;
             if (key != null && key != _spoken)
             {
                 _spoken = key;
@@ -90,14 +90,6 @@ namespace AHC.VR
                 if (reason != _lastViolation) { _lastViolation = reason; if (reason != null) _say("Careful. " + reason); }
             }
             else _lastViolation = null;
-
-            // The developer panel waits for Next; the patient does not have to.
-            if (OnStep && !_care.Paused && S.CanAdvance && S.Applicability == "applies")
-            {
-                if (_passedAt < 0) _passedAt = Time.realtimeSinceStartup;
-                else if (Time.realtimeSinceStartup - _passedAt >= AdvanceDelay) { _passedAt = -1; _care.Next(); }
-            }
-            else _passedAt = -1;
         }
 
         string Line()
@@ -106,15 +98,17 @@ namespace AHC.VR
                 return $"Today: {S.Procedure.procedure_title}." + (_care.Inventory.Length > 0 ? " First, check that your supplies are in view." : " Press Start when you are ready.");
             if (S.Completed) return "All steps are complete. Well done!";
             var a = S.CurrentAction;
-            return S.Phase == ActionCheckPhase.Applicability ? "Does this apply to you? " + a.applicability_condition : a.instruction;
+            return S.CheckingApplicability ? "Does this apply to you? " + a.applicability_condition : a.instruction;
         }
 
         public void Repeat() { if (S != null) _say(Line()); }
 
         string Violation()
         {
-            var failed = S.CurrentChecks.FirstOrDefault(q => q.category == "error_compliance" && S.Result(q.requirement_id)?.status == ActionRequirementSession.No);
-            return failed == null ? null : string.IsNullOrWhiteSpace(S.Result(failed.requirement_id).reason) ? failed.condition : S.Result(failed.requirement_id).reason;
+            var failed = S.AssistanceChecks.FirstOrDefault(q => q.IsProcess);
+            if (failed == null) return null;
+            var reason = S.AssistanceFor(failed.requirement_id)?.reason;
+            return string.IsNullOrWhiteSpace(reason) ? failed.condition : reason;
         }
 
         // ------------------------------------------------------------------ actions
@@ -133,10 +127,10 @@ namespace AHC.VR
             if (S == null) return;
             if (!_care.Started) { Begin(); return; }
             if (S.Completed) { _newRun(); return; }
-            if (S.Phase == ActionCheckPhase.Applicability) { ConfirmApplies(true); return; }
             if (S.Applicability == ActionRequirementSession.NotApplicable) { _care.Next(); return; }
             if (S.HasLatchedViolation) { _care.Retry(); return; }
             if (ManualDone) { _care.ConfirmActionCompletion(); return; }
+            if (S.CanAdvance) { _care.Next(); return; }
             _care.VerifyNow();
         }
 
@@ -149,14 +143,18 @@ namespace AHC.VR
 
         void ConfirmApplies(bool applies)
         {
+            if (!OnStep || !S.CheckingApplicability || _care.Paused) return;
             _care.ConfirmApplicability(applies);
-            if (!applies && S.CanAdvance) _care.Next(); // the person said no: nothing left to do here
+            if (!applies && S.Applicability == ActionRequirementSession.NotApplicable) _care.Next();
         }
 
-        /// <summary>The person says this Action is done although the camera could not confirm it (recorded as their confirmation).</summary>
+        /// <summary>Handles the secondary controller button and legacy manual overrides.</summary>
         public void SkipCheck()
         {
-            if (!OnStep || S.HasLatchedViolation || !CanSkipCheck) return;
+            if (!OnStep || _care.Paused) return;
+            if (S.CheckingApplicability) { ConfirmApplies(false); return; }
+            if (S.Applicability == ActionRequirementSession.NotApplicable) { _care.Retry(); return; }
+            if (!CanSkipCheck) return;
             // Rules that were seen broken are not skipped (they latch); unconfirmed ones are confirmed with the rest.
             var open = S.CurrentChecks.Where(q => S.Result(q.requirement_id)?.status is not (ActionRequirementSession.Yes or ActionRequirementSession.NotApplicable))
                 .Select(q => q.requirement_id).ToArray();
@@ -165,7 +163,7 @@ namespace AHC.VR
             if (ManualDone) _care.ConfirmActionCompletion();
         }
 
-        bool CanSkipCheck => OnStep && S.Phase != ActionCheckPhase.Applicability && S.Applicability == "applies" && !S.HasLatchedViolation &&
+        bool CanSkipCheck => OnStep && !S.Procedure.linear_execution && S.Applicability == "applies" && !S.HasLatchedViolation &&
                              S.CurrentChecks.Any(q => S.Result(q.requirement_id) is { } r && r.status is not (ActionRequirementSession.Yes or ActionRequirementSession.NotApplicable));
 
         // ------------------------------------------------------------------ voice commands
@@ -185,11 +183,18 @@ namespace AHC.VR
                 if (OnStep) _items.FindItems(what);
                 else if (S != null && !_care.Started) _care.FindItems();
             }
-            else if (OnStep && S.Phase == ActionCheckPhase.Applicability && Has(t, "yes", "it does")) ConfirmApplies(true);
-            else if (OnStep && S.Phase == ActionCheckPhase.Applicability && Has(t, "no", "it doesn't", "it does not")) ConfirmApplies(false);
+            else if (OnStep && S.CheckingApplicability && Has(t, "no", "it doesn't", "it does not")) ConfirmApplies(false);
+            else if (OnStep && S.CheckingApplicability && Has(t, "yes", "it does")) ConfirmApplies(true);
+            else if (OnStep && S.Applicability == ActionRequirementSession.NotApplicable && Has(t, "skip")) _care.Next();
             else if (Has(t, "skip")) SkipCheck();
             else if (Has(t, "home", "main menu")) _home();
-            else if (Has(t, "next", "continue", "check", "done", "finished", "start", "ready", "go ahead")) Primary();
+            else if (OnStep && ManualDone && Has(t, "done", "finished", "confirm manual checks")) _care.ConfirmActionCompletion();
+            else if (OnStep && Has(t, "check", "check now")) _care.VerifyNow();
+            else if (Has(t, "next", "continue", "check", "done", "finished", "start", "ready", "go ahead"))
+            {
+                if (OnStep && ManualDone) _say("Please confirm the manual checks shown on the screen.");
+                else Primary();
+            }
             else _say("Sorry, I didn't catch a command. " + VoiceHelp);
         }
 
@@ -303,34 +308,46 @@ namespace AHC.VR
 
             Ui.Divider(panel.transform);
             bool notApplicable = S.Applicability == ActionRequirementSession.NotApplicable;
-            if (S.Phase == ActionCheckPhase.Applicability)
+            if (S.CheckingApplicability)
             {
                 Ui.Text(panel.transform, "DOES THIS APPLY TO YOU?", 13, Theme.Primary, bold: true).characterSpacing = 8;
-                Ui.Text(panel.transform, action.applicability_condition, 19, Theme.Text);
+                Ui.Text(panel.transform, action.applicability_condition, 19, Theme.Text).richText = false;
+                var options = Ui.Row(panel.transform, "Applicability", 8);
+                Ui.Button(options.transform, "Yes, it applies", false, () => ConfirmApplies(true));
+                Ui.Button(options.transform, "No, skip", false, () => ConfirmApplies(false), "B");
             }
-            else if (notApplicable)
+            if (notApplicable)
                 Ui.Note(panel.transform, "This doesn’t seem to apply to you right now: " + action.applicability_condition, Theme.PrimaryDark, Theme.PrimaryBg);
             else BuildChecks(panel.transform);
 
             if (S.HasLatchedViolation)
                 Ui.Note(panel.transform, "Careful: " + (Violation() ?? "something went wrong.") + " Please do this again.", Theme.Red, Theme.RedBg);
             else if (ManualDone)
-                Ui.Text(panel.transform, "The camera can’t check this one. Press “I’ve done it” when you have finished.", 15, Theme.Muted);
-            else if (!notApplicable && S.Phase != ActionCheckPhase.Applicability && _care.autoVerify)
-                Ui.Text(panel.transform, "Checking automatically · keep the work area in view. The next step starts when all checks pass.", 15, Theme.Muted);
+            {
+                var manual = S.ManualConfirmationItems;
+                string text = manual.Length == 0 ? "Confirm when you have completed this action."
+                    : "Confirm these yourself:\n" + string.Join("\n", manual.Select(item => "• " + item));
+                Ui.Text(panel.transform, text, 16, Theme.Text).richText = false;
+            }
+            else if (!notApplicable && !S.CanAdvance && _care.autoVerify)
+                Ui.Text(panel.transform, "Checking automatically. Keep the work area in view.", 15, Theme.Muted);
             if (!string.IsNullOrEmpty(_items.Status)) Ui.Text(panel.transform, _items.Status, 16, Theme.Muted);
             VoiceRow(panel.transform);
 
             if (!_hasGhost) BuildVoiceBar(Line()); // otherwise the guide says it
             string find = _items.Detecting ? "Finding…" : "Find items";
-            if (S.Phase == ActionCheckPhase.Applicability)
-                BuildControls((find, false, Find, "X"), ("No, skip", false, () => ConfirmApplies(false), "B"), ("Yes", true, () => ConfirmApplies(true), "A"));
-            else if (notApplicable)
+            if (notApplicable)
                 BuildControls(("Check again", false, _care.Retry, "B"), ("Skip", true, _care.Next, "A"));
             else if (S.HasLatchedViolation)
                 BuildControls((find, false, Find, "X"), ("Try again", true, _care.Retry, "A"));
             else if (ManualDone)
-                BuildControls((find, false, Find, "X"), ("I’ve done it", true, _care.ConfirmActionCompletion, "A"));
+            {
+                if (S.HasStaticChecks)
+                    BuildControls((find, false, Find, "X"), ("Check now", false, _care.VerifyNow, null), (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
+                else BuildControls((find, false, Find, "X"), (ManualLabel, true, _care.ConfirmActionCompletion, "A"));
+            }
+            else if (S.CanAdvance)
+                BuildControls(("Next", true, _care.Next, "A"));
             else if (CanSkipCheck)
                 BuildControls(("Skip", false, SkipCheck, "B"), (find, false, Find, "X"), ("Check now", true, _care.VerifyNow, "A"));
             else
@@ -340,7 +357,7 @@ namespace AHC.VR
         /// <summary>"Before you start" / "Done when": what the camera checks, in the plan's words. Rules show only when broken.</summary>
         void BuildChecks(Transform panel)
         {
-            var checks = S.CurrentChecks.Where(q => q.category != "error_compliance").ToArray();
+            var checks = S.CurrentChecks.Where(q => !q.IsProcess).ToArray();
             if (checks.Length > 0)
                 Ui.Text(panel, S.Phase == ActionCheckPhase.Preconditions ? "BEFORE YOU START" : "DONE WHEN", 13, Theme.Primary, bold: true).characterSpacing = 8;
             foreach (var q in checks)
@@ -358,7 +375,8 @@ namespace AHC.VR
                 Ui.Text(row.transform, q.condition, 17, Theme.Text);
             }
             // One hint at a time: the first thing the camera did not see.
-            var first = checks.Select(q => S.Result(q.requirement_id)).FirstOrDefault(r => r != null && r.status == ActionRequirementSession.No && !string.IsNullOrWhiteSpace(r.reason));
+            var first = checks.Select(q => S.Result(q.requirement_id)).FirstOrDefault(r => r != null &&
+                r.status is ActionRequirementSession.No or ActionRequirementSession.Unknown && !string.IsNullOrWhiteSpace(r.reason));
             if (first != null) Ui.Text(panel, first.reason, 15, Theme.Muted);
         }
 

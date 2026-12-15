@@ -735,7 +735,10 @@ namespace AHC.VR
             Status = Session.CanAdvance ? ReadyHint() : PhaseHint(); Save(); Changed?.Invoke();
         }
         public void ConfirmApplicability(bool applies)
-        { Cancel(); Session.ConfirmApplicability(applies); Status = PhaseHint(); Save(); Changed?.Invoke(); }
+        {
+            if (Paused || _applicationPaused || Session?.CheckingApplicability != true) return;
+            Cancel(); Session.ConfirmApplicability(applies); Status = PhaseHint(); Save(); Changed?.Invoke();
+        }
         public void ConfirmActionCompletion()
         {
             if (Paused || _applicationPaused || Session?.CanConfirmActionCompletion != true) return;

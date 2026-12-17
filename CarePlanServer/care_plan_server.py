@@ -453,7 +453,7 @@ def demo_plan():
     plan = json.loads(SEED_JSON.read_text(encoding="utf-8"))
     plan["procedure_title"] = "Burn Dressing Change"
     plan["supplies"] = [{"itemId": item_id_for(n), "displayName": n, "keywords": [n.lower()]}
-                        for n in ["Mild soap", "Burn cream", "Q-tips", "Non-stick pad", "Gauze roll", "Tape"]]
+                        for n in ["Gloves", "Burn cream", "Non-stick pad"]]
     last = plan["steps"][-1]
     last["step_name"] = "If the Burn Gets Worse"
     last["actions"][0]["notify_nurse"] = True
@@ -473,13 +473,13 @@ def demo_plan():
                 "source": source, "source_reference": reference, "requires_expert_review": False}
 
     plan["procedure_error_criteria"] = [
-        rule("G1", "wrong_object", "The pad or cotton swab touches a surface that is not clean.",
-             "Clean pad and Q-tip never touch non-clean surfaces.", ["A7", "A8"], "expert_prior", "Burn unit dressing protocol"),
+        rule("G1", "wrong_object", "The pad touches a surface that is not clean.",
+             "The clean pad never touches non-clean surfaces.", ["A6"], "expert_prior", "Burn unit dressing protocol"),
         rule("G2", "technique_error", "A blister is broken.", "Blisters stay intact — none are popped.",
-             ["A5", "A6", "A7"], "explicit_instruction", "do not break any blisters"),
+             ["A4", "A5"], "explicit_instruction", "do not break any blisters"),
         rule("G3", "technique_error", "Bare hands touch the burn or the new dressing.",
-             "Gloves stay on from removing the old dressing until the gauze is taped.",
-             ["A4", "A5", "A6", "A7", "A8", "A9", "A10"], "expert_prior", "Burn unit dressing protocol"),
+             "Gloves stay on from removing the old dressing until the pad is on.",
+             ["A4", "A5", "A6"], "expert_prior", "Burn unit dressing protocol"),
     ]
     return plan
 

@@ -51,7 +51,7 @@ namespace HomeCare.Authoring
             {
                 EditorGUILayout.BeginHorizontal();
                 bool loaded = false;
-                if (GUILayout.Button("Burn Care (6 steps)")) { LoadJson(Content + "burn_care_action_requirements.json"); loaded = true; }
+                if (GUILayout.Button("Burn Care (4 steps)")) { LoadJson(Content + "burn_care_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Burn (actions)")) { LoadJson(Content + "burn_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Simple wound case")) { LoadJson(Content + "wound_action_requirements.json"); loaded = true; }
                 if (GUILayout.Button("Tabletop example")) { LoadJson(Content + "tabletop_action_requirements.json"); loaded = true; }

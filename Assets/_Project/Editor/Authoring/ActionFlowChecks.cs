@@ -636,7 +636,7 @@ namespace HomeCare.Authoring
         static void CheckProcessReviews(string directory, Action<bool, string> check, Action<System.Action, string> rejects)
         {
             var plan = ActionProcedureJson.Parse(File.ReadAllText(Path.Combine(directory, "burn_action_requirements.json")));
-            var action = ActionRequirementEditing.Actions(plan).Single(a => a.action_id == "A7");
+            var action = ActionRequirementEditing.Actions(plan).Single(a => a.action_id == "A5");
             check(action.process_reviews.Length == 0 && !ActionProcedureJson.Serialize(plan).Contains("process_reviews"),
                 "legacy plans round-trip without new review fields");
             // Isolate one Action for the mock authoring requests. Do not modify the saved example.
@@ -644,8 +644,8 @@ namespace HomeCare.Authoring
             plan.steps = new[] { new ActionStep { step_id = "S1", step_name = "Test", actions = new[] { action } } };
             const string note = "Confirm which material was used.";
             var rows = new JArray(
-                new JObject { ["mode"] = "violation_only", ["description"] = "A different applicator visibly applies the layer instead of the swab.",
-                    ["source"] = "explicit_instruction", ["source_reference"] = "Use a cotton swab" },
+                new JObject { ["mode"] = "violation_only", ["description"] = "A different applicator visibly applies the layer instead of a gloved finger.",
+                    ["source"] = "explicit_instruction", ["source_reference"] = "with a gloved finger" },
                 new JObject { ["mode"] = "manual_confirmation", ["description"] = "Confirm the layer was thin.",
                     ["source"] = "explicit_instruction", ["source_reference"] = "a thin layer" },
                 new JObject { ["mode"] = "manual_confirmation", ["description"] = note,
@@ -797,18 +797,19 @@ namespace HomeCare.Authoring
                 .SequenceEqual(source["steps"].Select(step => (string)step["title"])) &&
                 plan.instruction == (string)source["instruction"] && plan.instruction.EndsWith(plan.completion_note, StringComparison.Ordinal),
                 "the linear Burn Care plan preserves the original steps, instruction and closing note");
-            check(actions.Select(a => a.action_id).SequenceEqual(Enumerable.Range(1, 10).Select(n => "A" + n)) &&
+            check(actions.Select(a => a.action_id).SequenceEqual(Enumerable.Range(1, 6).Select(n => "A" + n)) &&
                 actions.All(a => a.dependencies.Length == 0 && a.conditional_dependencies.Length == 0) &&
-                actions.Sum(a => a.process_reviews.Count(r => r.mode == ProcessReview.ViolationOnly && r.reviewed)) == 5,
-                "Burn Care contains ten ordered actions and five enabled demo violation rules");
+                actions.Sum(a => a.process_reviews.Count(r => r.mode == ProcessReview.ViolationOnly && r.reviewed)) == 3,
+                "Burn Care contains six ordered actions and three enabled demo violation rules");
             check(actions.All(a => a.roi_attempt_tracking && a.attempt_conditions.Length == 2),
                 "Every action in the Burn Care demo has ROI activity and end cues");
             var names = ActionSupplyChecks.Inventory(plan);
-            check(names.SequenceEqual(new[] { "Soap", "Clean water", "Gloves", "Clean towel", "Cotton swab",
-                "Burn ointment", "Non-stick pad", "Gauze roll", "Medical tape" }), "one entry per tabletop supply");
+            check(names.SequenceEqual(new[] { "Gloves", "Burn ointment", "Non-stick pad" }), "one entry per tabletop supply");
             var batches = ActionSupplyChecks.InventoryBatches(names, 4).ToArray();
-            check(batches.Select(b => b.Length).SequenceEqual(new[] { 4, 4, 1 }) && batches.SelectMany(b => b).SequenceEqual(names),
-                "all nine items fit three non-overlapping start-screen batches");
+            check(batches.Select(b => b.Length).SequenceEqual(new[] { 3 }) && batches.SelectMany(b => b).SequenceEqual(names),
+                "all three items fit one start-screen batch");
+            // The ointment action has both a result check and a Watch out rule, so it carries the failure and breach cases.
+            const string Ruled = "A5";
             double time = 0;
             ActionObservationFrame Frame(ActionRequirementSession session, string hands = null) => new()
             {
@@ -869,7 +870,7 @@ namespace HomeCare.Authoring
                     "Burn Care parses and accepts a simulated model reply");
             }
 
-            void CheckFinalResult(ActionRequirementSession session, bool tape)
+            void CheckFinalResult(ActionRequirementSession session, bool ruled)
             {
                 void AcceptOutcome(string status, string failedRequirement = null)
                 {
@@ -885,12 +886,12 @@ namespace HomeCare.Authoring
                         "A fresh full image checks only the outcome after the attempt ends");
                 }
 
-                if (tape)
+                if (ruled)
                 {
-                    AcceptOutcome(ActionRequirementSession.No, "A10_POST1");
+                    AcceptOutcome(ActionRequirementSession.No, Ruled + "_POST1");
                     check(session.Phase == ActionCheckPhase.AttemptEnded && !session.CanAdvance,
                         "A failed postcondition prevents advancement");
-                    AcceptOutcome(ActionRequirementSession.No, "A10_POST1");
+                    AcceptOutcome(ActionRequirementSession.No, Ruled + "_POST1");
                     check(session.RecheckingResult && !session.CanAdvance &&
                         session.History.Any(h => h.event_type == "correction_needed"), "Repeated visible failure after the attempt requests correction");
                 }
@@ -931,7 +932,7 @@ namespace HomeCare.Authoring
                         "Still working reopens temporal monitoring on the same attempt");
                     session.RequestResultCheck(time);
                 }
-                if (session.HasStaticChecks) CheckFinalResult(session, session.CurrentAction.action_id == "A10");
+                if (session.HasStaticChecks) CheckFinalResult(session, session.CurrentAction.action_id == Ruled);
                 if (session.RequiresManualConfirmation)
                 {
                     check(session.CanConfirmActionCompletion && session.ManualConfirmationItems.Length != 0 && !session.CanAdvance,
@@ -963,7 +964,7 @@ namespace HomeCare.Authoring
                         }
                     }
                     if (run.Phase == ActionCheckPhase.Preconditions) AcceptState(run, VerificationLane.Combined);
-                    if (action.action_id == "A10")
+                    if (action.action_id == Ruled)
                     {
                         var undecided = HandWindow(run, out _);
                         AcceptHand(run, undecided, HandReply(undecided, ActionRequirementSession.Unknown,
@@ -983,8 +984,8 @@ namespace HomeCare.Authoring
                                 run.History.Any(h => h.event_type == "rule_violation"), "Retry keeps the original breach on record");
                         }
                     }
-                    CheckAttempt(run, useLaterWindow: action.action_id == "A10" && !stuck,
-                        manualEnd: stuck && (action.action_id == "A1" || action.action_id == "A10"));
+                    CheckAttempt(run, useLaterWindow: action.action_id == Ruled && !stuck,
+                        manualEnd: stuck && (action.action_id == "A1" || action.action_id == Ruled));
                     check(run.CanAdvance && run.ShouldAutoAdvance(true, false),
                         "A successfully verified Burn Care action can advance automatically");
                     run.Advance();

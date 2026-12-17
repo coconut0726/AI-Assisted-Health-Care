@@ -32,8 +32,8 @@ class ValidationTests(unittest.TestCase):
 
     def test_question_contract(self):
         plan = demo_plan()
-        action = find_action(plan, "A7")
-        action["attempt_conditions"] = [dict(kind="end", earlier="Moving the swab", later="Releasing the swab",
+        action = find_action(plan, "A5")
+        action["attempt_conditions"] = [dict(kind="end", earlier="Moving the finger", later="Releasing the finger",
                                               source="explicit_instruction", source_reference=action["original_text"])]
         action["process_reviews"] = [dict(mode="violation_only", description="Wrong applicator in use",
                                           source="explicit_instruction", source_reference=action["original_text"])]
@@ -55,12 +55,12 @@ class ValidationTests(unittest.TestCase):
 
     def test_attempt_conditions_are_optional_and_action_scoped(self):
         plan = demo_plan()
-        action = find_action(plan, "A7")
-        cue = {"kind": "initiation", "earlier": "The swab is held clear of the target.",
-               "later": "The swab begins moving across the target surface.",
+        action = find_action(plan, "A5")
+        cue = {"kind": "initiation", "earlier": "The finger is held clear of the target.",
+               "later": "The finger begins moving across the target surface.",
                "source": "explicit_instruction", "source_reference": action["original_text"], "reviewed": False}
-        for rows in ([], [cue], [dict(cue, kind="end", earlier="The swab moves across the target.",
-                                          later="The hand lifts the swab and withdraws from the target.")]):
+        for rows in ([], [cue], [dict(cue, kind="end", earlier="The finger moves across the target.",
+                                          later="The hand lifts the finger and withdraws from the target.")]):
             action["attempt_conditions"] = rows
             validate_plan(plan)
         for invalid in (None, [None], [cue, cue], [cue, dict(cue, kind="end")], [dict(cue, kind="success")],
@@ -74,23 +74,23 @@ class ValidationTests(unittest.TestCase):
 
     def test_process_review_is_authoring_only(self):
         plan = demo_plan()
-        action = find_action(plan, "A7")
+        action = find_action(plan, "A5")
         action["process_reviews"] = [
-            {"mode": "violation_only", "description": "A different applicator is visibly used instead of the swab.",
-             "source": "explicit_instruction", "source_reference": "Use a cotton swab", "reviewed": False},
+            {"mode": "violation_only", "description": "A different applicator is visibly used instead of a gloved finger.",
+             "source": "explicit_instruction", "source_reference": "with a gloved finger", "reviewed": False},
             {"mode": "manual_confirmation", "description": "Confirm the layer was thin.",
              "source": "explicit_instruction", "source_reference": "a thin layer", "reviewed": True}]
         out, notes = prepare_plan(plan, demo_plan(), lambda items: self.fail("Unexpected AI fill"))
         validate_plan(out)
         self.assertFalse(notes)
-        saved = find_action(out, "A7")
+        saved = find_action(out, "A5")
         for field in ("process_reviews", "error_criteria", "postconditions", "manual_completion_required"):
             self.assertEqual(saved[field], action[field])
         for change in ({"mode": "automatic"}, {"description": " "}, {"source": "inferred"},
                        {"source_reference": "not in source"}, {"reviewed": "false"}):
             with self.subTest(change=change):
                 draft = copy.deepcopy(out)
-                find_action(draft, "A7")["process_reviews"][0].update(change)
+                find_action(draft, "A5")["process_reviews"][0].update(change)
                 with self.assertRaises(PlanError):
                     validate_plan(draft)
         saved["process_reviews"].append(saved["process_reviews"][0])
@@ -123,20 +123,20 @@ class ValidationTests(unittest.TestCase):
 class PrepareTests(unittest.TestCase):
     def test_nurse_watch_out_gets_ai_fields(self):
         plan = demo_plan()
-        find_action(plan, "A9")["error_criteria"].append({
-            "criterion_id": "A9_E1", "error_type": "", "violation_condition": "", "compliance_condition": "Wrap it loosely.",
+        find_action(plan, "A6")["error_criteria"].append({
+            "criterion_id": "A6_E1", "error_type": "", "violation_condition": "", "compliance_condition": "Press the pad down gently.",
             "applicability_condition": "", "related_requirement_ids": [], "source": "author_edit",
-            "source_reference": "Wrap it loosely.", "requires_expert_review": False})
+            "source_reference": "Press the pad down gently.", "requires_expert_review": False})
         seen = []
 
         def fill(items):
             seen.extend(items)
-            return {"A9_E1": {"key": "A9_E1", "error_type": "measurement_error", "violation_condition": "The gauze is tight."}}
+            return {"A6_E1": {"key": "A6_E1", "error_type": "measurement_error", "violation_condition": "The pad is pressed down hard."}}
 
         out, notes = prepare_plan(plan, demo_plan(), fill)
-        e = find_action(out, "A9")["error_criteria"][0]
-        self.assertEqual((e["error_type"], e["violation_condition"]), ("measurement_error", "The gauze is tight."))
-        self.assertEqual([i["key"] for i in seen], ["A9_E1"])
+        e = find_action(out, "A6")["error_criteria"][0]
+        self.assertEqual((e["error_type"], e["violation_condition"]), ("measurement_error", "The pad is pressed down hard."))
+        self.assertEqual([i["key"] for i in seen], ["A6_E1"])
         self.assertEqual(notes, [])
         validate_plan(out)
 
@@ -165,7 +165,7 @@ class PrepareTests(unittest.TestCase):
         find_action(plan, "A4")["error_criteria"][0]["requires_expert_review"] = False  # nurse approved it
         out, _ = prepare_plan(plan, demo_plan(), lambda items: {})
         self.assertEqual(out["supplies"][-1], {"itemId": "clean_towel", "displayName": "Clean towel", "keywords": ["clean towel"]})
-        self.assertTrue(find_action(out, "A11").get("notify_nurse"))
+        self.assertTrue(find_action(out, "A7").get("notify_nurse"))
         self.assertEqual(find_action(out, "A4")["error_criteria"][0]["source"], "author_edit")
         validate_plan(out)
 
@@ -232,33 +232,33 @@ class ServerTests(unittest.TestCase):
         self.assertEqual((status, saved["version"], saved["updated_by"]), (200, 2, "ai"))
         self.assertEqual(find_action(saved["plan"], "A4")["error_criteria"][0], criterion)
         self.assertEqual(saved["plan"]["supplies"], plan["supplies"])
-        self.assertEqual(find_action(saved["plan"], "A11")["notify_nurse"], True)
+        self.assertEqual(find_action(saved["plan"], "A7")["notify_nurse"], True)
         self.assertEqual(self.call("GET", "/api/patients/james/plan")[1], saved)
 
     def test_attempt_conditions_survive_publish_review_and_remove(self):
         path = "/api/patients/james/plan"
         plan = self.call("GET", path)[1]["plan"]
-        action = find_action(plan, "A7")
+        action = find_action(plan, "A5")
         before = copy.deepcopy(action)
         action["attempt_conditions"] = [
-            {"kind": "initiation", "earlier": "The swab is held clear of the target.",
-             "later": "The hand moves the swab across the target surface.",
+            {"kind": "initiation", "earlier": "The finger is held clear of the target.",
+             "later": "The hand moves the finger across the target surface.",
              "source": "explicit_instruction", "source_reference": action["original_text"], "reviewed": False},
-            {"kind": "end", "earlier": "The swab moves across the target.",
-             "later": "The hand lifts the swab and withdraws from the target.",
+            {"kind": "end", "earlier": "The finger moves across the target.",
+             "later": "The hand lifts the finger and withdraws from the target.",
              "source": "explicit_instruction", "source_reference": action["original_text"], "reviewed": False}]
         status, published, _ = self.call("PUT", path, {"base_version": 1, "plan": plan, "updated_by": "ai"})
         self.assertEqual(status, 200)
         reviewed = published["plan"]
-        find_action(reviewed, "A7")["attempt_conditions"][0]["reviewed"] = True
+        find_action(reviewed, "A5")["attempt_conditions"][0]["reviewed"] = True
         self.assertEqual(self.call("PUT", path, {"base_version": 2, "plan": reviewed})[0], 200)
         stored = self.call("GET", path)[1]["plan"]
-        saved_action = find_action(stored, "A7")
+        saved_action = find_action(stored, "A5")
         self.assertEqual([item["reviewed"] for item in saved_action.pop("attempt_conditions")], [True, False])
         self.assertEqual(saved_action, before)
         status, cleared, _ = self.call("PUT", path, {"base_version": 3, "plan": stored})
         self.assertEqual(status, 200)
-        self.assertNotIn("attempt_conditions", find_action(cleared["plan"], "A7"))
+        self.assertNotIn("attempt_conditions", find_action(cleared["plan"], "A5"))
 
     def test_question_review_round_trip_is_independent(self):
         path = "/api/patients/james/plan"
@@ -282,11 +282,11 @@ class ServerTests(unittest.TestCase):
         _, v1, _ = self.call("GET", "/api/patients/james/plan")
         plan = copy.deepcopy(v1["plan"])
         del plan["supplies"]
-        del find_action(plan, "A11")["notify_nurse"]
+        del find_action(plan, "A7")["notify_nurse"]
         status, saved, _ = self.call("PUT", "/api/patients/james/plan",
                                      {"base_version": 1, "plan": plan, "updated_by": "ai"})
         self.assertEqual((status, saved["plan"]["supplies"]), (200, v1["plan"]["supplies"]))
-        self.assertTrue(find_action(saved["plan"], "A11")["notify_nurse"])
+        self.assertTrue(find_action(saved["plan"], "A7")["notify_nurse"])
 
     def test_cleared_supplies_stay_cleared(self):
         _, v1, _ = self.call("GET", "/api/patients/james/plan")
@@ -299,14 +299,14 @@ class ServerTests(unittest.TestCase):
         _, v1, _ = self.call("GET", "/api/patients/james/plan")
         plan = copy.deepcopy(v1["plan"])
         del plan["supplies"]
-        del find_action(plan, "A11")["notify_nurse"]
-        find_action(plan, "A11")["instruction"] = "Wash your hands again."
+        del find_action(plan, "A7")["notify_nurse"]
+        find_action(plan, "A7")["instruction"] = "Wash your hands again."
         plan["instruction"] += " Another case."
         status, saved, _ = self.call("PUT", "/api/patients/james/plan",
                                      {"base_version": 1, "plan": plan, "updated_by": "ai"})
         self.assertEqual(status, 200)
         self.assertNotIn("supplies", saved["plan"])
-        self.assertNotIn("notify_nurse", find_action(saved["plan"], "A11"))
+        self.assertNotIn("notify_nurse", find_action(saved["plan"], "A7"))
 
     def test_invalid_publisher_is_rejected(self):
         _, v1, _ = self.call("GET", "/api/patients/james/plan")

@@ -262,7 +262,7 @@ namespace AHC.VR
                 foreach (var asset in _care.examples.Where(a => a != null && _care.Patient == null))
                 {
                     var local = asset;
-                    var label = asset.name == "burn_care_action_requirements" ? "Burn Care (6)" :
+                    var label = asset.name == "burn_care_action_requirements" ? "Burn Care (4)" :
                         asset.name == "burn_action_requirements" ? "Burn (actions)" : asset.name.Replace("_action_requirements", "").Replace("_", " ");
                     Ui.Button(cases.transform, label, local == _care.procedureJson && _care.PlanSource?.StartsWith("Bundled:") == true, () => _care.Load(local));
                 }

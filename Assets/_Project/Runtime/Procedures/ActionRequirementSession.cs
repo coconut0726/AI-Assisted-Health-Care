@@ -895,7 +895,9 @@ namespace HomeCare.Procedures.Actions
             (Procedure.linear_execution || !PendingViolationCheck) && Applicability == "applies" &&
             RequiresManualConfirmation && !ActionCompletionConfirmed && DependenciesMet();
         public void ConfirmActionCompletion() => ConfirmActionCompletion(0);
-        public void ConfirmActionCompletion(double observedAt)
+        public void ConfirmActionCompletion(double observedAt) => ConfirmActionCompletion(observedAt, false);
+        // automatic: the app has manual confirmation turned off, so nobody was asked.
+        public void ConfirmActionCompletion(double observedAt, bool automatic)
         {
             if (!CanConfirmActionCompletion)
                 throw new InvalidOperationException("This Action is not ready for manual completion.");
@@ -906,7 +908,9 @@ namespace HomeCare.Procedures.Actions
             UpdateCandidate(verificationTime);
             RetireIfReady();
             var items = ManualConfirmationItems;
-            Add("action_completion_confirmed", "", Yes, "human_confirmation", items.Length == 0
+            if (automatic) Add("action_completion_confirmed", "", Yes, "auto_confirmation",
+                "Manual confirmation is turned off; confirmed automatically at the end of the attempt.");
+            else Add("action_completion_confirmed", "", Yes, "human_confirmation", items.Length == 0
                 ? "Operator confirmed the Action; no image completion claim was generated."
                 : "Operator confirmed: " + string.Join(" | ", items));
         }

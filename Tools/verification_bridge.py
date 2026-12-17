@@ -164,6 +164,43 @@ def log_timing(status, wall, timings, provider=None):
     print(" ".join(parts), flush=True)
 
 
+TRACE = os.environ.get("AHC_BRIDGE_TRACE", "").strip() == "1"
+
+
+def trace_reply(status, body):
+    """Opt-in (AHC_BRIDGE_TRACE=1): print each check's verdict and reason, or the error. No images or prompts."""
+    if not TRACE:
+        return
+    stamp = time.strftime("%H:%M:%S")
+    try:
+        envelope = json.loads(body)
+    except (ValueError, UnicodeError):
+        print(f"{stamp} [trace] status={status} (body is not JSON, {len(body)} bytes)", flush=True)
+        return
+    if status != 200:
+        print(f"{stamp} [trace] status={status} error: {json.dumps(envelope, ensure_ascii=False)[:600]}", flush=True)
+        return
+    texts = [part.get("text") for step in envelope.get("steps") or [] if isinstance(step, dict)
+             for part in step.get("content") or [] if isinstance(part, dict) and isinstance(part.get("text"), str)]
+    for text in texts:
+        try:
+            reply = json.loads(text)
+        except ValueError:
+            print(f"{stamp} [trace] unparsed model text: {text[:600]}", flush=True)
+            continue
+        if not isinstance(reply, dict):
+            continue
+        head = {k: v for k, v in reply.items() if isinstance(v, (str, int, float, bool)) and k != "reason"}
+        print(f"{stamp} [trace] reply {json.dumps(head, ensure_ascii=False)}", flush=True)
+        for key in ("results", "violation_observations"):
+            for row in reply.get(key) or []:
+                if isinstance(row, dict):
+                    frames = row.get("frame_ids")
+                    print(f"{stamp} [trace]   {row.get('requirement_id')} = {row.get('status')}"
+                          f"{' frames=' + ','.join(map(str, frames)) if frames else ''} | {str(row.get('reason') or '')[:300]}",
+                          flush=True)
+
+
 def forward_to_gemini(body, api_key):
     request = urllib.request.Request(ENDPOINT, data=body, method="POST", headers={
         "Content-Type": "application/json", "x-goog-api-key": api_key, "Api-Revision": "2026-05-20",
@@ -279,6 +316,7 @@ def create_server(host, port, api_key, forward=forward_to_gemini, *, provider="g
         def reply(self, status, payload):
             self._status = status
             body = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+            trace_reply(status, body)
             try:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")

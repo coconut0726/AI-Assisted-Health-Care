@@ -28,7 +28,7 @@ export const OTHER_PATIENTS = [
 function demoPlan(): ActionProcedure {
   const plan = JSON.parse(JSON.stringify(burn)) as ActionProcedure;
   plan.procedure_title = 'Burn Dressing Change';
-  plan.supplies = ['Mild soap', 'Burn cream', 'Q-tips', 'Non-stick pad', 'Gauze roll', 'Tape'].map((displayName) => ({
+  plan.supplies = ['Gloves', 'Burn cream', 'Non-stick pad'].map((displayName) => ({
     itemId: displayName.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
     displayName,
     keywords: [displayName.toLowerCase()],
@@ -60,11 +60,11 @@ function demoPlan(): ActionProcedure {
     {
       criterion_id: 'G1',
       error_type: 'wrong_object',
-      violation_condition: 'The pad or cotton swab touches a surface that is not clean.',
-      compliance_condition: 'Clean pad and Q-tip never touch non-clean surfaces.',
+      violation_condition: 'The pad touches a surface that is not clean.',
+      compliance_condition: 'The clean pad never touches non-clean surfaces.',
       applicability_condition: '',
       related_requirement_ids: [],
-      relevant_action_ids: ['A7', 'A8'],
+      relevant_action_ids: ['A6'],
       source: 'expert_prior',
       source_reference: 'Burn unit dressing protocol',
       requires_expert_review: false,
@@ -76,7 +76,7 @@ function demoPlan(): ActionProcedure {
       compliance_condition: 'Blisters stay intact — none are popped.',
       applicability_condition: '',
       related_requirement_ids: [],
-      relevant_action_ids: ['A5', 'A6', 'A7'],
+      relevant_action_ids: ['A4', 'A5'],
       source: 'explicit_instruction',
       source_reference: 'do not break any blisters',
       requires_expert_review: false,
@@ -85,10 +85,10 @@ function demoPlan(): ActionProcedure {
       criterion_id: 'G3',
       error_type: 'technique_error',
       violation_condition: 'Bare hands touch the burn or the new dressing.',
-      compliance_condition: 'Gloves stay on from removing the old dressing until the gauze is taped.',
+      compliance_condition: 'Gloves stay on from removing the old dressing until the pad is on.',
       applicability_condition: '',
       related_requirement_ids: [],
-      relevant_action_ids: ['A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10'],
+      relevant_action_ids: ['A4', 'A5', 'A6'],
       source: 'expert_prior',
       source_reference: 'Burn unit dressing protocol',
       requires_expert_review: false,

@@ -29,6 +29,8 @@ namespace AHC.VR
         [Min(0.1f)] public float verificationInterval = 1f;
         [Tooltip("Advance once ALL current checks, dependencies and any required human confirmation pass. Also advances explicitly inapplicable Actions.")]
         public bool autoAdvance = true;
+        [Tooltip("Off: Actions never wait for the patient to confirm manual checks; they are confirmed automatically once the attempt ends.")]
+        public bool requireManualConfirmation;
         [Tooltip("Automatically skip a conditional Action once it is explicitly not applicable and progression is allowed. Unknown never skips.")]
         public bool autoSkipNotApplicable;
         [Header("V3 hand interaction verification")]
@@ -311,6 +313,13 @@ namespace AHC.VR
                 Changed?.Invoke();
             }
             if (!Paused && !_applicationPaused && LimitCompletedProcess()) CancelObsoleteRequests(Session);
+            if (!requireManualConfirmation && Started && !Paused && !_applicationPaused && Session?.CanConfirmActionCompletion == true)
+            {
+                Session.ConfirmActionCompletion(Time.realtimeSinceStartupAsDouble, true);
+                CancelObsoleteRequests(Session);
+                Status = PhaseHint();
+                Save(); Changed?.Invoke();
+            }
             if (Started && !Paused && !_applicationPaused && !InFlight && Session?.ShouldAutoAdvance(autoAdvance, autoSkipNotApplicable) == true)
             {
                 Next();

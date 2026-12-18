@@ -333,6 +333,7 @@ namespace AHC.VR
             if (!_polling.Running) _polling.Start(now, Interval);
             if (HoldChecks) return; // the patient view is finding items with the camera
             if (Session.SplitMonitoring) DispatchLanes(now, false);
+            else if (Session.AwaitingBetterView) return; // wait for the patient to select Check again
             else if (Session.ParallelPreparation)
             {
                 if (_polling.TakeWhenFree(now, Interval, Session.StateFull)) Verify(VerificationLane.Combined);
@@ -515,7 +516,7 @@ namespace AHC.VR
             // Pin a positive candidate for its final ROI response. A moving cursor would
             // otherwise starve completion when static responses arrive more frequently.
             if (Session.CanCheckStatic && !Session.CompletionCutoff.HasValue && !Session.NeedsTemporalDrain &&
-                Session.CanCapturePostconditions(now) && (force || !Session.CanAdvance) &&
+                Session.CanCapturePostconditions(now) && (force || (!Session.CanAdvance && !Session.AwaitingBetterView)) &&
                 _polling.TakeWhenFree(now, Interval, Session.StateFull, force))
                 Verify(VerificationLane.Static);
         }

@@ -25,7 +25,8 @@ namespace HomeCare.Procedures.Actions
         public bool BoundedInference { get; private set; }
         public bool ParallelPreparation => BoundedInference && Phase == ActionCheckPhase.Preconditions;
         public bool StateFull => _pending.Count(t => t.Lane != VerificationLane.Temporal) >=
-            (BoundedInference && ((SplitMonitoring && !TracksAttemptInRoi) || ParallelPreparation) ? 3 : 1);
+            // V3 hand-tracked Actions ask pre/post one question at a time: the next goes out only after this answer.
+            (BoundedInference && !TracksAttemptInRoi && (SplitMonitoring || ParallelPreparation) ? 3 : 1);
         // Keep the reservation until each earlier window has been accounted for. A fast
         // response must never move the coverage watermark past a slow or failed request.
         sealed class HandWindow
@@ -96,6 +97,13 @@ namespace HomeCare.Procedures.Actions
         public bool PendingViolationCheck => _windows.Count != 0 || _pending.Any(t => t.Lane == VerificationLane.Temporal || t.Checks.Any(q => q.IsViolationOnly));
         public bool RecheckingResult => Phase == ActionCheckPhase.NeedsCorrection && !HasLatchedViolation;
         public bool AfterEnd => Phase == ActionCheckPhase.AttemptEnded || RecheckingResult;
+        // V3 hand-tracked Actions: a before/after check the model could not see (unknown) is not asked again
+        // automatically. The patient adjusts their view and selects Check again.
+        public ActiveActionCheck[] UnclearViewChecks => !TracksAttemptInRoi || Completed || HasLatchedViolation || Applicability != "applies"
+            ? Array.Empty<ActiveActionCheck>()
+            : (Phase == ActionCheckPhase.Preconditions ? CurrentChecks.Where(q => q.category == "precondition") : AfterEnd ? _posts : Enumerable.Empty<ActiveActionCheck>())
+                .Where(q => Result(q.requirement_id)?.status == Unknown).ToArray();
+        public bool AwaitingBetterView => UnclearViewChecks.Length > 0;
         public bool CanResumeAttempt => AfterEnd && !HasLatchedViolation;
         public bool NeedsRuleConfirmation => AfterEnd && !_rules.All(CheckAccepted);
         public bool CheckingResult => Phase == ActionCheckPhase.Completion || AfterEnd ||
@@ -341,6 +349,7 @@ namespace HomeCare.Procedures.Actions
         {
             // Stop scene checks immediately. A different, already submitted window
             // may still report a second breach (including a procedure-wide rule).
+            // (V3 hand-tracked Actions send one window at a time, so for them nothing is left in flight.)
             _pending.RemoveWhere(t => t.Lane != VerificationLane.Temporal);
             CandidateTime = null;
             if (TemporalBusy) return;
@@ -537,6 +546,10 @@ namespace HomeCare.Procedures.Actions
                     if (!rechecking && !historical && !HasLatchedViolation) _results.Remove(q.requirement_id);
                     continue;
                 }
+                // V3 hand-tracked Actions: a satisfied pre/post check stays satisfied for this attempt: a later view with the
+                // head turned or a hand out of frame cannot take it back. Only unresolved checks change.
+                if (TracksAttemptInRoi && (q.category == "precondition" || q.category == "postcondition") &&
+                    Result(q.requirement_id)?.status == Yes && status != Yes) continue;
                 var observation = new ActionCheckResult { requirement_id = q.requirement_id, status = status, reason = reason, frame_ids = frameIds };
                 ticket.Observations[q.requirement_id] = observation;
                 bool breach = (q.category == "error_compliance" && status == No) || (q.IsViolationOnly && status == Observed);

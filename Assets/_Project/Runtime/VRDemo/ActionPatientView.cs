@@ -90,6 +90,39 @@ namespace AHC.VR
                 if (reason != _lastViolation) { _lastViolation = reason; if (reason != null) _say("Careful. " + reason); }
             }
             else _lastViolation = null;
+
+            // A result that needs correcting is spoken once too, so the patient hears what to fix.
+            if (OnStep && S.RecheckingResult)
+            {
+                string reason = Correction();
+                if (reason != _lastCorrection) { _lastCorrection = reason; if (reason != null) _say("Not quite. " + reason); }
+            }
+            else _lastCorrection = null;
+
+            // An unclear view is spoken once per new hint; the patient then selects Check again.
+            if (OnStep && S.AwaitingBetterView)
+            {
+                string hint = ViewHint();
+                if (hint != _lastViewHint) { _lastViewHint = hint; _say("I can't see that clearly. " + hint + " Then say or select Check again."); }
+            }
+            else _lastViewHint = null;
+        }
+
+        string _lastViewHint;
+        string ViewHint()
+        {
+            var unclear = S.UnclearViewChecks.FirstOrDefault();
+            var reason = unclear == null ? null : S.Result(unclear.requirement_id)?.reason;
+            return string.IsNullOrWhiteSpace(reason) ? "Turn your head so the work area is in the middle of your view and hold still." : reason.Trim();
+        }
+
+        string _lastCorrection;
+        string Correction()
+        {
+            var failed = S.AssistanceChecks.FirstOrDefault(q => !q.IsProcess);
+            if (failed == null) return null;
+            var reason = S.AssistanceFor(failed.requirement_id)?.reason;
+            return string.IsNullOrWhiteSpace(reason) ? failed.condition : reason;
         }
 
         string Line()
@@ -333,6 +366,8 @@ namespace AHC.VR
                 Ui.Text(panel.transform, S.Phase == ActionCheckPhase.Ready
                     ? $"Waiting to see you start. Select {_care.EndActionLabel} if you have already finished."
                     : $"Watching your work. Select {_care.EndActionLabel} if you have already finished.", 15, Theme.Muted);
+            else if (S.AwaitingBetterView)
+                Ui.Note(panel.transform, "I can't see this clearly. " + ViewHint() + "\nThen select Check again.", Theme.Amber, Theme.AmberBg);
             else if (S.TracksAttemptInRoi && S.RecheckingResult)
                 Ui.Note(panel.transform, "The result still needs correction. Follow the checklist above, or select Still working if you have not finished.", Theme.Amber, Theme.AmberBg);
             else if (ManualDone)
@@ -353,6 +388,8 @@ namespace AHC.VR
                 BuildControls(("Check again", false, _care.Retry, "B"), ("Skip", true, _care.Next, "A"));
             else if (S.HasLatchedViolation)
                 BuildControls((find, false, Find, "X"), ("Try again", true, _care.Retry, "A"));
+            else if (S.AwaitingBetterView)
+                BuildControls((find, false, Find, "X"), (_care.InFlight ? "Checking…" : "Check again", true, _care.VerifyNow, "A"));
             else if (ManualDone)
             {
                 if (S.TracksAttemptInRoi && S.CanResumeAttempt && S.HasStaticChecks)

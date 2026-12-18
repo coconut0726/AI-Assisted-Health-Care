@@ -11,9 +11,9 @@
         {
           "id": "s1_r1",
           "category": "postcondition",
-          "description": "Both hands are wearing gloves.",
+          "description": "Both hands are fully visible and each of the two hands is wearing a glove.",
           "source_span": "put on clean gloves",
-          "vqa_question": "Are both of the user's hands wearing gloves?",
+          "vqa_question": "Are BOTH of the user's hands fully visible, and is EACH hand wearing a glove? One gloved hand or a bare hand is not enough.",
           "evidence_scope": "after_step",
           "observation_hint": "Show both gloved hands clearly in front of the camera after putting the gloves on."
         }

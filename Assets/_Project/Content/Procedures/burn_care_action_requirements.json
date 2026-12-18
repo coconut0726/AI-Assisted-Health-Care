@@ -102,8 +102,8 @@
           "postconditions": [
             {
               "requirement_id": "A2_POST1",
-              "condition": "Both hands are wearing gloves.",
-              "vqa_question": "Are both hands wearing gloves?",
+              "condition": "EACH hand is wearing a glove. One gloved hand is not enough.",
+              "vqa_question": "Is EACH of the two hands wearing a glove (one gloved hand, a bare hand or a glove only held does not count; a hand out of view is unknown)?",
               "source": "explicit_instruction",
               "source_reference": "put on clean gloves",
               "requires_expert_review": false

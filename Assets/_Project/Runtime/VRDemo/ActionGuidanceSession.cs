@@ -333,7 +333,7 @@ namespace AHC.VR
             if (!_polling.Running) _polling.Start(now, Interval);
             if (HoldChecks) return; // the patient view is finding items with the camera
             if (Session.SplitMonitoring) DispatchLanes(now, false);
-            else if (Session.AwaitingBetterView) return; // wait for the patient to select Check again
+            else if (Session.AwaitingManualRecheck) return; // wait for the patient to request Check again
             else if (Session.ParallelPreparation)
             {
                 if (_polling.TakeWhenFree(now, Interval, Session.StateFull)) Verify(VerificationLane.Combined);
@@ -516,7 +516,7 @@ namespace AHC.VR
             // Pin a positive candidate for its final ROI response. A moving cursor would
             // otherwise starve completion when static responses arrive more frequently.
             if (Session.CanCheckStatic && !Session.CompletionCutoff.HasValue && !Session.NeedsTemporalDrain &&
-                Session.CanCapturePostconditions(now) && (force || (!Session.CanAdvance && !Session.AwaitingBetterView)) &&
+                Session.CanCapturePostconditions(now) && (force || (!Session.CanAdvance && !Session.AwaitingManualRecheck)) &&
                 _polling.TakeWhenFree(now, Interval, Session.StateFull, force))
                 Verify(VerificationLane.Static);
         }
@@ -723,6 +723,8 @@ namespace AHC.VR
                 ? "This Action does not apply. Skipping it automatically."
                 : "This Action does not apply. Select Skip Action to continue."
             : Session.CheckingApplicability ? "Checking the action condition and preparation in the same view."
+            : Session.AwaitingBetterView ? "View unclear. Adjust the view and select Check again."
+            : Session.AwaitingCorrectionCheck ? "Correct the result and select Check again."
             : !Session.CanCapturePostconditions(Time.realtimeSinceStartupAsDouble) ? "Result unclear. Adjust the view. Checking again shortly."
             : Session.CandidateTime.HasValue && (Session.NeedsTemporalDrain || Session.PendingViolationCheck)
                 ? "Result verified. Checking execution."

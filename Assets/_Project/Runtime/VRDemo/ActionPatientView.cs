@@ -40,6 +40,17 @@ namespace AHC.VR
         bool ManualDone => S.CanConfirmActionCompletion;
         string ManualLabel => S.HasStaticChecks ? "Confirm manual checks" : "I’ve done it";
 
+        public string FeedbackListeningContext
+        {
+            get
+            {
+                if (!OnStep || _care.Paused || _care.InFlight || _care.HoldChecks || S.HasGlobalViolation) return null;
+                if (S.HasLatchedViolation) return S.AttemptId + "/retry";
+                return S.AwaitingManualRecheck && S.CanCapturePostconditions(Time.realtimeSinceStartupAsDouble)
+                    ? S.AttemptId + "/recheck" : null;
+            }
+        }
+
         /// <summary>Everything the screen shows. The panel is rebuilt only when this changes.</summary>
         public string LayoutKey
         {
@@ -59,6 +70,7 @@ namespace AHC.VR
                 k.Append(S.ActionIndex).Append(S.Phase).Append(S.Applicability).Append(S.HasLatchedViolation).Append(S.ActionCompletionConfirmed)
                  .Append(S.CanAdvance).Append(S.ResultCheckRequested).Append(ManualDone).Append(_care.autoAdvance).Append(_care.autoVerify)
                  .Append(_care.Paused).Append(_items.Detecting).Append(_items.Status).Append(_items.Guidance).Append(_items.Caution);
+                if (S.AwaitingManualRecheck) k.Append(_care.InFlight);
                 if (S.HasLatchedViolation) k.Append(Violation());
                 foreach (var i in _items.ActionItems) k.Append(i.Item.displayName).Append(i.Found);
                 foreach (var q in S.CurrentChecks)
@@ -87,15 +99,24 @@ namespace AHC.VR
             if (OnStep && S.HasLatchedViolation)
             {
                 string reason = Violation();
-                if (reason != _lastViolation) { _lastViolation = reason; if (reason != null) _say("Careful. " + reason); }
+                if (reason != _lastViolation)
+                {
+                    _lastViolation = reason;
+                    if (reason != null) _say("Careful. " + reason + RetryVoiceInstruction);
+                }
             }
             else _lastViolation = null;
 
             // A result that needs correcting is spoken once too, so the patient hears what to fix.
-            if (OnStep && S.RecheckingResult)
+            if (OnStep && S.RecheckingResult && !S.AwaitingBetterView)
             {
                 string reason = Correction();
-                if (reason != _lastCorrection) { _lastCorrection = reason; if (reason != null) _say("Not quite. " + reason); }
+                if (reason != _lastCorrection)
+                {
+                    _lastCorrection = reason;
+                    if (reason != null)
+                        _say("Not quite. " + reason + (S.AwaitingCorrectionCheck ? " " + CheckAgainInstruction : ""));
+                }
             }
             else _lastCorrection = null;
 
@@ -103,12 +124,18 @@ namespace AHC.VR
             if (OnStep && S.AwaitingBetterView)
             {
                 string hint = ViewHint();
-                if (hint != _lastViewHint) { _lastViewHint = hint; _say("I can't see that clearly. " + hint + " Then say or select Check again."); }
+                if (hint != _lastViewHint) { _lastViewHint = hint; _say("I can't see that clearly. " + hint + " " + CheckAgainInstruction); }
             }
             else _lastViewHint = null;
         }
 
         string _lastViewHint;
+        string CheckAgainInstruction => _voice?.CanListen == true
+            ? "Then say “check again” or select Check again."
+            : "Then select Check again.";
+        string RetryVoiceInstruction => _voice?.CanListen == true && !S.HasGlobalViolation
+            ? " When you are ready, say “retry action”." : "";
+
         string ViewHint()
         {
             var unclear = S.UnclearViewChecks.FirstOrDefault();
@@ -162,6 +189,7 @@ namespace AHC.VR
             if (S.Completed) { _newRun(); return; }
             if (S.Applicability == ActionRequirementSession.NotApplicable) { _care.Next(); return; }
             if (S.HasLatchedViolation) { _care.Retry(); return; }
+            if (S.AwaitingManualRecheck) { _care.VerifyNow(); return; }
             if (ManualDone) { _care.ConfirmActionCompletion(); return; }
             if (S.CanAdvance) { _care.Next(); return; }
             if (S.CanRequestResultCheck) { _care.CheckResult(); return; }
@@ -206,10 +234,22 @@ namespace AHC.VR
 
         const string VoiceHelp = "Say “next”, “check”, “find the gloves” or “repeat”.";
 
-        public void OnHeard(string text)
+        public void OnHeard(string text, bool feedbackOnly = false)
         {
             _heard = text;
             string t = Regex.Replace(Regex.Replace(text.ToLowerInvariant(), @"[^\w\s'-]", " "), @"\s+", " ").Trim();
+            string command = Regex.Replace(t, @"^(?:(?:please|can you|could you)\s+)+|\s+please$", "");
+            if (FeedbackListeningContext != null)
+            {
+                if (S.HasLatchedViolation && (command is "retry action" or "retry the action" or "retry" or "try again"))
+                { _care.Retry(); return; }
+                if (S.AwaitingManualRecheck && (command is "check again" or "check again now" or "recheck"))
+                { _care.VerifyNow(); return; }
+                if (feedbackOnly && (command is "repeat" or "say that again" or "what went wrong" or "what can't you see"))
+                    _repeat();
+            }
+            if (feedbackOnly) return;
+
             var find = Regex.Match(t, @"^(?:(?:please|can you|could you|help me)\s+)*(?:find|where is|where's|where are|look for|show me|locate)\s+(?:(?:the|my|a|an|some)\s+)?(.*)$");
             if (Has(t, "repeat", "say again", "say that again", "one more time")) _repeat();
             else if (find.Success)
@@ -359,7 +399,8 @@ namespace AHC.VR
             else BuildChecks(panel.transform);
 
             if (S.HasLatchedViolation)
-                Ui.Note(panel.transform, "Careful: " + (Violation() ?? "something went wrong.") + " Please do this again.", Theme.Red, Theme.RedBg);
+                Ui.Note(panel.transform, "Careful: " + (Violation() ?? "something went wrong.") + " Please do this again." + RetryVoiceInstruction,
+                    Theme.Red, Theme.RedBg);
             else if (S.ResultCheckRequested)
                 Ui.Note(panel.transform, "Checking the last hand views before verifying the result.", Theme.PrimaryDark, Theme.PrimaryBg);
             else if (S.CanRequestResultCheck)
@@ -367,9 +408,9 @@ namespace AHC.VR
                     ? $"Waiting to see you start. Select {_care.EndActionLabel} if you have already finished."
                     : $"Watching your work. Select {_care.EndActionLabel} if you have already finished.", 15, Theme.Muted);
             else if (S.AwaitingBetterView)
-                Ui.Note(panel.transform, "I can't see this clearly. " + ViewHint() + "\nThen select Check again.", Theme.Amber, Theme.AmberBg);
-            else if (S.TracksAttemptInRoi && S.RecheckingResult)
-                Ui.Note(panel.transform, "The result still needs correction. Follow the checklist above, or select Still working if you have not finished.", Theme.Amber, Theme.AmberBg);
+                Ui.Note(panel.transform, "I can't see this clearly. " + ViewHint() + "\n" + CheckAgainInstruction, Theme.Amber, Theme.AmberBg);
+            else if (S.AwaitingCorrectionCheck)
+                Ui.Note(panel.transform, "Correct the result using the checklist above.\n" + CheckAgainInstruction, Theme.Amber, Theme.AmberBg);
             else if (ManualDone)
             {
                 var manual = S.ManualConfirmationItems;
@@ -388,8 +429,13 @@ namespace AHC.VR
                 BuildControls(("Check again", false, _care.Retry, "B"), ("Skip", true, _care.Next, "A"));
             else if (S.HasLatchedViolation)
                 BuildControls((find, false, Find, "X"), ("Try again", true, _care.Retry, "A"));
-            else if (S.AwaitingBetterView)
-                BuildControls((find, false, Find, "X"), (_care.InFlight ? "Checking…" : "Check again", true, _care.VerifyNow, "A"));
+            else if (S.AwaitingManualRecheck)
+            {
+                var recheck = (_care.InFlight ? "Checking…" : "Check again", true, (UnityAction)_care.VerifyNow, "A");
+                if (S.CanResumeAttempt)
+                    BuildControls(("Still working", false, _care.ResumeAttempt, "B"), recheck);
+                else BuildControls((find, false, Find, "X"), recheck);
+            }
             else if (ManualDone)
             {
                 if (S.TracksAttemptInRoi && S.CanResumeAttempt && S.HasStaticChecks)

@@ -82,6 +82,12 @@ namespace AHC.VR
             if (TryGetComponent(out _voice) && _voice.enabled)
             {
                 _voice.Heard += text => { if (!_entry.Active && !developerPanel) _patient.OnHeard(text); };
+                _voice.FeedbackHeard += (context, text) =>
+                {
+                    if (!isActiveAndEnabled || _entry.Active || developerPanel || context != _patient.FeedbackListeningContext) return;
+                    _patient.OnHeard(text, feedbackOnly: true);
+                    _voice.ListenForFeedback(_patient.FeedbackListeningContext);
+                };
                 _voice.Changed += MarkDirty;
             }
             else _voice = null;
@@ -89,6 +95,7 @@ namespace AHC.VR
             _patient = new ActionPatientView(_care, _items, _voice, _ghost != null, Say, Repeat, _entry.GoToStart, _entry.NewRun);
             Refresh();
         }
+        void OnDisable() => _voice?.ListenForFeedback(null);
         void OnDestroy() { if (_care != null) _care.Changed -= MarkDirty; _entry?.Dispose(); }
         void MarkDirty() => _dirty = true;
 
@@ -114,6 +121,7 @@ namespace AHC.VR
             if (_care == null) return;
             if (OVRInput.GetDown(OVRInput.Button.Four) || KeyDown(Key.F1)) { developerPanel = !developerPanel; _layoutKey = null; _dirty = true; }
             _items.Sync();
+            if (_entry.Active || developerPanel) _voice?.ListenForFeedback(null);
             if (_entry.Active)
             {
                 _entry.Tick();
@@ -128,6 +136,7 @@ namespace AHC.VR
                 else if (OVRInput.GetDown(OVRInput.Button.Two) || KeyDown(Key.B)) _patient.SkipCheck();
                 else if (OVRInput.GetDown(OVRInput.Button.PrimaryThumbstick) || KeyDown(Key.V)) { if (_voice != null) _voice.ToggleListening(); }
                 else if (KeyDown(Key.R)) Repeat();
+                _voice?.ListenForFeedback(_entry.Active ? null : _patient.FeedbackListeningContext);
                 if (_dirty) Refresh();
                 return;
             }

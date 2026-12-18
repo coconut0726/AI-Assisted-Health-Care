@@ -22,6 +22,8 @@ namespace AHC.VR
 
         /// <summary>A full sentence the user said.</summary>
         public event Action<string> Heard;
+        /// <summary>A sentence captured while awaiting a verification response from the user.</summary>
+        public event Action<string, string> FeedbackHeard;
         /// <summary>Listening started or stopped, or the partial text changed.</summary>
         public event Action Changed;
 
@@ -30,6 +32,13 @@ namespace AHC.VR
         public bool Listening { get; private set; }
         /// <summary>What the user is saying right now (partial transcription) while listening.</summary>
         public string Partial { get; private set; } = "";
+
+        const float PlaybackSettleTime = 0.3f;
+        string _feedbackContext, _recordingContext;
+        bool _discardFeedback, _applicationPaused;
+        float _nextFeedbackListen;
+        bool SpeechActive => speaker != null && speaker.IsActive;
+        bool DictationActive => dictation != null && (Listening || dictation.Active || dictation.IsRequestActive);
 
         void Start()
         {
@@ -48,23 +57,85 @@ namespace AHC.VR
             if (dictation == null) return;
             var e = dictation.DictationEvents;
             e.OnStartListening.AddListener(() => { Listening = true; Partial = ""; Debug.Log("[AHC] Voice: listening"); Changed?.Invoke(); });
-            e.OnStoppedListening.AddListener(() => { Listening = false; Debug.Log("[AHC] Voice: stopped listening"); Changed?.Invoke(); });
+            e.OnStoppedListening.AddListener(() =>
+            {
+                Listening = false;
+                if (_recordingContext != null)
+                    _nextFeedbackListen = Mathf.Max(_nextFeedbackListen, Time.realtimeSinceStartup + PlaybackSettleTime);
+                Debug.Log("[AHC] Voice: stopped listening");
+                Changed?.Invoke();
+            });
             e.OnPartialTranscription.AddListener(text => { Partial = text ?? ""; Changed?.Invoke(); });
             e.OnFullTranscription.AddListener(text =>
             {
                 Partial = "";
                 Debug.Log("[AHC] Voice: heard \"" + text + "\"");
-                if (!string.IsNullOrWhiteSpace(text)) Heard?.Invoke(text.Trim());
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    if (_recordingContext == null) Heard?.Invoke(text.Trim());
+                    else if (!_discardFeedback && !_applicationPaused && !SpeechActive && _recordingContext == _feedbackContext)
+                    {
+                        _discardFeedback = true;
+                        FeedbackHeard?.Invoke(_recordingContext, text.Trim());
+                    }
+                }
                 Changed?.Invoke();
             });
-            e.OnError.AddListener((error, message) => Debug.LogWarning($"[AHC] Voice input error: {error} {message}", this));
+            e.OnError.AddListener((error, message) =>
+            {
+                Listening = false;
+                _nextFeedbackListen = Time.realtimeSinceStartup + 2f;
+                Debug.LogWarning($"[AHC] Voice input error: {error} {message}", this);
+                Changed?.Invoke();
+            });
         }
+
+        public void ListenForFeedback(string context)
+        {
+            if (_feedbackContext == context) return;
+            _feedbackContext = context;
+            StopFeedbackDictation();
+            _nextFeedbackListen = Time.realtimeSinceStartup + PlaybackSettleTime;
+        }
+
+        void Update()
+        {
+            if (_feedbackContext == null || _applicationPaused || !CanListen || !MicPermissionsManager.HasMicPermission()) return;
+            float now = Time.realtimeSinceStartup;
+            if (SpeechActive)
+            {
+                _nextFeedbackListen = now + PlaybackSettleTime;
+                return;
+            }
+            if (DictationActive || now < _nextFeedbackListen) return;
+            _recordingContext = _feedbackContext;
+            _discardFeedback = false;
+            _nextFeedbackListen = now + 1f;
+            dictation.Activate();
+        }
+
+        void StopFeedbackDictation()
+        {
+            if (_recordingContext == null) return;
+            _discardFeedback = true;
+            if (DictationActive) dictation.Cancel();
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            _applicationPaused = paused;
+            if (paused) StopFeedbackDictation();
+        }
+
+        void OnDisable() => ListenForFeedback(null);
 
         /// <summary>Reads <paramref name="text"/> aloud, cutting off anything still being said.</summary>
         public void Speak(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
             if (!speakLines || !CanSpeak) { Debug.Log("[AHC] Voice: not speaking (speakLines=" + speakLines + ", speak=" + CanSpeak + ")"); return; }
+            StopFeedbackDictation();
+            _nextFeedbackListen = Time.realtimeSinceStartup + PlaybackSettleTime;
             speaker.Stop();
             // Wit TTS reads symbols literally; keep the words.
             speaker.Speak(Regex.Replace(text, @"[•·…]", ", "));
@@ -87,6 +158,8 @@ namespace AHC.VR
 
         void StartListening()
         {
+            if (!isActiveAndEnabled || _applicationPaused || DictationActive) return;
+            _recordingContext = null;
             StopSpeaking(); // don't transcribe the guide's own voice
             dictation.Activate();
         }

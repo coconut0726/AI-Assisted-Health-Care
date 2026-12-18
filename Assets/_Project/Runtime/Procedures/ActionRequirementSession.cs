@@ -104,6 +104,8 @@ namespace HomeCare.Procedures.Actions
             : (Phase == ActionCheckPhase.Preconditions ? CurrentChecks.Where(q => q.category == "precondition") : AfterEnd ? _posts : Enumerable.Empty<ActiveActionCheck>())
                 .Where(q => Result(q.requirement_id)?.status == Unknown).ToArray();
         public bool AwaitingBetterView => UnclearViewChecks.Length > 0;
+        public bool AwaitingCorrectionCheck => TracksAttemptInRoi && RecheckingResult;
+        public bool AwaitingManualRecheck => AwaitingBetterView || AwaitingCorrectionCheck;
         public bool CanResumeAttempt => AfterEnd && !HasLatchedViolation;
         public bool NeedsRuleConfirmation => AfterEnd && !_rules.All(CheckAccepted);
         public bool CheckingResult => Phase == ActionCheckPhase.Completion || AfterEnd ||
@@ -663,15 +665,16 @@ namespace HomeCare.Procedures.Actions
             if (cue != null) ProgressTiming(ticket, cue, unclear, firstExecution);
             else if (AfterEnd)
             {
-                // Require two consecutive fresh contradictions of the SAME postcondition.
-                // An unknown, a failed request or a different failed check breaks the sequence.
+                // Hand-tracked actions ask for a manual recheck on the first definite failure.
+                // Other timing plans still require two consecutive contradictions of the same check.
                 var failures = _posts.Where(q => Result(q.requirement_id)?.status == No).Select(q => q.requirement_id).ToArray();
                 foreach (var id in _corrections.Keys.Where(id => Result(id)?.status == Yes).ToArray())
                     ResolveCorrection(id, "VLM");
-                foreach (var id in failures.Where(id => _previousFailures.Contains(id) && !_corrections.ContainsKey(id)))
+                foreach (var id in failures.Where(id => (TracksAttemptInRoi || _previousFailures.Contains(id)) && !_corrections.ContainsKey(id)))
                 {
+                    var evidence = TracksAttemptInRoi ? new[] { ticket.CurrentFrameId } : new[] { _lastResultFrame, ticket.CurrentFrameId };
                     _corrections[id] = Add("correction_needed", id, No, "session", Result(id).reason,
-                        new[] { _lastResultFrame, ticket.CurrentFrameId });
+                        evidence);
                     Revision++;
                 }
                 if (Phase == ActionCheckPhase.AttemptEnded && _corrections.Count > 0)

@@ -872,6 +872,8 @@ namespace HomeCare.Authoring
 
             void CheckFinalResult(ActionRequirementSession session, bool ruled)
             {
+                const string blockedView = "Your hand covers the lower edge of the pad. Move your hand aside so the whole pad is visible.";
+
                 void AcceptOutcome(string status, string failedRequirement = null)
                 {
                     var ticket = session.BeginVerification(ActionVerificationMode.Condition, VerificationLane.Static);
@@ -879,23 +881,30 @@ namespace HomeCare.Authoring
                     var request = JObject.Parse(ActionVerificationProtocol.CreateRequest(session, ticket, frame, null));
                     var reply = Reply(ticket, ActionRequirementSession.Yes);
                     foreach (var result in reply.results.Where(r => r.requirement_id == failedRequirement))
+                    {
                         result.status = status;
+                        if (status == ActionRequirementSession.Unknown) result.reason = blockedView;
+                    }
                     check(ticket.Checks.All(q => q.category == "postcondition") &&
                         request["input"].Count(row => (string)row["type"] == "image") == 1 &&
+                        ((string)request["system_instruction"]).Contains("State the visible cause when supported") &&
                         frame.CapturedAtRealtime > session.LastResultTime && session.Accept(ticket, reply, time),
-                        "A fresh full image checks only the outcome after the attempt ends");
+                        "A fresh full image checks the outcome and asks for the cause of any unclear view");
                 }
 
                 if (ruled)
                 {
                     AcceptOutcome(ActionRequirementSession.No, Ruled + "_POST1");
-                    check(session.Phase == ActionCheckPhase.AttemptEnded && !session.CanAdvance,
-                        "A failed postcondition prevents advancement");
-                    AcceptOutcome(ActionRequirementSession.No, Ruled + "_POST1");
-                    check(session.RecheckingResult && !session.CanAdvance &&
-                        session.History.Any(h => h.event_type == "correction_needed"), "Repeated visible failure after the attempt requests correction");
+                    check(session.RecheckingResult && session.AwaitingManualRecheck && !session.CanAdvance &&
+                        session.History.Any(h => h.event_type == "correction_needed" && h.frame_ids.Length == 1),
+                        "The first definite Post failure asks for correction and pauses automatic checks");
+                    AcceptOutcome(ActionRequirementSession.Unknown, Ruled + "_POST1");
+                    check(session.AwaitingBetterView && session.AwaitingManualRecheck && !session.CanAdvance &&
+                        session.Result(Ruled + "_POST1").reason == blockedView,
+                        "An unclear manual recheck keeps the visible cause and waits for a better view");
                 }
                 AcceptOutcome(ActionRequirementSession.Yes);
+                check(!session.AwaitingManualRecheck && !session.RecheckingResult, "A passing Post clears manual recheck");
             }
 
             void CheckAttempt(ActionRequirementSession session, bool useLaterWindow, bool manualEnd = false)
